@@ -6,7 +6,7 @@ on:
       platform:
         description: Native release platform
         type: choice
-        options: [macos, windows, windows-relay, macos-pkg-only-check]
+        options: [macos, windows, windows-relay, macos-pkg-only-check, macos-pkg-copy]
         default: macos
 
 permissions:
@@ -606,3 +606,36 @@ jobs:
           path: ${{ runner.temp }}/ic-native-build.log.enc
           if-no-files-found: ignore
           retention-days: 2
+
+  macos-pkg-copy:
+    if: inputs.platform == 'macos-pkg-copy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Recover the exact released Apple Silicon installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          source_dir="$RUNNER_TEMP/mac-260-original"
+          delivery_dir="$RUNNER_TEMP/mac-260-pkg-only"
+          gh run download 46004376682 --repo "$GITHUB_REPOSITORY" --name macos-2.6.0-arm64-native-packages --dir "$source_dir"
+          mapfile -d '' packages < <(find "$source_dir" -type f -name '*.pkg' -print0)
+          test "${#packages[@]}" -eq 1
+          package="${packages[0]}"
+          test "$(stat -c '%s' -- "$package")" -eq 801782785
+          test "$(head -c 4 -- "$package")" = 'xar!'
+          printf '%s  %s\n' '1a9b93a6aa093acf910bca5f644d2bd8ddc467b77eec1b979b5354acb9881f22' "$package" | sha256sum --check --strict
+          mkdir -- "$delivery_dir"
+          cp -- "$package" "$delivery_dir/"
+      - name: Hand off the PKG on its own
+        uses: actions/upload-artifact@v4
+        with:
+          name: infinite-canvas-2.6.0-mac-apple-silicon-pkg
+          path: ${{ runner.temp }}/mac-260-pkg-only/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
