@@ -1,0 +1,15 @@
+{
+  "name": "infinite-canvas-mobile-workspace",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Isolated mobile Study -> Build -> Check -> Refine workspace for Infinite Canvas (Android + iOS) using REA and Craft Anything.",
+  "scripts": {
+    "check:toolchain": "bun scripts/check-toolchain.mjs",
+    "rea": "bun --bun scripts/rea-mobile.mjs",
+    "craft": "bun --bun scripts/craft.mjs",
+    "pull:adb": "bun scripts/pull-libtv-adb.mjs",
+    "study:apk": "bun scripts/study-apk.mjs",
+    "study:ipa": "bun scripts/study-ipa.mjs"
+  }
+}

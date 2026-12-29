@@ -1,0 +1,39 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "infinite-canvas",
+  "version": "2.7.1",
+  "description": "在桌面画布中创建和编辑节点、导入素材、连线分组、调整视口并使用当前编辑面板。",
+  "author": {
+    "name": "无限画布"
+  },
+  "keywords": [
+    "infinite-canvas",
+    "无限画布",
+    "canvas",
+    "image",
+    "video",
+    "mcp"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "无限画布",
+        "shortDescription": "操作正在运行的无限画布",
+        "longDescription": "打开项目，使用桌面编辑器添加文本、图片、视频、音频、脚本、导演台等节点，导入素材、连线、分组、撤销、导出，查看和操作编辑面板。生成任务可能计费。需运行支持实时编辑命令的无限画布。",
+        "developerName": "无限画布",
+        "category": "Productivity",
+        "capabilities": [
+          "Read",
+          "Write"
+        ],
+        "defaultPrompt": [
+          "读取我的画布并总结当前节点。",
+          "在当前画布添加文本和图片节点，连线并整理布局。",
+          "从本地素材库找一张图片，接到选中节点的参考槽，先不要生成。"
+        ],
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/icon.png"
+      }
+    }
+  }
+}
