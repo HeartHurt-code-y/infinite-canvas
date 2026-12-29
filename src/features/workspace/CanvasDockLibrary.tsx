@@ -73,7 +73,6 @@ export function CanvasDockLibrary({ onChoose }: { readonly onChoose: (kind: Canv
               }}>
               <span className="canvas-dock-library__icon"><LibTVMediaIcon name={icon} size={20} /></span>
               <span className="canvas-dock-library__label"><strong>{title}</strong><small>{hint}</small></span>
-              <span className="canvas-dock-library__new" aria-hidden="true">NEW</span>
             </button>
           ))}
         </div>, document.body,

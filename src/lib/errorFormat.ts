@@ -90,6 +90,102 @@ function redact(value: string): string {
     );
 }
 
+export function seedanceReferenceVideoDurationMessage(message: unknown): string | null {
+  if (typeof message !== "string") return null;
+  const match = /\b(video|audio)( total)? duration \(seconds\)[^"\r\n]*?\bmust be less than or equal to (\d+(?:\.\d+)?) for model [\w.-]*seedance[\w.-]*\b/i.exec(message);
+  if (!match) return null;
+  const media = match[1]?.toLowerCase() === "audio" ? "audio" : "video";
+  const isTotal = Boolean(match[2]);
+  const limit = match[3];
+  if (!limit) return null;
+  const numericLimit = Number(limit);
+  const target = Number.isFinite(numericLimit) ? Math.floor(numericLimit) : limit;
+  if (media === "audio") {
+    return isTotal
+      ? `参考音频合计时长超过供应商的 ${limit} 秒上限（该限制针对所有输入参考音频的总时长）。请裁剪参考音频或减少音频片段，将合计时长控制在 ${target} 秒以内后再生成。`
+      : `单个参考音频时长超过供应商的 ${limit} 秒上限。请裁剪该参考音频，将时长控制在 ${target} 秒以内后再生成。`;
+  }
+  return isTotal
+    ? `参考视频合计时长超过供应商的 ${limit} 秒上限（该限制针对所有输入参考视频的总时长，而非生成参数里的「视频时长」）。请用「片段截取」缩短参考视频，或减少参考视频片段，将合计时长控制在 ${target} 秒以内后再生成。`
+    : `单个参考视频时长超过供应商的 ${limit} 秒上限（指输入参考视频本身时长，而非生成参数里的「视频时长」）。请用「片段截取」缩短该参考视频，将时长控制在 ${target} 秒以内后再生成。`;
+}
+
+/** Some gateways put a serialized upstream error, including echoed inputs, in error.message. */
+export function providerResponseErrorMessage(response: unknown, status: unknown): string | null {
+  const parsed = parseResponse(response);
+  const body = record(parsed);
+  const gatewayDetail = record(parseResponse(body?.["message"]));
+  if ((gatewayDetail ?? body)?.["message"] === "prompt_mode 'precision' is not enabled for this account") {
+    return "当前可灵账号未开通精准模式（precision）。请在视频参数中选择导演模式（director）后重新生成。";
+  }
+  if (gatewayDetail?.["code"] === "quota_below_block_threshold" && typeof gatewayDetail["message"] === "string") {
+    return `${redact(gatewayDetail["message"].trim())}，或更换供应商连接。`;
+  }
+  if (body?.["code"] === "task_not_exist" || record(body?.["error"])?.["code"] === "task_not_exist") {
+    return "供应商当前查不到原任务。请用历史里的远端任务编号核对状态，避免重复提交。";
+  }
+  const envelope = record(body?.["error"]);
+  const detail = record(parseResponse(envelope?.["message"]));
+  const message = detail?.["errorMessage"];
+  const durationMessage = seedanceReferenceVideoDurationMessage(body?.["message"])
+    ?? seedanceReferenceVideoDurationMessage(envelope?.["message"])
+    ?? seedanceReferenceVideoDurationMessage(message)
+    ?? seedanceReferenceVideoDurationMessage(parsed);
+  if (durationMessage) return durationMessage;
+  if (typeof message !== "string" || !message.trim() || looksLikeSerializedError(message)) {
+    return null;
+  }
+  const code = detail?.["errorCode"];
+  const labels: string[] = [];
+  if ((typeof status === "number" || typeof status === "string") && /^\d{3}$/.test(String(status))) {
+    labels.push(`HTTP ${status}`);
+  }
+  if ((typeof code === "number" || typeof code === "string") && /^[\w.-]{1,64}$/.test(String(code))) {
+    labels.push(`错误码 ${code}`);
+  }
+  const suffix = labels.length ? `（${labels.join("，")}）` : "";
+  const reason = redact(message.trim());
+  if (String(code) === "1007" && reason.toLowerCase() === "failed to parse request body") {
+    return `供应商无法解析请求体${suffix}。若使用了大参考图，可启用对象存储直连（TOS）或改用公网图片链接。`;
+  }
+  return `${reason.slice(0, 1000)}${suffix}`;
+}
+
+export function textModelResponseErrorMessage(details: Record<string, unknown>): string | null {
+  const response = record(parseResponse(details["rawResponse"]));
+  const upstream = record(details["upstreamError"]) ?? record(response?.["error"]);
+  const status = details["httpStatus"];
+  const code = upstream?.["code"] ?? upstream?.["type"] ?? response?.["code"];
+  const message = upstream?.["message"] ?? response?.["message"] ?? response?.["error"];
+  const detail = typeof message === "string" && !looksLikeSerializedError(message) && !/^\s*</.test(message)
+    ? redact(message.trim()).slice(0, 360)
+    : "";
+  const label = typeof status === "number" ? `（HTTP ${status}）` : "";
+  let reason: string;
+  if (code === "insufficient_quota" || code === "insufficient_user_quota" || status === 402) {
+    reason = "供应商额度不足，请检查余额或更换连接";
+  } else if (code === "model_not_found" || code === "model_price_error") {
+    reason = "当前模型在此连接上不可用，请更换文本模型或连接";
+  } else if (status === 401 || code === "invalid_api_key" || code === "authentication_error") {
+    reason = "供应商拒绝了鉴权，请检查当前模型绑定的密钥和令牌分组";
+  } else if (status === 403) {
+    reason = "供应商拒绝访问，请检查当前令牌的权限和额度";
+  } else if (status === 404 || status === 405 || status === 501) {
+    reason = "供应商没有提供此文本接口，请核对连接地址和模型";
+  } else if (status === 429 || code === "rate_limit_exceeded") {
+    reason = "供应商请求限流或当前通道繁忙，请稍后重试或更换模型";
+  } else if (typeof status === "number" && status >= 500) {
+    reason = "供应商服务暂时不可用，请稍后重试或更换模型";
+  } else if (typeof status === "number") {
+    reason = "供应商拒绝了文本模型请求，请检查模型和参考素材";
+  } else if (detail) {
+    reason = "文本模型返回错误";
+  } else {
+    return null;
+  }
+  return `${reason}${label}。${detail ? " " + detail : ""}`;
+}
+
 /**
  * 旧版持久化失败信封的前缀。
  *
@@ -116,6 +212,10 @@ function persistedError(value: unknown): PersistedError | null {
 export function formatErrorMessage(error: unknown): string {
   const persisted = persistedError(error) ?? persistedError(record(error)?.["message"]);
   if (persisted) return persisted.message;
+  const parsed = parseResponse(error);
+  const details = record(record(parsed)?.["details"]);
+  const providerMessage = providerResponseErrorMessage(details?.["rawResponse"], details?.["httpStatus"]);
+  if (providerMessage) return providerMessage;
   const parts: string[] = [];
   const seen = new Set<object>();
   const add = (value: unknown) => {
@@ -140,9 +240,7 @@ export function formatErrorMessage(error: unknown): string {
     collect(payload["error"], depth + 1);
   };
 
-  const parsed = parseResponse(error);
   collect(parsed);
-  const details = record(record(parsed)?.["details"]);
   if (details) {
     const status = details["httpStatus"];
     if (typeof status === "number" || (typeof status === "string" && /^\d{3}$/.test(status))) {

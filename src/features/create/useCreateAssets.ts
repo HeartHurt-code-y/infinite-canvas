@@ -4,36 +4,36 @@
  * 这里接的是**本项目自己的素材库**，不是被逆向方的资产服务：
  *   - local  → localBase64AssetClient（用户导入本机 Base64 素材库的素材）
  *   - cloud  → assetLibraryClient（已接入供应商的云端素材库）
- *
- * 为什么不复用画布工作台那套状态：那边素材状态与分页、分组、供应商记忆、
- * 请求竞态取消、未就绪素材结算、预览自愈全都长在 WorkspaceApp 里（12000+ 行）。
- * 把它们搬到生成页要拖走半个工作台；宁可在这里重写一份轻量读取，
- * 也不要把那套引用迷宫引进来——那是本仓库最容易引入竞态回归的地方。
- *
- * 卡片缩略图走 mediaByteCache 的同一条链（预览续签与字节缓存）。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   assetLibraryClient,
   isDesktopRuntime,
   localBase64AssetClient,
-  providerSettingsClient,
+  workspaceUiClient,
   type AssetGroupRecord,
 } from "../../lib/backend";
 import {
-  assetLibraryProviders,
-  resolveActiveAssetLibraryProvider,
+  assetAccountProviderId,
+  qualifyAssetLibraryAccount,
+  resolveAssetLibraryAccount,
+  useAssetLibraryAccounts,
 } from "../../lib/assetLibrarySupport";
 import { cloudAssetToItem, localAssetToItem, type AssetItem } from "../workspace/workspaceModel";
 import type { CreateAssetCategoryId, CreateAssetSource } from "./createPageModel";
 
-/** 单页条数：即梦的资产抽屉一次铺满一屏，取 60 张够滚。 */
+/** 单页条数：原站的资产抽屉一次铺满一屏，取 60 张够滚。 */
 const PAGE_SIZE = 60;
 
 export interface CreateAssetGroup {
   readonly id: string;
   readonly name: string;
   readonly count: number | null;
+}
+
+export interface CreateCloudAssetProvider {
+  readonly id: string;
+  readonly displayName: string;
 }
 
 export interface CreateAssets {
@@ -50,10 +50,51 @@ export interface CreateAssets {
   readonly groups: readonly CreateAssetGroup[];
   readonly groupId: string | null;
   readonly setGroupId: (groupId: string | null) => void;
-  /** 手动重读（供应商配置变更、上传完成之后调用）。 */
+  readonly groupsError: unknown;
+  readonly page: number;
+  readonly hasMore: boolean;
+  readonly setPage: (page: number) => void;
   readonly reload: () => void;
-  /** 当前来源下有没有可用的素材库（云端要供应商支持）。 */
-  readonly cloudAvailable: boolean;
+}
+
+export interface CreateAssetProviders {
+  readonly loading: boolean;
+  readonly error: unknown;
+  readonly cloudProvider: CreateCloudAssetProvider | null;
+  readonly cloudProviders: readonly CreateCloudAssetProvider[];
+  readonly setCloudProvider: (providerId: string) => void;
+  readonly reload: () => void;
+}
+
+export function useCreateAssetProviders(): CreateAssetProviders {
+  const [preferredId, setPreferredId] = useState<string | null>();
+  const [selectedId, setCloudProvider] = useState<string>();
+  const desktop = isDesktopRuntime();
+  const accounts = useAssetLibraryAccounts(desktop);
+
+  useEffect(() => {
+    if (!desktop) return;
+    let current = true;
+    void workspaceUiClient.get().then(
+      prefs => { if (current) setPreferredId(prefs.activeAssetProviderId); },
+      () => { if (current) setPreferredId(null); },
+    );
+    return () => { current = false; };
+  }, [desktop]);
+
+  const cloudProviders = useMemo(() => (accounts.data ?? [])
+    .filter(account => !account.providerPaused).map(qualifyAssetLibraryAccount), [accounts.data]);
+  const accountId = selectedId ?? preferredId;
+  const cloudProvider = preferredId === undefined ? null : resolveAssetLibraryAccount(cloudProviders, accountId ?? null)
+    ?? resolveAssetLibraryAccount(cloudProviders, accountId ? assetAccountProviderId(accountId) : null);
+  return {
+    cloudProvider,
+    cloudProviders,
+    loading: desktop && (accounts.isPending || preferredId === undefined),
+    error: accounts.error,
+    setCloudProvider,
+    reload: () => { void accounts.refetch(); },
+  };
 }
 
 /** 分类 → 后端过滤参数；「全部」传 null（不过滤）。 */
@@ -66,177 +107,129 @@ function toGroupOption(group: AssetGroupRecord): CreateAssetGroup {
   return { id: group.id, name: group.name, count: group.assetCount ?? null };
 }
 
-/** 一次素材读取的结果。key 是这次读取对应的查询键。 */
-interface AssetReadResult {
-  readonly key: string;
-  readonly assets: readonly AssetItem[];
-  readonly total: number;
-  readonly error: unknown;
-}
-
-const EMPTY_READ: AssetReadResult = { key: "", assets: [], total: 0, error: null };
-
-export function useCreateAssets(): CreateAssets {
-  const [read, setRead] = useState<AssetReadResult>(EMPTY_READ);
-  const [source, setSource] = useState<CreateAssetSource>("local");
+export function useCreateAssets({
+  enabled, cloudProviderId, revision, initialSource = "local",
+}: {
+  readonly enabled: boolean;
+  readonly cloudProviderId: string | null;
+  readonly revision: number;
+  readonly initialSource?: CreateAssetSource;
+}): CreateAssets {
+  const [source, setSource] = useState<CreateAssetSource>(initialSource);
   const [category, setCategory] = useState<CreateAssetCategoryId>("all");
   const [query, setQuery] = useState("");
-  const [groups, setGroups] = useState<readonly CreateAssetGroup[]>([]);
-  const [groupId, setGroupId] = useState<string | null>(null);
-  const [cloudAvailable, setCloudAvailable] = useState(false);
+  const [group, setGroup] = useState<{ scope: string; id: string | null } | null>(null);
+  const [pagination, setPagination] = useState<{ scope: string; page: number } | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const [groupsRead, setGroupsRead] = useState<{
+    readonly key: string;
+    readonly groups: readonly CreateAssetGroup[];
+    readonly error: unknown;
+  }>();
+  const [read, setRead] = useState<{
+    readonly key: string;
+    readonly assets: readonly AssetItem[];
+    readonly total: number;
+    readonly error: unknown;
+  }>();
 
-  /** 请求序号：只有最后一次请求的结果才允许写进 state。 */
-  const requestRef = useRef(0);
-  /** 云端供应商连接 ID：素材按供应商隔离，选错连接会显示成空库。 */
-  const providerIdRef = useRef<string | null>(null);
+  const providerId = source === "cloud" ? cloudProviderId : null;
+  const scope = JSON.stringify([source, providerId]);
+  const canRead = enabled && isDesktopRuntime() && (source === "local" || providerId !== null);
+  const groupKey = JSON.stringify([scope, revision, reloadToken]);
+  const currentGroups = canRead && groupsRead?.key === groupKey ? groupsRead : null;
+  const chosenGroup = group?.scope === scope ? group : null;
+  // 部分供应商省略分组时只返回默认分组，即使其它分组已有素材。
+  const defaultCloudGroup = providerId
+    ? currentGroups?.groups.find(item => item.count !== null && item.count > 0)?.id ?? null
+    : null;
+  const groupId = chosenGroup ? chosenGroup.id : defaultCloudGroup;
+  const canReadAssets = canRead && (!providerId || chosenGroup !== null || currentGroups !== null);
+  const name = query.trim();
+  const mediaType = categoryToMediaType(category);
+  const filterKey = JSON.stringify([scope, groupId, mediaType, name]);
+  const page = pagination?.scope === filterKey ? pagination.page : 1;
+  const readKey = JSON.stringify([filterKey, page, revision, reloadToken]);
 
-  const reload = useCallback(() => {
-    setReloadToken((token) => token + 1);
-  }, []);
-
-  /**
-   * 切换来源。
-   *
-   * 同时清掉分组选择：云端分组 ID 与本机分组 ID 不是一个命名空间，
-   * 留着会让列表按一个不存在的分组去查，表现为「切过去素材全没了」。
-   */
+  const reload = useCallback(() => setReloadToken(token => token + 1), []);
   const changeSource = useCallback((next: CreateAssetSource) => {
     setSource(next);
-    setGroupId(null);
+    setGroup(null);
+    setPagination(null);
   }, []);
+  const changeCategory = useCallback((next: CreateAssetCategoryId) => {
+    setCategory(next);
+    setPagination(null);
+  }, []);
+  const changeQuery = useCallback((next: string) => {
+    setQuery(next);
+    setPagination(null);
+  }, []);
+  const changeGroup = useCallback((id: string | null) => {
+    setGroup({ scope, id });
+    setPagination(null);
+  }, [scope]);
 
-  /*
-   * 云端来源要先解决「用哪个供应商」：列出连接、过滤掉不支持素材库的、
-   * 再按「已记住的优先」挑一个。这个判定放在 effect 里而不是组件里，
-   * 是因为它要等一次 IPC；组件在等它的时候显示加载态即可。
-   */
   useEffect(() => {
-    if (!isDesktopRuntime()) return;
-    let cancelled = false;
-    void providerSettingsClient
-      .listProviderConnections()
-      .then((connections) => {
-        if (cancelled) return;
-        const usable = assetLibraryProviders(connections);
-        const active = resolveActiveAssetLibraryProvider(usable, null);
-        providerIdRef.current = active?.id ?? null;
-        setCloudAvailable(active !== null);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        providerIdRef.current = null;
-        setCloudAvailable(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [reloadToken]);
-
-  /* 分组：随来源切换而换。所有写 state 都在 await 之后，避免同步 setState。 */
-  useEffect(() => {
-    if (!isDesktopRuntime()) return;
-    let cancelled = false;
-    const loadGroups = async (): Promise<void> => {
-      if (source === "local") {
-        const list = await localBase64AssetClient.listGroups();
-        if (cancelled) return;
-        setGroups(
-          list.map((group) => ({ id: group.id, name: group.name, count: group.assetCount })),
-        );
-        return;
-      }
-      const providerConnectionId = providerIdRef.current;
-      if (!providerConnectionId) {
-        setGroups([]);
-        return;
-      }
-      const list = await assetLibraryClient.listAssetGroups(providerConnectionId);
-      if (cancelled) return;
-      setGroups(list.map(toGroupOption));
-    };
-    void loadGroups().catch(() => {
-      if (!cancelled) setGroups([]);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [source, reloadToken]);
-
-  /* 素材列表。 */
-  useEffect(() => {
-    if (!isDesktopRuntime()) return;
-    const requestId = ++requestRef.current;
-    const mediaType = categoryToMediaType(category);
-    const name = query.trim();
-    const key = `${source}|${category}|${name}|${groupId ?? ""}|${reloadToken}`;
-
-    const load = async (): Promise<AssetReadResult> => {
-      if (source === "local") {
-        const page = await localBase64AssetClient.listAssets({
-          mediaType,
-          name: name || null,
-          groupId,
-          page: 1,
-          pageSize: PAGE_SIZE,
-        });
-        return { key, assets: page.items.map(localAssetToItem), total: page.total, error: null };
-      }
-      const providerConnectionId = providerIdRef.current;
-      if (!providerConnectionId) {
-        return { key, assets: [], total: 0, error: null };
-      }
-      const list = await assetLibraryClient.list({
-        providerConnectionId,
-        pageNumber: 1,
-        pageSize: PAGE_SIZE,
-        name: name || null,
-        groupId,
-        kind: mediaType,
-      });
-      return { key, assets: list.map(cloudAssetToItem), total: list.length, error: null };
-    };
-
-    void load().then(
-      (result) => {
-        if (requestId !== requestRef.current) return;
-        setRead(result);
-      },
-      (reason: unknown) => {
-        if (requestId !== requestRef.current) return;
-        setRead({ key, assets: [], total: 0, error: reason });
-      },
+    if (!canRead) return;
+    let current = true;
+    const pending = providerId
+      ? assetLibraryClient.listAssetGroups(providerId).then(groups => groups.map(toGroupOption))
+      : localBase64AssetClient.listGroups().then(groups =>
+          groups.map(group => ({ id: group.id, name: group.name, count: group.assetCount })));
+    void pending.then(
+      groups => { if (current) setGroupsRead({ key: groupKey, groups, error: null }); },
+      error => { if (current) setGroupsRead({ key: groupKey, groups: [], error }); },
     );
-  }, [source, category, query, groupId, reloadToken]);
+    return () => { current = false; };
+  }, [canRead, groupKey, providerId]);
 
-  /*
-   * 「正在读」由「当前查询键 ≠ 上一次读到的键」推导，而不是在 effect 里
-   * 同步 setLoading(true)：同步 setState 会多触发一轮渲染。
-   */
-  const readKey = useMemo(
-    () => `${source}|${category}|${query.trim()}|${groupId ?? ""}|${reloadToken}`,
-    [category, groupId, query, reloadToken, source],
-  );
-  const isStale = read.key !== readKey;
-  const assets = isStale ? [] : read.assets;
-  const total = isStale ? 0 : read.total;
-  const error = isStale ? null : read.error;
+  useEffect(() => {
+    if (!canReadAssets) return;
+    let current = true;
+    const load = async () => {
+      try {
+        const response = providerId
+          ? await assetLibraryClient.list({
+              providerConnectionId: providerId, pageNumber: page, pageSize: PAGE_SIZE,
+              name: name || null, groupId, kind: mediaType,
+            }).then(items => ({ assets: items.map(cloudAssetToItem), total: items.length }))
+          : await localBase64AssetClient.listAssets({
+              mediaType, name: name || null, groupId, page, pageSize: PAGE_SIZE,
+            }).then(({ items, total }) => ({ assets: items.map(localAssetToItem), total }));
+        if (current) setRead({ key: readKey, ...response, error: null });
+      } catch (error) {
+        if (current) setRead({ key: readKey, assets: [], total: 0, error });
+      }
+    };
+    const pending = window.setTimeout(() => void load(), name ? 250 : 0);
+    return () => {
+      current = false;
+      window.clearTimeout(pending);
+    };
+  }, [canReadAssets, groupId, mediaType, name, page, providerId, readKey]);
+
+  const currentRead = canReadAssets && read?.key === readKey ? read : null;
 
   return {
-    assets,
-    loading: isStale,
-    error,
-    total,
+    assets: currentRead?.assets ?? [],
+    loading: canRead && currentRead === null,
+    error: currentRead?.error ?? null,
+    total: currentRead?.total ?? 0,
     source,
     setSource: changeSource,
     category,
-    setCategory,
+    setCategory: changeCategory,
     query,
-    setQuery,
-    groups,
+    setQuery: changeQuery,
+    groups: currentGroups?.groups ?? [],
     groupId,
-    setGroupId,
+    setGroupId: changeGroup,
+    groupsError: currentGroups?.error ?? null,
+    page,
+    setPage: next => setPagination({ scope: filterKey, page: next }),
+    // 上游没有筛选后的总数，满页时允许继续读。
+    hasMore: providerId ? currentRead?.assets.length === PAGE_SIZE : page * PAGE_SIZE < (currentRead?.total ?? 0),
     reload,
-    cloudAvailable,
   };
 }

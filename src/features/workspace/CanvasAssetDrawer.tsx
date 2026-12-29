@@ -1,378 +1,217 @@
-import { useId, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { Check, Minus, Navigation } from "lucide-react";
-import { CanvasSelect } from "../../components/CanvasSelect";
-import { Icon } from "../../components/Icon";
-import type { CanvasGroups } from "../canvas/canvasGroups";
-import { LibTVMediaIcon, type LibTVMediaIconName } from "./LibTVMediaIcon";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { CanvasNodeList, type CanvasNodeListProps } from "./CanvasNodeList";
+import { LibTVMediaIcon } from "./LibTVMediaIcon";
 import "./CanvasAssetDrawer.css";
 
 export type CanvasAssetDrawerTab = "canvas" | "assets";
-export type CanvasDrawerNodeKind = "text" | "image" | "video" | "audio" | "screenplay" | "videoClip" | "director" | "style" | "effect";
+export type CanvasAssetDrawerSubView = "library" | "local-folders";
 
-export interface CanvasDrawerNode {
-  readonly id: string;
-  readonly name: string;
-  readonly kind: CanvasDrawerNodeKind;
-  readonly thumbnail: string | null;
-  readonly groupId: string | undefined;
-  readonly rating: number;
+const NODE_LIST_WIDTHS = [320, 420, 540] as const;
+const NODE_LIST_WIDTH_KEY = "canvas-node-list-width";
+const ASSET_PIN_KEY = "canvas-asset-library-pinned";
+const ASSET_WIDTH_MIN = 240;
+const ASSET_WIDTH_MAX = 480;
+const NODE_LIST_ENTER_MS = 300;
+const NODE_LIST_LEAVE_MS = 200;
+// 来自 LibTV 1.1.15 实测的 Web Animations linear() 分段曲线（list-hover / list-leave）。
+const NODE_LIST_ENTER_EASING = "linear(0 0%, 0.0359 3.4482758620689653%, 0.1208 6.896551724137931%, 0.2289 10.344827586206897%, 0.3438 13.793103448275863%, 0.4549 17.24137931034483%, 0.5566 20.689655172413794%, 0.6459 24.137931034482758%, 0.722 27.586206896551722%, 0.7854 31.034482758620687%, 0.8369 34.48275862068965%, 0.8782 37.93103448275862%, 0.9106 41.37931034482759%, 0.9356 44.827586206896555%, 0.9547 48.27586206896552%, 0.9689 51.72413793103449%, 0.9794 55.17241379310346%, 0.9869 58.62068965517243%, 0.9922 62.068965517241395%, 0.9959 65.51724137931036%, 0.9983 68.96551724137933%, 0.9999 72.4137931034483%, 1.0008 75.86206896551727%, 1.0013 79.31034482758623%, 1.0015 82.7586206896552%, 1.0015 86.20689655172416%, 1.0014 89.65517241379311%, 1.0013 93.10344827586208%, 1.0011 96.55172413793105%, 1 100%)";
+const NODE_LIST_LEAVE_EASING = "linear(0 0%, 0.0763 5.2631578947368425%, 0.2349 10.526315789473685%, 0.409 15.789473684210527%, 0.5666 21.05263157894737%, 0.6955 26.315789473684212%, 0.7943 31.578947368421055%, 0.8662 36.8421052631579%, 0.9164 42.10526315789474%, 0.9502 47.36842105263158%, 0.972 52.631578947368425%, 0.9855 57.89473684210527%, 0.9936 63.15789473684211%, 0.998 68.42105263157895%, 1.0003 73.68421052631578%, 1.0013 78.94736842105263%, 1.0015 84.21052631578948%, 1.0014 89.47368421052632%, 1.0012 94.73684210526315%, 1 100%)";
+
+function readDrawerPreference(key: string): string | null {
+  try { return localStorage.getItem(key); } catch { return null; }
 }
 
-const TABS = [{ id: "canvas", label: "画布" }, { id: "assets", label: "资产" }] as const;
-const NODE_KINDS = [
-  { value: "all", label: "所有节点" },
-  { value: "text", label: "文本" },
-  { value: "screenplay", label: "脚本" },
-  { value: "image", label: "图片" },
-  { value: "video", label: "视频" },
-  { value: "videoClip", label: "智能剪辑" },
-  { value: "director", label: "导演台" },
-  { value: "audio", label: "音频" },
-  { value: "style", label: "风格" },
-  { value: "effect", label: "特效" },
-] as const;
-const NODE_ICONS: Record<CanvasDrawerNodeKind, LibTVMediaIconName> = {
-  text: "icon-text",
-  image: "icon-image-filled",
-  video: "icon-play-filled-small",
-  audio: "thumbnail-audio",
-  screenplay: "icon-script-ai",
-  videoClip: "menu-q4-smart-clip",
-  director: "menu-q4-director",
-  style: "style-cube",
-  effect: "lens-aperture",
-};
-const STAR_OPTIONS = [1, 2, 3, 4, 5].map((value) => ({
-  value: String(value),
-  label: value + " 星",
-  icon: <LibTVMediaIcon name="star-filled" size={12} className="canvas-asset-drawer__star" />,
-}));
-const RATINGS = [{ value: "all", label: "所有评级" }, { value: "0", label: "未评级" }, ...STAR_OPTIONS];
-const NODE_RATINGS = RATINGS.slice(1);
-const WIDTH_MIN = 240;
-const WIDTH_MAX = 480;
-
-function panelWidth(width: number) {
-  return Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, width));
-}
-
-function DrawerNodeRow({ node, selected, onLocate, onRate }: {
-  readonly node: CanvasDrawerNode;
-  readonly selected: boolean;
-  readonly onLocate: (id: string) => void;
-  readonly onRate: (id: string, rating: number) => void;
-}) {
-  return (
-    <li className="canvas-asset-drawer__node" data-selected={selected || undefined}>
-      <button type="button" className="canvas-asset-drawer__row"
-        aria-current={selected ? "true" : undefined} onClick={() => onLocate(node.id)}>
-        <span className="canvas-asset-drawer__thumbnail">
-          <LibTVMediaIcon name={NODE_ICONS[node.kind]} size={16} />
-          {node.thumbnail ? (
-            <img key={node.thumbnail} src={node.thumbnail} alt="" loading="lazy" draggable={false}
-              onError={(event) => { event.currentTarget.hidden = true; }} />
-          ) : null}
-        </span>
-        <span className="canvas-asset-drawer__name" title={node.name}>{node.name}</span>
-      </button>
-      <CanvasSelect
-        ariaLabel={node.name + "评级"}
-        className="canvas-asset-drawer__rating"
-        value={String(node.rating)}
-        options={NODE_RATINGS}
-        triggerValue={{ label: node.rating ? String(node.rating) : "", icon: STAR_OPTIONS[0]?.icon }}
-        chevronIcon={<></>}
-        onChange={(value) => onRate(node.id, Number(value))}
-      />
-    </li>
-  );
-}
-
-function DrawerReferenceRow({ node, checked, target, onPick, onLocate }: {
-  readonly node: CanvasDrawerNode;
-  readonly checked: boolean | undefined;
-  readonly target: boolean;
-  readonly onPick: () => void;
-  readonly onLocate: () => void;
-}) {
-  return (
-    <li className="canvas-asset-drawer__node" data-selected={target || undefined} data-reference-checked={checked || undefined}>
-      <button type="button" className="canvas-asset-drawer__row canvas-asset-drawer__reference-row"
-        role={target ? undefined : "checkbox"} aria-checked={target ? undefined : (checked ?? false)}
-        aria-label={target ? `定位到节点 ${node.name}` : `选择 ${node.name}`}
-        disabled={!target && checked === undefined} onClick={target ? onLocate : onPick}>
-        <span className="canvas-asset-drawer__thumbnail">
-          <LibTVMediaIcon name={NODE_ICONS[node.kind]} size={16} />
-          {node.thumbnail ? <img key={node.thumbnail} src={node.thumbnail} alt="" loading="lazy" draggable={false}
-            onError={event => { event.currentTarget.hidden = true; }} /> : null}
-        </span>
-        <span className="canvas-asset-drawer__name" title={node.name}>{node.name}</span>
-        {target || checked ? <span aria-hidden="true" className="canvas-asset-drawer__reference-mark">
-          {target ? <Navigation size={14} /> : <Check size={14} />}
-        </span> : null}
-      </button>
-    </li>
-  );
+function writeDrawerPreference(key: string, value: string) {
+  try { localStorage.setItem(key, value); } catch { /* The open drawer still works without storage. */ }
 }
 
 export function CanvasAssetDrawer({
-  tab,
-  onTabChange,
-  onClose,
-  canvases,
-  activeCanvasId,
-  onSelectCanvas,
-  nodes,
-  groups,
-  selectedNodeKey,
-  onLocateNode,
-  onLocateGroup,
-  onRateNode,
-  referenceSelection,
-  onPickReferences,
-  children,
-}: {
+  tab, children, localFoldersContent, assetsSubView = "library", onAssetsSubViewChange,
+  onPinnedWidthChange, onTransientClose, ...listProps
+}: Omit<CanvasNodeListProps, "active" | "pinButton"> & {
   readonly tab: CanvasAssetDrawerTab | null;
-  readonly onTabChange: (tab: CanvasAssetDrawerTab) => void;
-  readonly onClose: () => void;
-  readonly canvases: readonly { readonly id: string; readonly name: string }[];
-  readonly activeCanvasId: string;
-  readonly onSelectCanvas: (id: string) => void;
-  readonly nodes: readonly CanvasDrawerNode[];
-  readonly groups: CanvasGroups;
-  readonly selectedNodeKey: string | null;
-  readonly onLocateNode: (id: string) => void;
-  readonly onLocateGroup: (id: string) => void;
-  readonly onRateNode: (id: string, rating: number) => void;
-  readonly referenceSelection?: ReadonlyMap<string, boolean> | null;
-  readonly onPickReferences?: (keys: readonly string[]) => void;
   readonly children: ReactNode;
+  readonly localFoldersContent?: ReactNode;
+  readonly assetsSubView?: CanvasAssetDrawerSubView;
+  readonly onAssetsSubViewChange?: ((view: CanvasAssetDrawerSubView) => void) | undefined;
+  readonly onPinnedWidthChange: (width: number | null) => void;
+  readonly onTransientClose: (() => void) | undefined;
 }) {
-  const [width, setWidth] = useState(320);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [kind, setKind] = useState("all");
-  const [rating, setRating] = useState("all");
-  const [view, setView] = useState("list");
-  const [foldedGroups, setFoldedGroups] = useState<ReadonlySet<string>>(() => new Set());
-  const searchRef = useRef<HTMLInputElement>(null);
-  const searchTrigger = useRef<HTMLButtonElement>(null);
-  const drag = useRef<{ readonly x: number; readonly width: number } | null>(null);
-  const id = useId();
-  const needle = query.trim().toLocaleLowerCase();
-  const byGroup = new Map<string, CanvasDrawerNode[]>();
-  const roots: (CanvasDrawerNode | string)[] = [];
-  const groupIds = new Set<string>();
-  for (const node of nodes) {
-    const groupId = node.groupId;
-    const group = groupId ? groups[groupId] : undefined;
-    if (group) groupIds.add(group.id);
-    if (kind !== "all" && node.kind !== kind) continue;
-    if (rating !== "all" && node.rating !== Number(rating)) continue;
-    if (needle && !node.name.toLocaleLowerCase().includes(needle)
-      && !group?.name.toLocaleLowerCase().includes(needle)) continue;
-    if (!group) {
-      roots.push(node);
-      continue;
+  const [nodeWidth, setNodeWidth] = useState<number>(() => {
+    const saved = Number(readDrawerPreference(NODE_LIST_WIDTH_KEY));
+    return NODE_LIST_WIDTHS.find(width => width === saved) ?? NODE_LIST_WIDTHS[0];
+  });
+  const [viewportWidth, setViewportWidth] = useState(() => document.documentElement.clientWidth);
+  const [assetWidth, setAssetWidth] = useState(320);
+  const [nodePinned, setNodePinned] = useState(false);
+  const [assetPinned, setAssetPinned] = useState(() => readDrawerPreference(ASSET_PIN_KEY) === "true");
+  const panelRef = useRef<HTMLElement>(null);
+  const drag = useRef<{ x: number; width: number; current: number } | null>(null);
+  const isNodeList = tab === "canvas";
+  const pinned = isNodeList ? nodePinned : assetPinned;
+  const availableWidths = NODE_LIST_WIDTHS.filter(width => width <= viewportWidth - 68);
+  const width = isNodeList
+    ? (availableWidths.find(candidate => candidate >= nodeWidth) ?? availableWidths.at(-1) ?? NODE_LIST_WIDTHS[0])
+    : assetWidth;
+
+  useEffect(() => {
+    const measure = () => setViewportWidth(document.documentElement.clientWidth);
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (tab === "assets") setAssetPinned(readDrawerPreference(ASSET_PIN_KEY) === "true");
+  }, [tab]);
+
+  useLayoutEffect(() => {
+    const space = Math.max(0, viewportWidth - (isNodeList ? 68 : 64));
+    onPinnedWidthChange(tab != null && pinned ? Math.min(width, space) : null);
+  }, [tab, isNodeList, pinned, width, viewportWidth, onPinnedWidthChange]);
+
+  useEffect(() => {
+    if (!isNodeList || pinned || !onTransientClose) return;
+    let dismissal: number | undefined;
+    let exitAnimation: Animation | null = null;
+    const cancelExit = () => {
+      exitAnimation?.cancel();
+      exitAnimation = null;
+    };
+    const clear = () => {
+      window.clearTimeout(dismissal);
+      dismissal = undefined;
+    };
+    const move = (event: globalThis.PointerEvent) => {
+      if (event.pointerType !== "mouse" || !(event.target instanceof Element)) return;
+      if (event.target.closest('.canvas-asset-drawer, [data-canvas-tool="outline"], .canvas-node-list-menu, .canvas-node-list-preview')) {
+        clear();
+        cancelExit();
+      } else if (dismissal == null && exitAnimation == null) {
+        dismissal = window.setTimeout(() => {
+          dismissal = undefined;
+          if (drag.current || document.querySelector(".canvas-node-list-menu") ||
+            panelRef.current?.querySelector("input:focus")) return;
+          const element = panelRef.current;
+          if (!element || window.matchMedia("(prefers-reduced-motion: reduce)").matches) { onTransientClose(); return; }
+          exitAnimation = element.animate([
+            { opacity: 1, transform: "translateX(0)" },
+            { opacity: 0, transform: "translateX(-4px)" },
+          ], { duration: NODE_LIST_LEAVE_MS, easing: NODE_LIST_LEAVE_EASING, fill: "forwards" });
+          exitAnimation.onfinish = () => { onTransientClose(); };
+        }, 150);
+      }
+    };
+    document.addEventListener("pointermove", move, { passive: true });
+    return () => {
+      clear();
+      cancelExit();
+      document.removeEventListener("pointermove", move);
+    };
+  }, [isNodeList, pinned, onTransientClose]);
+
+  const shownTab = useRef<CanvasAssetDrawerTab | null>(null);
+  useLayoutEffect(() => {
+    const previous = shownTab.current;
+    shownTab.current = tab;
+    if (tab !== "canvas" || previous === "canvas") return;
+    const element = panelRef.current;
+    if (!element || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    element.animate([
+      { opacity: 0, transform: "translateX(-4px)" },
+      { opacity: 1, transform: "translateX(0)" },
+    ], { duration: NODE_LIST_ENTER_MS, easing: NODE_LIST_ENTER_EASING });
+  }, [tab]);
+
+  const changeWidth = (next: number, save = false) => {
+    if (isNodeList) {
+      const nearest = availableWidths.reduce<number>((closest, option) =>
+        Math.abs(option - next) < Math.abs(closest - next) ? option : closest, NODE_LIST_WIDTHS[0]);
+      setNodeWidth(nearest);
+      if (drag.current) drag.current.current = nearest;
+      if (save) writeDrawerPreference(NODE_LIST_WIDTH_KEY, String(nearest));
+    } else {
+      setAssetWidth(Math.min(ASSET_WIDTH_MAX, Math.max(ASSET_WIDTH_MIN, next)));
     }
-    const members = byGroup.get(group.id);
-    if (members) members.push(node);
-    else {
-      byGroup.set(group.id, [node]);
-      roots.push(group.id);
-    }
-  }
-  const renderNode = (node: CanvasDrawerNode) => referenceSelection ? (
-    <DrawerReferenceRow key={node.id} node={node} checked={referenceSelection.get(node.id)}
-      target={selectedNodeKey === node.id} onPick={() => onPickReferences?.([node.id])} onLocate={() => onLocateNode(node.id)} />
-  ) : (
-    <DrawerNodeRow key={node.id} node={node} selected={selectedNodeKey === node.id}
-      onLocate={onLocateNode} onRate={onRateNode} />
-  );
-  const toggleGroup = (groupId: string) => {
-    setFoldedGroups((previous) => {
-      const next = new Set(previous);
-      if (next.has(groupId)) next.delete(groupId);
-      else next.add(groupId);
-      return next;
-    });
   };
   const startResize = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || drag.current) return;
     event.preventDefault();
-    const panel = event.currentTarget.parentElement;
-    drag.current = { x: event.clientX, width: panel?.getBoundingClientRect().width ?? width };
+    drag.current = { x: event.clientX, width, current: width };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
-  const changeSearch = (open: boolean) => {
-    setSearchOpen(open);
-    if (open) window.requestAnimationFrame(() => searchRef.current?.focus());
-    else {
-      setQuery("");
-      window.requestAnimationFrame(() => searchTrigger.current?.focus());
-    }
-  };
+  const pinLabel = pinned ? "取消固定侧栏" : "固定侧栏";
+  const pinButton = (
+    <button type="button" className={isNodeList ? "canvas-node-list__tool" : undefined}
+      aria-pressed={pinned} aria-label={pinLabel} data-tooltip={pinLabel} onClick={() => {
+        if (isNodeList) setNodePinned(!nodePinned);
+        else {
+          setAssetPinned(!assetPinned);
+          writeDrawerPreference(ASSET_PIN_KEY, String(!assetPinned));
+        }
+      }}>
+      <LibTVMediaIcon name={pinned ? "icon-sidebar-left" : "icon-sidebar-left-unpinned"} size={14} />
+    </button>
+  );
   return (
-    <aside id="canvas-asset-drawer" className="canvas-asset-drawer" aria-label="资产管理"
-      hidden={tab == null} style={{ width }}>
-      <div className="canvas-asset-drawer__header">
-        <span className="canvas-asset-drawer__workspace-mark" aria-hidden="true">
-          <Icon name="bounding-box" size="2xl" />
-        </span>
-        <div className="canvas-asset-drawer__project">
-          <span>无限画布</span>
-          <CanvasSelect
-            ariaLabel="切换画布"
-            className="canvas-asset-drawer__select"
-            value={activeCanvasId}
-            options={canvases.map((canvas) => ({ value: canvas.id, label: canvas.name }))}
-            onChange={onSelectCanvas}
-            chevronIcon={<LibTVMediaIcon name="icon-chevron-down-small" size={12} />}
-          />
-        </div>
-      </div>
-      <div className="canvas-asset-drawer__tabs" role="tablist" aria-label="资产管理视图">
-        {TABS.map(({ id: item, label }) => (
-          <button type="button" key={item} role="tab" aria-selected={tab === item}
-            id={id + item + "-tab"} aria-controls={id + item} tabIndex={tab === item ? 0 : -1}
-            onClick={() => onTabChange(item)}
-            onKeyDown={(event) => {
-              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-              event.preventDefault();
-              const next = event.key === "Home" ? "canvas" : event.key === "End" ? "assets"
-                : item === "canvas" ? "assets" : "canvas";
-              onTabChange(next);
-              document.getElementById(id + next + "-tab")?.focus();
-            }}>
-            {label}
-          </button>
-        ))}
-      </div>
-      <div className="canvas-asset-drawer__canvas" role="tabpanel" id={id + "canvas"}
-        aria-labelledby={id + "canvas-tab"} hidden={tab !== "canvas"}>
-        <div className="canvas-asset-drawer__tools">
-          {searchOpen ? (
-            <div className="canvas-asset-drawer__search">
-              <LibTVMediaIcon name="icon-search" size={18} />
-              <input ref={searchRef} type="search" aria-label="搜索画布节点" placeholder="搜索节点"
-                value={query} onChange={(event) => setQuery(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  changeSearch(false);
-                }} />
-              <button type="button" aria-label="关闭节点搜索" onClick={() => changeSearch(false)}>
-                <LibTVMediaIcon name="icon-close-medium" size={14} />
+    <aside id="canvas-asset-drawer" ref={panelRef} className="canvas-asset-drawer"
+      aria-label={tab === "assets" ? "资产库" : "节点列表"} data-tab={tab ?? undefined}
+      data-pinned={pinned || undefined} hidden={tab == null} style={{ width }}>
+      {tab === "assets" ? (
+        <header className="canvas-rail-drawer__heading">
+          {localFoldersContent && onAssetsSubViewChange ? (
+            <div className="canvas-asset-drawer__subtabs" role="tablist" aria-label="资产来源">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={assetsSubView === "library"}
+                className={assetsSubView === "library" ? "is-active" : undefined}
+                onClick={() => onAssetsSubViewChange("library")}
+              >
+                资产库
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={assetsSubView === "local-folders"}
+                className={assetsSubView === "local-folders" ? "is-active" : undefined}
+                onClick={() => onAssetsSubViewChange("local-folders")}
+              >
+                本地文件夹
               </button>
             </div>
           ) : (
-            <button type="button" ref={searchTrigger} aria-label="搜索画布节点" data-tooltip="搜索画布节点"
-              onClick={() => changeSearch(true)}>
-              <LibTVMediaIcon name="icon-search" size={18} />
-            </button>
+            <h2>资产库</h2>
           )}
-          <CanvasSelect
-            ariaLabel="筛选画布节点"
-            className="canvas-asset-drawer__filter"
-            value={kind} options={NODE_KINDS} onChange={setKind}
-            triggerValue={{ label: "", icon: <LibTVMediaIcon name="list-filter" size={16} /> }}
-            chevronIcon={<></>}
-          />
-          <CanvasSelect
-            ariaLabel="按评级筛选"
-            className="canvas-asset-drawer__select canvas-asset-drawer__rating-filter"
-            value={rating} options={RATINGS} onChange={setRating}
-            chevronIcon={<LibTVMediaIcon name="icon-chevron-down-small" size={12} />}
-          />
-          <CanvasSelect
-            ariaLabel="节点显示方式"
-            className="canvas-asset-drawer__view"
-            value={view}
-            options={[
-              { value: "list", label: "列表视图", icon: <LibTVMediaIcon name="icon-list-bullets" size={16} /> },
-              { value: "grid", label: "网格视图", icon: <LibTVMediaIcon name="layout-window" size={16} /> },
-              { value: "expand", label: "展开所有分组", disabled: groupIds.size === 0,
-                icon: <LibTVMediaIcon name="icon-list-expand" size={16} /> },
-              { value: "collapse", label: "收起所有分组", disabled: groupIds.size === 0,
-                icon: <LibTVMediaIcon name="icon-list-collapse" size={16} /> },
-            ]}
-            onChange={(value) => {
-              if (value === "expand") setFoldedGroups(new Set());
-              else if (value === "collapse") setFoldedGroups(groupIds);
-              else setView(value);
-            }}
-            triggerValue={{
-              label: "",
-              icon: <LibTVMediaIcon name={view === "list" ? "icon-list-bullets" : "layout-window"} size={18} />,
-            }}
-            chevronIcon={<></>}
-          />
+          {pinButton}
+        </header>
+      ) : null}
+      <CanvasNodeList {...listProps} active={isNodeList} pinButton={pinButton} />
+      <div className="canvas-asset-drawer__assets" hidden={tab !== "assets" || (Boolean(localFoldersContent) && assetsSubView === "local-folders")}>{children}</div>
+      {localFoldersContent ? (
+        <div className="canvas-asset-drawer__assets" hidden={tab !== "assets" || assetsSubView !== "local-folders"}>
+          {localFoldersContent}
         </div>
-        <div className="canvas-asset-drawer__scroll">
-          {roots.length === 0 ? (
-            <p className="canvas-asset-drawer__empty">{nodes.length ? "没有匹配的节点" : "当前画布还没有节点"}</p>
-          ) : (
-            <ul className="canvas-asset-drawer__tree" data-view={view} aria-label="画布节点">
-              {roots.map((item) => {
-                if (typeof item !== "string") return renderNode(item);
-                const group = groups[item]!;
-                const expanded = !foldedGroups.has(item);
-                const members = byGroup.get(item) ?? [];
-                const candidates = referenceSelection ? members.filter(node => referenceSelection.has(node.id)) : [];
-                const checkedCount = candidates.filter(node => referenceSelection?.get(node.id)).length;
-                return (
-                  <li key={item} className="canvas-asset-drawer__group">
-                    <div className="canvas-asset-drawer__group-heading">
-                      <button type="button" aria-label={(expanded ? "收起" : "展开") + group.name}
-                        aria-expanded={expanded} onClick={() => toggleGroup(item)}>
-                        <LibTVMediaIcon name={expanded ? "icon-chevron-down-small" : "icon-chevron-right-small"} size={12} />
-                      </button>
-                      <button type="button" className="canvas-asset-drawer__row"
-                        role={referenceSelection ? "checkbox" : undefined}
-                        aria-label={referenceSelection ? `选择整组 ${group.name}` : undefined}
-                        aria-checked={referenceSelection ? checkedCount > 0 && checkedCount < candidates.length ? "mixed"
-                          : checkedCount > 0 : undefined}
-                        disabled={referenceSelection != null && candidates.length === 0}
-                        onClick={() => referenceSelection ? onPickReferences?.(candidates.map(node => node.id)) : onLocateGroup(item)}>
-                        <LibTVMediaIcon name="workspace-layer-group-thumb" size={32} className="canvas-asset-drawer__folder" />
-                        <span className="canvas-asset-drawer__name" title={group.name}>{group.name}</span>
-                        {checkedCount > 0 ? <span className="canvas-asset-drawer__reference-mark" aria-hidden="true">
-                          {checkedCount === candidates.length ? <Check size={14} /> : <Minus size={14} />}
-                        </span> : null}
-                      </button>
-                    </div>
-                    {expanded ? <ul className="canvas-asset-drawer__members">{members.map(renderNode)}</ul> : null}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
-      </div>
-      <div className="canvas-asset-drawer__assets" role="tabpanel" id={id + "assets"}
-        aria-labelledby={id + "assets-tab"} hidden={tab !== "assets"}>
-        {children}
-      </div>
-      <footer className="canvas-asset-drawer__footer">
-        <button type="button" aria-label="收起资产管理" data-tooltip="收起资产管理" onClick={onClose}>
-          <LibTVMediaIcon name="collapse-sidebar" size={16} />
-        </button>
-        <span>共 {nodes.length + groupIds.size} 节点</span>
-      </footer>
-      <div className="canvas-asset-drawer__resize" role="separator" aria-label="调整资产管理面板宽度"
-        aria-orientation="vertical" aria-valuemin={WIDTH_MIN} aria-valuemax={WIDTH_MAX}
+      ) : null}
+      <div className="canvas-asset-drawer__resize" role="separator" aria-label="调整侧栏宽度"
+        aria-orientation="vertical" aria-valuemin={isNodeList ? NODE_LIST_WIDTHS[0] : ASSET_WIDTH_MIN}
+        aria-valuemax={isNodeList ? NODE_LIST_WIDTHS.at(-1) : ASSET_WIDTH_MAX}
         aria-valuenow={width} tabIndex={0} onPointerDown={startResize}
-        onPointerMove={(event) => {
+        onPointerMove={event => {
           if (drag.current && event.currentTarget.hasPointerCapture(event.pointerId)) {
-            setWidth(panelWidth(drag.current.width + event.clientX - drag.current.x));
+            changeWidth(drag.current.width + event.clientX - drag.current.x);
           }
         }}
-        onLostPointerCapture={() => { drag.current = null; }}
-        onKeyDown={(event) => {
+        onLostPointerCapture={() => {
+          if (drag.current && isNodeList) writeDrawerPreference(NODE_LIST_WIDTH_KEY, String(drag.current.current));
+          drag.current = null;
+        }}
+        onKeyDown={event => {
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
           event.preventDefault();
-          setWidth((value) => panelWidth(value + (event.key === "ArrowLeft" ? -16 : 16)));
+          event.stopPropagation();
+          const step = event.key === "ArrowLeft" ? -1 : 1;
+          const index = availableWidths.findIndex(candidate => candidate === width) + step;
+          changeWidth(isNodeList ? (availableWidths[index] ?? width) : width + step * 16, true);
         }} />
     </aside>
   );

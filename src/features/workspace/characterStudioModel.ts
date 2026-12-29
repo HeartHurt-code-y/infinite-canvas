@@ -5,8 +5,13 @@ import { assetNodeReferenceTarget } from "./workspaceModel";
 import { localBase64AssetClient, type MediaReferenceTarget } from "../../lib/backend";
 import type { BrandModelReferenceRole, BrandModelVersion } from "../../lib/brandModels";
 import { prepareCanvasMediaSource } from "../../lib/videoLocalEdit";
+import { CHARACTER_BODY_CONTROLS, CHARACTER_FACE_CONTROLS, characterAdjustmentKey } from "./characterStudioControls";
+import { bundledCharacterStylingPath, characterStylingInstructions, decodeCharacterStyling, EMPTY_STYLING, type CharacterStyling } from "./characterStudioStyling";
+import { characterVoiceSampleUrl } from "./characterStudioVoices";
+import { bundledCharacterPath } from "./characterStudioPresets";
 
 export const CHARACTER_BRAND = "画布角色库";
+export const CHARACTER_LIBRARY_QUERY_KEY = ["canvas-character-studio"] as const;
 export const CHARACTER_REFERENCE_LIMIT = 8;
 
 export const CHARACTER_FIELDS = {
@@ -27,27 +32,31 @@ export const CHARACTER_FIELDS = {
   outfit: { label: "服饰类别", options: ["现代", "正装", "国潮", "民族", "古装", "民国", "仙侠", "科幻", "童装", "特效"] },
   styling: { label: "服装、妆发和造型", options: [] },
   voice: { label: "音色描述", options: [] },
+  skinCleanup: { label: "祛斑祛痘", options: [] },
+  catchlight: { label: "眼神光", options: ["氧气", "清澈", "神采", "秋水", "灵动", "水光", "聚焦", "透亮", "星光", "通透"] },
 } as const;
 
 export type CharacterField = keyof typeof CHARACTER_FIELDS;
 export type CharacterLook = Partial<Record<CharacterField, string>>;
 
-export const CHARACTER_ADJUSTMENTS = {
-  complexion: "肤色亮度",
+export const CHARACTER_ADJUSTMENTS: Readonly<Record<string, string>> = {
+  complexion: "皮肤透亮",
   eyeSize: "眼睛大小",
   noseWidth: "鼻翼宽度",
   lipWidth: "嘴唇宽度",
   faceWidth: "脸部宽度",
   bodyWidth: "体态宽度",
-} as const;
-export type CharacterAdjustment = keyof typeof CHARACTER_ADJUSTMENTS;
+  ...Object.fromEntries([...CHARACTER_FACE_CONTROLS.flat(), ...CHARACTER_BODY_CONTROLS]
+    .map(label => [characterAdjustmentKey(label), label])),
+};
+export type CharacterAdjustment = string;
 export interface CharacterVisual {
   readonly adjustments: Partial<Record<CharacterAdjustment, number>>;
   readonly face?: { readonly x: number; readonly y: number; readonly radius: number };
   readonly marks: readonly { readonly kind: CharacterMark; readonly x: number; readonly y: number }[];
 }
 export const CHARACTER_MARKS = {
-  mole: "痣", scar: "疤痕", freckles: "雀斑",
+  mole: "痣", deepScar: "疤痕_深", scar: "疤痕_浅", fullFreckles: "全脸雀斑", freckles: "脸颊雀斑",
 } as const;
 export type CharacterMark = keyof typeof CHARACTER_MARKS;
 export const EMPTY_CHARACTER_VISUAL: CharacterVisual = { adjustments: {}, marks: [] };
@@ -72,6 +81,8 @@ export interface CharacterMediaSource {
   readonly label: string;
   readonly src?: string | null | undefined;
   readonly path?: string;
+  readonly presetUrl?: string;
+  readonly sampleUrl?: string;
   readonly target?: MediaReferenceTarget;
 }
 
@@ -87,13 +98,14 @@ export interface CharacterVersionInfo {
   readonly look: CharacterLook;
   readonly voiceAssetId: string | null;
   readonly visual: CharacterVisual;
+  readonly styling: CharacterStyling;
 }
 
 const LOOK_MARKER = "\n\n[canvas-character-studio/v1]\n";
 
 export function characterVersionInfo(description: string): CharacterVersionInfo {
   const marker = description.lastIndexOf(LOOK_MARKER);
-  const legacy = { description, lookName: "", look: {}, voiceAssetId: null, visual: EMPTY_CHARACTER_VISUAL };
+  const legacy = { description, lookName: "", look: {}, voiceAssetId: null, visual: EMPTY_CHARACTER_VISUAL, styling: EMPTY_STYLING };
   if (marker < 0) return legacy;
   try {
     const raw = JSON.parse(description.slice(marker + LOOK_MARKER.length)) as Record<string, unknown>;
@@ -112,6 +124,7 @@ export function characterVersionInfo(description: string): CharacterVersionInfo 
       lookName: typeof raw["lookName"] === "string" ? raw["lookName"] : "",
       voiceAssetId: typeof raw["voiceAssetId"] === "string" ? raw["voiceAssetId"] : null,
       visual: decodeCharacterVisual(raw["visual"]),
+      styling: decodeCharacterStyling(raw["styling"]),
     };
   } catch {
     return legacy;
@@ -124,6 +137,7 @@ export function encodeCharacterVersion(info: CharacterVersionInfo): string {
     look: info.look,
     voiceAssetId: info.voiceAssetId,
     visual: info.visual,
+    styling: info.styling,
   });
 }
 
@@ -154,7 +168,7 @@ function decodeCharacterVisual(value: unknown): CharacterVisual {
   };
 }
 
-export function characterPrompt(name: string, info: Pick<CharacterVersionInfo, "look" | "description" | "visual">, invariants: string) {
+export function characterPrompt(name: string, info: Pick<CharacterVersionInfo, "look" | "description" | "visual" | "styling">, invariants: string) {
   const details = (Object.keys(CHARACTER_FIELDS) as CharacterField[]).flatMap((field) => {
     const value = info.look[field]?.trim();
     return value ? [CHARACTER_FIELDS[field].label + "：" + value] : [];
@@ -163,8 +177,8 @@ export function characterPrompt(name: string, info: Pick<CharacterVersionInfo, "
     const amount = info.visual.adjustments[key] ?? 0;
     return amount ? [`${CHARACTER_ADJUSTMENTS[key]}${amount > 0 ? "增加" : "减少"} ${Math.abs(amount)}%`] : [];
   });
-  const marks = [...new Set(info.visual.marks.map(mark => CHARACTER_MARKS[mark.kind]))];
-  return [`角色「${name}」`, info.description.trim(), ...details,
+  const marks = info.visual.marks.map(mark => `${CHARACTER_MARKS[mark.kind]}（距参考图左侧 ${Math.round(mark.x * 100)}%，距顶部 ${Math.round(mark.y * 100)}%）`);
+  return [`角色「${name}」`, info.description.trim(), ...details, ...characterStylingInstructions(info.styling),
     adjustments.length ? "造型微调：" + adjustments.join("，") : "",
     marks.length ? "保留角色标记：" + marks.join("、") : "",
     invariants.trim() ? "保持一致的身份特征：" + invariants.trim() : ""]
@@ -225,6 +239,20 @@ async function prepareCharacterSource(target: MediaReferenceTarget) {
   }
 }
 
+export function characterPresetUrl(value: string) {
+  if (/^\/creation-square\/characters\/(?:studio\/\d{2}(?:-full|-face|-expression|-sheet)?|classic\/\d{3})\.webp$/.test(value)) return value;
+  if (/^\/creation-square\/lib-style\/lib-[\da-f]{14}\.webp$/.test(value)) return value;
+  const styling = bundledCharacterStylingPath(value);
+  if (styling) return styling;
+  const url = new URL(value);
+  const local = url.origin === "https://libtv-res.liblib.art" && !url.search && !url.hash
+    ? bundledCharacterPath(url.pathname.slice(1)) : undefined;
+  if (!local) {
+    throw new Error("官方角色模板地址无效。");
+  }
+  return local;
+}
+
 /** Hold materialized library files until the native importer finishes copying them. */
 export async function withCharacterSourcePaths<T>(
   sources: readonly CharacterMediaSource[],
@@ -235,6 +263,29 @@ export async function withCharacterSourcePaths<T>(
     const paths: string[] = [];
     for (const source of sources) {
       if (source.path) paths.push(source.path);
+      else if (source.presetUrl || source.sampleUrl) {
+        const url = source.sampleUrl ? characterVoiceSampleUrl(source.sampleUrl) : characterPresetUrl(source.presetUrl!);
+        const [extension, mime] = source.sampleUrl ? [url.endsWith(".wav") ? "wav" : "mp3", ""]
+          : url.endsWith(".webp") ? ["webp", "image/webp"]
+          : url.endsWith(".jpg") ? ["jpg", "image/jpeg"] : ["png", "image/png"];
+        const response = await fetch(url, { signal: AbortSignal.timeout(30000), credentials: "omit" });
+        if (!response.ok || (!source.sampleUrl && response.headers.get("content-type")?.split(";")[0] !== mime)) {
+          throw new Error(source.sampleUrl ? "音色样本暂时无法读取，请重试。" : "官方角色图片暂时无法读取，请重试。");
+        }
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        if (source.sampleUrl) {
+          const hasId3 = bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33;
+          const hasFrame = bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xe0) === 0xe0;
+          const isWav = String.fromCharCode(...bytes.subarray(0, 4)) === "RIFF" && String.fromCharCode(...bytes.subarray(8, 12)) === "WAVE";
+          if (extension === "wav" ? !isWav : !hasId3 && !hasFrame) throw new Error("音色样本没有返回可读取的音频文件。");
+        }
+        const directory = await join(await appDataDir(), "character-studio-inputs");
+        await mkdir(directory, { recursive: true });
+        const path = await join(directory, `${crypto.randomUUID()}.${extension}`);
+        releases.push(() => remove(path));
+        await writeFile(path, bytes);
+        paths.push(path);
+      }
       else if (source.target) {
         const prepared = await prepareCharacterSource(source.target);
         releases.push(prepared.release);

@@ -1,0 +1,19 @@
+:is(.canvas-element-editor, .canvas-image-mark-overlay) .canvas-element-handle {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  transform: translate(-50%, -50%);
+}
+.canvas-element-handle > span { width: 6px; height: 6px; border: 1px solid #0008; background: #fff; }
+button.canvas-element-handle { pointer-events: auto; touch-action: none; }
+.canvas-element-editor button.canvas-element-handle:hover { background: transparent; }
+.canvas-element-handle.handle-nw { top: 0; left: 0; cursor: nwse-resize; }
+.canvas-element-handle.handle-ne { top: 0; left: 100%; cursor: nesw-resize; }
+.canvas-element-handle.handle-sw { top: 100%; left: 0; cursor: nesw-resize; }
+.canvas-element-handle.handle-se { top: 100%; left: 100%; cursor: nwse-resize; }

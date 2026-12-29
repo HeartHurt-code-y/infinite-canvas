@@ -28,6 +28,7 @@ export function ProviderTokenGroupSettings({
   client = providerSettingsClient,
   credentialClient = providerSettingsClient,
   onTokenGroupsChanged = NOOP_TOKEN_GROUPS_CHANGED,
+  onKeyChanged,
 }: {
   readonly provider: ProviderConnection | null;
   readonly providers?: readonly ProviderConnection[];
@@ -35,7 +36,8 @@ export function ProviderTokenGroupSettings({
   readonly client?: ProviderSettingsClient;
   readonly credentialClient?: CredentialClient;
   /** 分组列表变化时回调，供父组件同步模型列表的「调用令牌」下拉选项。 */
-  readonly onTokenGroupsChanged?: (groups: readonly ProviderTokenGroup[]) => void;
+  readonly onTokenGroupsChanged?: (providerId: string, groups: readonly ProviderTokenGroup[]) => void;
+  readonly onKeyChanged?: (providerId: string, removedGroup?: string) => Promise<void>;
 }) {
   const inputId = useId();
   const providerSelectId = `${inputId}-provider`;
@@ -72,7 +74,6 @@ export function ProviderTokenGroupSettings({
     if (!provider) {
       setGroups([]);
       setSecrets({});
-      onTokenGroupsChangedRef.current([]);
       setLoading(false);
       return;
     }
@@ -80,7 +81,7 @@ export function ProviderTokenGroupSettings({
     try {
       const list = await client.listProviderTokenGroups(provider.id);
       setGroups(list);
-      onTokenGroupsChangedRef.current(list);
+      onTokenGroupsChangedRef.current(provider.id, list);
       const next: Record<string, string> = {};
       await Promise.all(
         list.map(async (group) => {
@@ -95,7 +96,7 @@ export function ProviderTokenGroupSettings({
     } catch (error: unknown) {
       showFailure(error, "读取令牌分组失败");
       setGroups([]);
-      onTokenGroupsChangedRef.current([]);
+      onTokenGroupsChangedRef.current(provider.id, []);
     } finally {
       setLoading(false);
     }
@@ -164,6 +165,7 @@ export function ProviderTokenGroupSettings({
         enabled: true,
         secret: secret || null,
       });
+      await onKeyChanged?.(group.providerConnectionId);
       setSuccessMessage(`分组「${group.groupName}」已保存。`);
       await reload();
     } catch (error: unknown) {
@@ -193,7 +195,8 @@ export function ProviderTokenGroupSettings({
     setSuccessMessage(null);
     try {
       await client.deleteProviderTokenGroup(group.providerConnectionId, group.groupName);
-      setSuccessMessage(`分组「${group.groupName}」已删除，其绑定的模型将回到默认令牌。`);
+      await onKeyChanged?.(group.providerConnectionId, group.groupName);
+      setSuccessMessage(`分组「${group.groupName}」已删除。相关模型已停用，重新启用后使用默认令牌。`);
       await reload();
     } catch (error: unknown) {
       showFailure(error, `删除分组「${group.groupName}」失败`);
@@ -239,8 +242,7 @@ export function ProviderTokenGroupSettings({
         <div>
           <strong id="token-group-settings-title">令牌分组</strong>
           <p>
-            同一供应商的不同分组令牌可访问不同模型（如 as 分组调 sd、默认分组调 image）；
-            每个模型在下方选择调用哪个分组的令牌。
+            不同分组令牌可以访问不同的模型。更换分组 Key 后，请重新启用该分组的模型。
           </p>
         </div>
         <span

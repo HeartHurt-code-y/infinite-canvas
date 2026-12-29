@@ -1,0 +1,26 @@
+.app-launch {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  align-items: center;
+  justify-content: center;
+  background: #17191c;
+  color: #8a919c;
+  font: 14px system-ui, sans-serif;
+  user-select: none;
+}
+
+.app-launch__spinner {
+  width: 28px;
+  height: 28px;
+  border: 3px solid #2e3338;
+  border-top-color: #6ea8fe;
+  border-radius: 50%;
+  animation: app-launch-spin 0.9s linear infinite;
+}
+
+@keyframes app-launch-spin {
+  to { transform: rotate(360deg); }
+}

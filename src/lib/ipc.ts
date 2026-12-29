@@ -1,5 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
+import {
+  debug as pluginLogDebug,
+  error as pluginLogError,
+  info as pluginLogInfo,
+  warn as pluginLogWarn,
+} from "@tauri-apps/plugin-log";
 import * as v from "valibot";
 
 /**
@@ -88,7 +94,7 @@ export async function invokeDesktop<TSchema extends v.GenericSchema>(
       args === undefined ? await invoke<unknown>(command) : await invoke<unknown>(command, args);
     return parseBackendPayload(command, schema, payload);
   } catch (error) {
-    frontendLog("error", `桌面命令失败（${command}）：${formatRawBackendError(error)}`);
+    frontendLog("error", `桌面命令失败（${command}）：${formatCompactLogError(error)}`);
     throw error;
   }
 }
@@ -98,6 +104,15 @@ export async function invokeDesktopVoid(
   args?: Record<string, unknown>,
 ): Promise<void> {
   await invokeDesktop(command, v.unknown(), args);
+}
+
+export async function notifyDesktop(eventName: string, payload: string): Promise<void> {
+  if (!isDesktopRuntime()) return;
+  try {
+    await emit(eventName, payload);
+  } catch (error) {
+    frontendLog("warn", `桌面事件发送失败（${eventName}）：${formatCompactLogError(error)}`);
+  }
 }
 
 /**
@@ -118,7 +133,7 @@ export function subscribeBackendEvent<TSchema extends v.GenericSchema>(
     } catch (error) {
       frontendLog(
         "error",
-        `后端事件解析失败（event:${eventName.replaceAll("-", "_")}）：${formatRawBackendError(error)}`,
+        `后端事件解析失败（event:${eventName.replaceAll("-", "_")}）：${formatCompactLogError(error)}`,
       );
     }
   });
@@ -130,37 +145,88 @@ export function subscribeBackendEvent<TSchema extends v.GenericSchema>(
   };
 }
 
-export type FrontendLogLevel = "info" | "warn" | "error";
+export type FrontendLogLevel = "debug" | "info" | "warn" | "error";
 
-/**
- * 前端结构化日志：桌面运行时通过 tauri-plugin-log 写入与后端一致的日志文件
- * （与 [staging]/[generation] 等前缀同通道，便于串联排查）；
- * 浏览器/测试环境回退到 console。日志写入失败永远静默，不影响业务流程。
- */
-export function frontendLog(level: FrontendLogLevel, message: string): void {
-  if (isDesktopRuntime()) {
-    void (async () => {
-      const pluginLog = await import("@tauri-apps/plugin-log");
-      if (level === "error") {
-        await pluginLog.error(message);
-      } else if (level === "warn") {
-        await pluginLog.warn(message);
-      } else {
-        await pluginLog.info(message);
-      }
-    })().catch(() => undefined);
-    return;
+let cachedWindowTag: string | null = null;
+
+function currentWindowTag(): string {
+  if (cachedWindowTag !== null) return cachedWindowTag;
+  if (typeof window === "undefined") {
+    cachedWindowTag = "[win:ssr]";
+    return cachedWindowTag;
   }
-  // Tauri log 插件不可用（如纯浏览器调试）时的兜底输出，console 在此为有意降级。
+  const path = window.location?.pathname ?? "";
+  const search = window.location?.search ?? "";
+  cachedWindowTag =
+    path.endsWith("/create.html") || search.includes("view=create") ? "[win:create]" : "[win:main]";
+  return cachedWindowTag;
+}
+
+function isDevConsoleMirrorEnabled(): boolean {
+  if (typeof window === "undefined") return false;
+  const host = window.location?.hostname ?? "";
+  return host === "localhost" || host === "127.0.0.1";
+}
+
+function emitToConsole(level: FrontendLogLevel, message: string): void {
   /* eslint-disable no-console */
   if (level === "error") {
     console.error(message);
   } else if (level === "warn") {
     console.warn(message);
+  } else if (level === "debug") {
+    console.debug(message);
   } else {
     console.info(message);
   }
   /* eslint-enable no-console */
+}
+
+/**
+ * 前端结构化日志：桌面运行时通过静态导入的 tauri-plugin-log 写入与后端一致的日志文件
+ * （保持调用栈完整、附带窗口标签，开发态同步镜像到 DevTools 控制台）；
+ * 浏览器/测试环境回退到 console。日志写入失败永远静默，不影响业务流程。
+ */
+export function frontendLog(level: FrontendLogLevel, message: string): void {
+  const tagged = `${currentWindowTag()} ${message}`;
+  if (isDesktopRuntime()) {
+    if (isDevConsoleMirrorEnabled()) {
+      emitToConsole(level, tagged);
+    }
+    const pending =
+      level === "error"
+        ? pluginLogError(tagged)
+        : level === "warn"
+          ? pluginLogWarn(tagged)
+          : level === "debug"
+            ? pluginLogDebug(tagged)
+            : pluginLogInfo(tagged);
+    void pending.catch(() => undefined);
+    return;
+  }
+  // Tauri log 插件不可用（如纯浏览器调试）时的兜底输出，console 在此为有意降级。
+  emitToConsole(level, tagged);
+}
+
+function formatCompactLogError(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) {
+    try {
+      return JSON.stringify({
+        ...error,
+        name: error.name,
+        message: error.message,
+        stack: error.stack,
+      });
+    } catch {
+      return `${error.name}: ${error.message}${error.stack ? `\n${error.stack}` : ""}`;
+    }
+  }
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return String(error);
+  }
 }
 
 export function formatRawBackendError(error: unknown): string {

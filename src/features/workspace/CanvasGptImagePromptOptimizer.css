@@ -1,0 +1,104 @@
+.canvas-video-modal.canvas-image-optimize {
+  width: min(820px, 100%);
+}
+
+.canvas-image-optimize > p,
+.canvas-image-optimize small,
+.canvas-image-optimize__cases p {
+  margin: 0;
+  color: var(--nt-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.canvas-image-optimize__settings,
+.canvas-image-optimize__preview {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-sm);
+}
+
+.canvas-image-optimize__settings {
+  grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr));
+}
+
+.canvas-image-optimize :is(textarea, input[type="search"]) {
+  padding: var(--space-xs) var(--space-sm);
+  color: inherit;
+  background: var(--canvas-chip-bg);
+  border: var(--rule-thin) solid var(--border-default);
+  border-radius: var(--radius-sm);
+  font: inherit;
+}
+
+.canvas-image-optimize textarea {
+  resize: vertical;
+  min-height: 64px;
+}
+
+.canvas-image-optimize__preview textarea {
+  min-height: 128px;
+}
+
+.canvas-image-optimize .canvas-image-optimize__vision {
+  display: flex;
+  align-items: center;
+}
+
+.canvas-image-optimize__vision input[type="checkbox"] {
+  width: auto;
+  accent-color: var(--nt-text-brand);
+}
+
+.canvas-image-optimize__cases {
+  padding: var(--space-xs) var(--space-sm);
+  border: var(--rule-thin) solid var(--border-default);
+  border-radius: var(--radius-sm);
+}
+
+.canvas-image-optimize__cases summary {
+  cursor: pointer;
+}
+
+.canvas-image-optimize__cases :is(p, label) {
+  margin-top: var(--space-xs);
+}
+
+.canvas-image-optimize__cases ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  padding: 0;
+  list-style: none;
+}
+
+.canvas-image-optimize__cases button[aria-pressed="true"] {
+  color: var(--nt-text-brand);
+  border-color: currentColor;
+}
+
+.canvas-image-optimize__pagination,
+.canvas-image-optimize footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.canvas-image-optimize footer {
+  justify-content: flex-end;
+}
+
+.canvas-image-optimize footer button {
+  min-height: 36px;
+  padding-inline: var(--space-sm);
+}
+
+.canvas-image-optimize footer button:last-child:not(:disabled) {
+  color: var(--panel-background);
+  background: var(--nt-bg-invert);
+}
+
+@media (max-width: 620px) {
+  .canvas-image-optimize__settings,
+  .canvas-image-optimize__preview { grid-template-columns: minmax(0, 1fr); }
+}

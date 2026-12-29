@@ -6,9 +6,19 @@
 .canvas-image-marking .react-flow__handle { visibility: hidden; }
 .canvas-image-marking .react-flow__node :is(img, button) { cursor: crosshair; }
 .canvas-image-marking .canvas-node-toolbar--media { visibility: hidden; }
+.canvas-image-marking .video-generation-preview .canvas-node-preview__media::after,
+.canvas-image-marking .canvas-asset-node--video .canvas-asset-node__visual::after {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  background: rgb(0 0 0 / 36%);
+  pointer-events: none;
+  content: "";
+}
 .canvas-image-mark-overlay { position: fixed; z-index: calc(var(--z-modal) - 2); pointer-events: none; }
 .canvas-image-mark-overlay:is(:hover, :focus-within) { z-index: calc(var(--z-modal) - 1); }
 .canvas-image-mark-overlay__box { position: absolute; border: 2px solid rgb(255 255 255 / 80%); border-radius: 2px; }
+.canvas-image-mark-overlay__box:has(.canvas-element-handle) { z-index: 1; }
 .canvas-image-mark-overlay__label { position: absolute; display: flex; align-items: center; gap: 4px; transform: translate(-50%, calc(-100% - 8px)); pointer-events: auto; }
 .canvas-image-mark-overlay__label > button, .canvas-image-mark-overlay__label > span { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 12px; border: 1px solid rgb(255 255 255 / 10%); border-radius: 999px; background: #2a2a2a; color: white; box-shadow: 0 8px 16px rgb(0 0 0 / 24%); font-size: 14px; line-height: 20px; white-space: nowrap; }
 .canvas-image-mark-overlay__label > button:hover { background: #333; }
@@ -23,6 +33,33 @@
 .canvas-image-mark-menu button i { width: 8px; height: 8px; flex: none; border-radius: 50%; background: rgb(255 255 255 / 60%); }
 .canvas-image-mark-menu button:is(:hover, :focus-visible) { background: var(--canvas-controls-hover); }
 .canvas-image-mark-menu button:focus-visible, .canvas-image-mark-overlay button:focus-visible { outline: 2px solid var(--nt-text-default); outline-offset: 2px; }
-.mention-chip[data-mark-id^="image-mark-"] { cursor: pointer; }
-.mention-chip[data-mark-id^="image-mark-"]:focus-visible { outline: 2px solid var(--nt-text-default); outline-offset: 2px; }
+.mention-chip.mention-chip--image-mark {
+  display: inline-flex;
+  box-sizing: border-box;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  margin: 0;
+  padding: 0 6px;
+  border: 1px solid var(--canvas-controls-border);
+  border-radius: var(--radius-round);
+  background: var(--canvas-controls-active);
+  color: var(--canvas-controls-text);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1;
+  vertical-align: middle;
+}
+.mention-chip.mention-chip--image-mark::before { content: none; }
+.mention-chip--image-mark[role="button"] { cursor: pointer; }
+.mention-chip--image-mark[role="button"]:focus-visible { outline: 2px solid var(--nt-text-default); outline-offset: 2px; }
+.mention-chip--image-mark .mention-chip__mark-thumbnail {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.mention-chip__mark-thumbnail + .mention-chip__mark-sparkle { display: none; }
+.mention-chip__mark-sparkle { font-size: 10px; opacity: .8; }
+.mention-chip__mark-chevron { margin-inline-start: 2px; font-size: 12px; opacity: .5; }
 @media (prefers-reduced-motion: reduce) { .canvas-image-mark-overlay .spin-icon { animation: none; } }

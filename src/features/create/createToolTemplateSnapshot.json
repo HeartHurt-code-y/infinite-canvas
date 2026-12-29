@@ -1,0 +1,486 @@
+{
+  "image_remake": [
+    {
+      "name": "磨砂来电界面",
+      "cover": "image_remake-0.webp",
+      "reference": "image_remake-0.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "手账拼贴封面",
+      "cover": "image_remake-1.webp",
+      "reference": "image_remake-1.webp",
+      "ratio": "3:2",
+      "resolution": "2K"
+    },
+    {
+      "name": "复古双像叠字",
+      "cover": "image_remake-2.webp",
+      "reference": "image_remake-2.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "复古星芒拼贴",
+      "cover": "image_remake-3.webp",
+      "reference": "image_remake-3.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "人物尺寸反差",
+      "cover": "image_remake-4.webp",
+      "reference": "image_remake-4.webp",
+      "ratio": "2:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "荧光大字封面",
+      "cover": "image_remake-5.webp",
+      "reference": "image_remake-5.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "夸张大头写真",
+      "cover": "image_remake-6.webp",
+      "reference": "image_remake-6.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "复古头像桌面",
+      "cover": "image_remake-7.webp",
+      "reference": "image_remake-7.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "复古敞篷海报",
+      "cover": "image_remake-8.webp",
+      "reference": "image_remake-8.webp",
+      "ratio": "2:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "撞色圆窗封面",
+      "cover": "image_remake-9.webp",
+      "reference": "image_remake-9.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "游戏生活界面",
+      "cover": "image_remake-10.webp",
+      "reference": "image_remake-10.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "三色星芒海报",
+      "cover": "image_remake-11.webp",
+      "reference": "image_remake-11.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "穿搭细节索引",
+      "cover": "image_remake-12.webp",
+      "reference": "image_remake-12.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "大字悬浮塑像",
+      "cover": "image_remake-13.webp",
+      "reference": "image_remake-13.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "日历编辑叠窗",
+      "cover": "image_remake-14.webp",
+      "reference": "image_remake-14.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "头顶微缩人像",
+      "cover": "image_remake-15.webp",
+      "reference": "image_remake-15.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "复古画板穿搭",
+      "cover": "image_remake-16.webp",
+      "reference": "image_remake-16.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "手绘纸片换装",
+      "cover": "image_remake-17.webp",
+      "reference": "image_remake-17.webp",
+      "ratio": "1:1",
+      "resolution": "2K"
+    },
+    {
+      "name": "大字悬浮塑像",
+      "cover": "image_remake-18.webp",
+      "reference": "image_remake-18.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    }
+  ],
+  "outfit_swap": [
+    {
+      "name": "缎面头巾珍珠水光妆",
+      "cover": "outfit_swap-0.webp",
+      "reference": "outfit_swap-0.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "浅铂金雀斑柔粉特写",
+      "cover": "outfit_swap-1.webp",
+      "reference": "outfit_swap-1.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "铂金直发银晶珠宝妆",
+      "cover": "outfit_swap-2.webp",
+      "reference": "outfit_swap-2.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "薄荷眼线浅金糖果妆",
+      "cover": "outfit_swap-3.webp",
+      "reference": "outfit_swap-3.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "湿发托腮慵懒男装",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "铜红波波头蝴蝶制服妆",
+      "cover": "outfit_swap-5.webp",
+      "reference": "outfit_swap-5.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "银框眼镜回眸水光妆",
+      "cover": "outfit_swap-6.webp",
+      "reference": "outfit_swap-6.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "银发夹蓝针织贴纸妆",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "冬日飘雪齐刘海特写",
+      "cover": "outfit_swap-8.webp",
+      "reference": "outfit_swap-8.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "猫耳盘发柔粉蝴蝶结妆",
+      "cover": "outfit_swap-9.webp",
+      "reference": "outfit_swap-9.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "黑色皮衣利落男装妆",
+      "cover": "outfit_swap-10.webp",
+      "reference": "outfit_swap-10.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "粉色毛绒帽短发珍珠妆",
+      "cover": "outfit_swap-11.webp",
+      "reference": "outfit_swap-11.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "古金花冠蕾丝烛光妆",
+      "cover": "outfit_swap-12.webp",
+      "reference": "outfit_swap-12.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "蕾丝花帽复古人偶妆",
+      "cover": "outfit_swap-13.webp",
+      "reference": "outfit_swap-13.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "军绿外套舞台战损妆",
+      "cover": "outfit_swap-14.webp",
+      "reference": "outfit_swap-14.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "彩色渐变眼影水钻妆",
+      "cover": "outfit_swap-15.webp",
+      "reference": "outfit_swap-15.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "钴蓝背景棒棒糖眨眼妆",
+      "cover": "outfit_swap-16.webp",
+      "reference": "outfit_swap-16.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "指尖触唇清透针织妆",
+      "cover": "outfit_swap-17.webp",
+      "reference": "outfit_swap-17.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "低束花饰陶土暖色妆",
+      "cover": "outfit_swap-18.webp",
+      "reference": "outfit_swap-18.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "冰蓝毛绒蜜桃美妆",
+      "cover": "outfit_swap-19.webp",
+      "reference": "outfit_swap-19.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    }
+  ],
+  "product_photography": [
+    {
+      "name": "亚马逊英雄图",
+      "cover": "product_photography-0.webp",
+      "variantLabel": "产品视角",
+      "variants": [
+        "斜侧角",
+        "正视角"
+      ],
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "产品白底图",
+      "cover": "product_photography-1.webp",
+      "variantLabel": "产品视角",
+      "variants": [
+        "默认",
+        "45°视角",
+        "俯视角",
+        "侧视角",
+        "正视角"
+      ],
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "产品细节展示图",
+      "cover": "product_photography-2.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "产品使用场景图",
+      "cover": "product_photography-3.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "鲜果环绕大片",
+      "cover": "product_photography-4.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "针织手持特写",
+      "cover": "product_photography-5.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "撞色瓷砖海报",
+      "cover": "product_photography-6.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "窗边暖光静物",
+      "cover": "product_photography-7.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "伸手拿取特写",
+      "cover": "product_photography-8.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "随身好物入包",
+      "cover": "product_photography-9.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "网球场景摄影",
+      "cover": "product_photography-10.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "娃娃机好物秀",
+      "cover": "product_photography-11.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "夏日手持街拍",
+      "cover": "product_photography-12.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "蓝柜好物陈列",
+      "cover": "product_photography-13.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    }
+  ],
+  "product_poster": [
+    {
+      "name": "通用电商主图设计",
+      "cover": "product_poster-0.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "亚马逊电商主图设计",
+      "cover": "product_poster-1.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "产品使用场景图",
+      "cover": "product_poster-2.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "亚马逊产品场景图",
+      "cover": "product_poster-3.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "产品细节介绍图",
+      "cover": "product_poster-4.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "看台运动大片",
+      "cover": "product_poster-5.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "荧光大字封面",
+      "cover": "product_poster-6.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "波普网点拼贴",
+      "cover": "product_poster-7.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "像素撞色海报",
+      "cover": "product_poster-8.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "票券促销海报",
+      "cover": "product_poster-9.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    },
+    {
+      "name": "悬浮矿石海报",
+      "cover": "product_poster-10.webp",
+      "ratio": "4:3",
+      "resolution": "2K"
+    }
+  ],
+  "ad_poster_remake": [
+    {
+      "name": "看台运动大片",
+      "cover": "ad_poster_remake-0.webp",
+      "reference": "ad_poster_remake-0.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "荧光大字封面",
+      "cover": "ad_poster_remake-1.webp",
+      "reference": "ad_poster_remake-1.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "波普网点拼贴",
+      "cover": "ad_poster_remake-2.webp",
+      "reference": "ad_poster_remake-2.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "悬浮矿石海报",
+      "cover": "ad_poster_remake-3.webp",
+      "reference": "ad_poster_remake-3.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "像素撞色海报",
+      "cover": "ad_poster_remake-4.webp",
+      "reference": "ad_poster_remake-4.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    },
+    {
+      "name": "票券促销海报",
+      "cover": "ad_poster_remake-5.webp",
+      "reference": "ad_poster_remake-5.webp",
+      "ratio": "3:4",
+      "resolution": "2K"
+    }
+  ]
+}

@@ -2,8 +2,10 @@ import type { CanvasDocument, CanvasNodeEntry, CanvasNodesByKey } from "../canva
 import {
   adoptMissingGenerationInputSlots,
   occupyingGenerationInputKeys,
+  isGenerationMediaConsumer,
 } from "../canvas/generationInputSlots";
 import { stripMarkdown } from "../../lib/promptContent";
+import { canvasStoryboardPreset } from "../../lib/canvasImagePresets";
 import { imageNodePreview } from "./imageNodeResults";
 import type { ConnectedLibraryResource } from "./canvasLibraryResources";
 import {
@@ -77,6 +79,7 @@ export function canvasNodeIndex(entries: readonly CanvasNodeEntry[]): CanvasNode
       entries.flatMap((e) => (e.type === "videoClip" ? [[e.data.key, e.data]] : [])),
     ),
     director: new Map(entries.flatMap(e => e.type === "director" ? [[e.data.key, e.data]] : [])),
+    shotBreakdown: new Map(entries.flatMap(e => e.type === "shotBreakdown" ? [[e.data.key, e.data]] : [])),
     result: new Map(entries.flatMap((e) => (e.type === "result" ? [[e.data.key, e.data]] : []))),
     output: new Map(entries.flatMap((e) => (e.type === "output" ? [[e.data.key, e.data]] : []))),
   };
@@ -89,6 +92,7 @@ export function canvasNodesByKeyFromDocument(document: CanvasDocument): CanvasNo
     screenplay: new Map((document.screenplayNodes ?? []).map((n) => [n.key, n])),
     videoClip: new Map((document.videoClipNodes ?? []).map((n) => [n.key, n])),
     director: new Map((document.directorNodes ?? []).map(n => [n.key, n])),
+    shotBreakdown: new Map((document.shotBreakdownNodes ?? []).map(n => [n.key, n])),
     result: new Map(document.resultNodes.map((n) => [n.key, n])),
     output: new Map((document.outputNodes ?? []).map((n) => [n.key, n])),
   };
@@ -351,6 +355,10 @@ function buildInputSnapshot(
     const pending: { sourceKey: string; edgeId: string; name: string }[] = [];
     const libraryResources: ConnectedLibraryResource[] = [];
     const directEdges = incoming!.get(targetKey) ?? [];
+    const target = nodeByKey.gen.get(targetKey);
+    const useUpscaleSource = target?.kind === "image" && target.config.imageMode === "upscale";
+    const useStoryboardFrames = target?.kind === "image" && !useUpscaleSource
+      && canvasStoryboardPreset(target.config.imagePreset?.scene) != null;
     for (const edge of directEdges) {
       const source = nodes.get(edge.fromKey);
       if (source?.type === "asset" && source.data.libraryResource) {
@@ -395,6 +403,14 @@ function buildInputSnapshot(
           name: entry?.type === "output" ? (entry.data.name ?? "待完成产物") : next.key,
         });
       }
+      // 分镜引用已有图片节点时，节点产物就是参考画面。原任务的输入仍可另行直连。
+      // 深度结果对应 LibTV 的 VIDEO_RESOURCE：下游只引用深度视频，
+      // 不把用于计算深度的原片再次送进下一次生成。
+      if (entry?.type === "gen" && entry.data.kind === "video" && entry.data.config.depthTask) continue;
+      // 高清处理已经存在的图片。裁片和生成结果的溯源边不提供第二张输入图。
+      if (useUpscaleSource && payload.media.some(item => item.kind === "image")) continue;
+      if (useStoryboardFrames && entry?.type === "gen" && entry.data.kind === "image"
+        && payload.media.some(item => item.kind === "image")) continue;
       for (let i = parents.length - 1; i >= 0; i--) {
         stack.push({ key: parents[i]!.fromKey, edgeId: next.edgeId });
       }
@@ -429,18 +445,15 @@ function buildInputSnapshot(
       return depthByKey.get(key)!;
     };
     media.sort((a, b) => computeDepth(b.sourceKey) - computeDepth(a.sourceKey));
-    // 生成节点（图片/视频）若配置了 inputSlots，则直连素材按槽位位置落座：
+    // 参考素材按已保存的槽位顺序排列，未入账的上游素材沿用解析顺序。
     // 槽位是这份清单的位置账本，被解绑/删除的素材留下空槽（null），其余素材不整体前移，
     // 新连线回填空槽后拿回原来的位置。素材数组保持同一顺序，空槽不占位，
     // 渲染层再按 mediaPosition 逐行展开，把空槽显示为空位行。
     // 槽位表可能残留指向已删除节点/已解绑素材的 key：它们不出现在本次素材里，直接跳过。
     // 已经连上却没入账的直连来源（拖线建节点的旧文档）按连线先后插回槽位，避免后连的图抢走顺序 1。
     const targetEntry = nodes.get(targetKey);
-    const targetSlots =
-      targetEntry?.type === "gen" &&
-      (targetEntry.data.kind === "image" || targetEntry.data.kind === "video")
-        ? targetEntry.data.config.inputSlots
-        : undefined;
+    const targetSlots = targetEntry && isGenerationMediaConsumer(targetEntry)
+      ? targetEntry.data.config.inputSlots : undefined;
     if (targetSlots && targetSlots.length > 0) {
       const occupyingKeys = occupyingGenerationInputKeys(incoming!.get(targetKey) ?? [], (key) =>
         nodes.get(key),

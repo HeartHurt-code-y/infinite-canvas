@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { ErrorAlert } from "../../components/ErrorAlert";
 import { generationClient, type GenerationTaskSummary } from "../../lib/backend";
-import { canPromoteSeedanceDraft, isSeedanceDraftModel, isSeedanceDraftTask, seedanceDraftPromotionProblem } from "../../lib/seedanceDraft";
+import {
+  canPromoteSeedanceDraft, isSeedanceDraftTask, seedanceDraftFinalResolutions,
+  seedanceDraftPromotionProblem, supportsSeedanceDraft, type SeedanceDraftFinalResolution,
+} from "../../lib/seedanceDraft";
 import { LibTVMediaIcon } from "./LibTVMediaIcon";
 import "./CanvasSeedanceDraftAction.css";
 
@@ -9,18 +12,20 @@ import "./CanvasSeedanceDraftAction.css";
 export function CanvasSeedanceDraftAction({ taskId, tasks, onPromote, onOpenTask }: {
   readonly taskId: string;
   readonly tasks: readonly GenerationTaskSummary[];
-  readonly onPromote: (taskId: string) => Promise<string>;
+  readonly onPromote: (taskId: string, resolution: SeedanceDraftFinalResolution) => Promise<string>;
   readonly onOpenTask: (taskId: string) => void;
 }) {
-  const [eligible, setEligible] = useState(false);
+  const [resolutions, setResolutions] = useState<readonly SeedanceDraftFinalResolution[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [submittingResolution, setSubmittingResolution] = useState<SeedanceDraftFinalResolution | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [finalTaskId, setFinalTaskId] = useState<string | null>(null);
   const submitting = useRef(false);
   const task = tasks.find(task => task.id === taskId);
   const finalStatus = tasks.find(task => task.id === finalTaskId)?.status;
-  const candidate = task == null || isSeedanceDraftModel(task.remoteModelIdSnapshot ?? "");
+  const candidate = task == null || supportsSeedanceDraft(
+    task.adapterIdSnapshot ?? "moyu_v1", task.remoteModelIdSnapshot ?? "",
+  );
 
   useEffect(() => {
     let alive = true;
@@ -30,7 +35,8 @@ export function CanvasSeedanceDraftAction({ taskId, tasks, onPromote, onOpenTask
       // Inspect the actual supplier response once for completed sample candidates, never poll detail.
       const archived = await generationClient.get(taskId);
       if (alive) {
-        setEligible(canPromoteSeedanceDraft(archived));
+        setResolutions(canPromoteSeedanceDraft(archived)
+          ? seedanceDraftFinalResolutions(archived.summary.adapterIdSnapshot) : []);
         setProblem(seedanceDraftPromotionProblem(archived));
       }
     }).catch(() => { /* The existing task-history entry remains available. */ });
@@ -48,20 +54,20 @@ export function CanvasSeedanceDraftAction({ taskId, tasks, onPromote, onOpenTask
     return () => { alive = false; };
   }, [finalStatus, finalTaskId]);
 
-  if (!eligible && !problem) return null;
+  if (resolutions.length === 0 && !problem) return null;
 
-  const promote = async () => {
+  const promote = async (resolution: SeedanceDraftFinalResolution) => {
     if (submitting.current || finalTaskId) return;
     submitting.current = true;
-    setBusy(true);
+    setSubmittingResolution(resolution);
     setError(null);
     try {
-      setFinalTaskId(await onPromote(taskId));
+      setFinalTaskId(await onPromote(taskId, resolution));
     } catch (cause) {
       setError(cause);
     } finally {
       submitting.current = false;
-      setBusy(false);
+      setSubmittingResolution(null);
     }
   };
 
@@ -73,12 +79,16 @@ export function CanvasSeedanceDraftAction({ taskId, tasks, onPromote, onOpenTask
       <span>{problem ? "样片未生效" : "样片"}</span>
       {finalTaskId ? <button type="button" onClick={() => onOpenTask(finalTaskId)}>查看正片任务</button>
         : problem ? <button type="button" onClick={() => onOpenTask(taskId)}>查看任务</button>
-        : <button type="button" disabled={busy} onClick={() => void promote()}
-          aria-label="样片已确认，生成 1080p 正片"
-          data-tooltip="确认样片后创建独立付费任务，保留原样片。">
-          <LibTVMediaIcon name={busy ? "icon-loading" : "hd"} size={14} className={busy ? "spin-icon" : ""} />
-          {busy ? "提交正片中…" : "生成 1080P 正片"}
-        </button>}
+        : resolutions.map(resolution => {
+          const busy = submittingResolution === resolution;
+          const label = `生成 ${resolution.toUpperCase()} 正片`;
+          return <button key={resolution} type="button" disabled={submittingResolution != null}
+            onClick={() => void promote(resolution)} aria-label={label}
+            data-tooltip="确认样片后创建独立付费任务，保留原样片。">
+            <LibTVMediaIcon name={busy ? "icon-loading" : "hd"} size={14} className={busy ? "spin-icon" : ""} />
+            {busy ? "提交正片中…" : label}
+          </button>;
+        })}
     </div>
     {error != null || problem ? <ErrorAlert error={error ?? problem} variant="inline" /> : null}
   </div>;

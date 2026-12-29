@@ -4,6 +4,7 @@ import type { MediaReferenceTarget } from "./backend";
 export interface ImageMarkSuggestion {
   readonly label: string;
   readonly bbox: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+  readonly approximate?: boolean;
 }
 
 export interface ImageMark {
@@ -44,8 +45,3 @@ export function imageMarkDescription(mark: ImageMark): string {
   return `${mark.sourceName}中的局部元素，区域：左 ${Math.round(x * 100)}%、上 ${Math.round(y * 100)}%、宽 ${Math.round(width * 100)}%、高 ${Math.round(height * 100)}%`;
 }
 
-export function imageMarkRecognitionPrompt(point: ImageMark["point"]): string {
-  return `识别参考图片中归一化坐标 (${point.x.toFixed(4)}, ${point.y.toFixed(4)}) 指向的可见元素。坐标原点为图片左上角，x 向右、y 向下，宽高均归一化为 1。
-返回 1 至 5 个包含该点的候选，从最具体的局部到所属物体排列。label 用简短中文描述真实可见的元素及其颜色；bbox 是该元素的完整边界框，x/y/width/height 都是 0 到 1 的数字。不要猜测身份或不可见内容。没有可辨认元素时返回空 suggestions。
-只输出严格 JSON，不要代码围栏或解释：{"suggestions":[{"label":"元素名称","bbox":{"x":0.1,"y":0.2,"width":0.3,"height":0.4}}]}`;
-}

@@ -1,5 +1,5 @@
 /*
- * Agent 模式（即梦 `?type=agentic`）的浮坞与三块浮层。
+ * Agent 模式（原站 `?type=agentic`）的浮坞与三块浮层。
  *
  * 数值全部来自 2026-10-22 的实测计算样式，落在 tokens.css 的
  * `--size-create-agentic-*` / `--radius-create-agentic-*` /
@@ -25,7 +25,7 @@
   display: flex;
   flex-direction: column;
   /*
-   * 即梦的字体栈（活体实测：正文 `CapCut Sans, PingFang SC, …`，
+   * 原站的字体栈（活体实测：正文 `CapCut Sans, PingFang SC, …`，
    * 工具条按钮 `Montserrat, CapCut Sans, …`）。
    * 写在这一层而不是只写在整页容器上：浮坞要能独立渲染也保持原站字形。
    */
@@ -90,6 +90,20 @@
   overflow: visible;
 }
 
+.create-agent-dock__references[data-populated="true"] {
+  width: auto;
+  max-width: 46%;
+  padding: 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.create-agent-dock__references[data-populated="true"] .create-agent-reference-upload:hover {
+  width: var(--size-create-agentic-reference);
+  height: var(--size-create-agentic-reference-h);
+  transform: rotate(var(--angle-create-agentic-reference));
+}
+
 .create-agent-reference {
   position: relative;
   flex: 0 0 auto;
@@ -113,7 +127,21 @@
   color: var(--color-create-text-ghost);
 }
 
-.create-agent-reference__remove {
+.create-agent-reference__insert {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.create-agent-reference[draggable="true"] .create-agent-reference__insert { cursor: grab; }
+.create-agent-reference__insert:focus-visible { outline-offset: -2px; }
+
+.create-agent-reference__remove,
+.create-agent-reference__actions {
   position: absolute;
   top: 2px;
   right: 2px;
@@ -128,6 +156,29 @@
   color: var(--color-create-text);
   cursor: pointer;
 }
+
+.create-agent-reference__actions { top: auto; bottom: 2px; }
+
+.create-agent-reference__action-list {
+  display: grid;
+  gap: 2px;
+  padding: 5px;
+  border: 1px solid var(--color-create-stroke-soft);
+  border-radius: 10px;
+  background: var(--color-create-block);
+}
+
+.create-agent-reference__action-list button {
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-create-text);
+  text-align: left;
+}
+.create-agent-reference__action-list button:enabled { cursor: pointer; }
+.create-agent-reference__action-list button:enabled:hover { background: var(--color-create-stroke-soft); }
+.create-agent-reference__action-list button:disabled { opacity: 0.45; }
 
 .create-agent-reference-upload {
   display: grid;
@@ -157,7 +208,7 @@
  * 悬停态：实测 `.reference-item` 的 hover 是
  * `translateY(-8px) scale(1.125)`、active 是 `scale(.98)`（css/async/420 与 5650）。
  *
- * 尺寸也要变：即梦实测的 `reference-upload` 静止时 48×64、悬停时 56×70
+ * 尺寸也要变：原站实测的 `reference-upload` 静止时 48×64、悬停时 56×70
  * （`--size-create-agentic-reference-h-hover`）。只缩放不改尺寸，
  * 磁贴周围的留白对不上。
  */
@@ -182,33 +233,64 @@
   overflow: hidden;
 }
 
-.create-agent-dock__prompt textarea {
-  display: block;
-  width: 100%;
+.create-agent-prompt-editor {
   min-height: 4.75rem;
-  /* 即梦的 `.tiptap` 是 `padding-right: 4px`（滚动条占位），不是 8px。 */
+  max-height: 16rem;
   padding: 0 var(--space-2xs) 0 0;
-  border: 0;
-  background: transparent;
+  overflow: auto;
+  outline: none;
+  cursor: text;
   caret-color: var(--color-create-brand);
   color: var(--color-create-text);
   font-size: var(--create-text-sm);
   line-height: var(--create-leading-body);
-  resize: none;
-  outline: none;
   white-space: pre-wrap;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
-/*
- * 聚焦时不画焦点框（即梦实测：提示词框聚焦后仍是无边框的）。
- *
- * 原因与 `CreateSurface.css` 里的同名规则一致：`src/styles/studio-shell.css`
- * 的全局 `textarea:focus-visible` 优先级相同且后加载，会盖掉上面的 `outline: none`，
- * 点进输入框就冒出一圈近白色外框。这里用更高优先级显式关掉。
- */
-.create-agent-dock__prompt textarea:focus-visible {
-  outline: none;
+.create-agent-inline-skill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-create-text-mute);
+  font: 400 14px/24px var(--font-jimeng-montserrat);
+  vertical-align: bottom;
+  cursor: pointer;
+}
+.create-agent-inline-skill:hover { background: var(--color-create-block); color: var(--color-create-text); }
+.create-agent-inline-skill svg { flex: none; width: 16px; height: 16px; fill: none; }
+.create-agent-inline-skill__wrapper { margin-inline: 4px; }
+.create-agent-inline-skill__hint {
+  margin-inline-start: 4px;
+  color: var(--color-create-text-ghost);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.create-agent-inline-skill__hint kbd {
+  margin-inline-start: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--color-create-stroke);
+  border-radius: 4px;
+  font: 12px/18px var(--font-jimeng);
+}
+.create-agent-inline-skill__slot { color: var(--color-create-text-ghost); }
+
+.create-agent-inline-reference {
+  display: inline-block;
+  max-width: 100%;
+  padding-inline: var(--space-xs);
+  border-radius: var(--radius-create-control);
+  background: var(--color-create-block);
+  color: var(--color-create-text);
+  vertical-align: bottom;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .create-agent-dock__placeholder {
@@ -241,9 +323,9 @@
   width: 1.5rem;
   height: 1.5rem;
   padding: 0;
-  border: 0;
+  border: 1px solid #ffffff10;
   border-radius: var(--radius-create-control);
-  background: transparent;
+  background: #ffffff08;
   color: var(--color-create-text-soft);
   font-size: var(--create-text-sm);
   font-weight: 400;
@@ -281,7 +363,7 @@
 /*
  * 工具条按钮的字体：Montserrat 打头。
  *
- * 即梦实测 `.toolbar-button-J5Ou4K` 的 font-family 是
+ * 原站实测 `.toolbar-button-J5Ou4K` 的 font-family 是
  * `Montserrat, "CapCut Sans", "PingFang SC", …`——拉丁数字与字母用
  * Montserrat，字面宽度更匀，和原站截图里的观感一致。
  */
@@ -294,7 +376,7 @@
 /*
  * 工具条这一行。
  *
- * 即梦实测 `.toolbar-cobXSJ{ display:flex; justify-content:space-between; width:100% }`
+ * 原站实测 `.toolbar-cobXSJ{ display:flex; justify-content:space-between; width:100% }`
  * 配 `.container-_Hbcq4{ flex:1 1; overflow:scroll hidden }`：
  * **左半区（创作类型 / 自动 / 技能 / @）吸掉剩余宽度，语音与提交贴住浮坞右缘**。
  * 少了 `space-between` + `flex:1`，提交按钮就会跟在语音按钮后面，
@@ -311,7 +393,7 @@
 /*
  * 工具条左半区：创作类型 / 自动 / 技能 / @ 四颗控件。
  *
- * 实测即梦（`.container-_Hbcq4.toolbar-settings-Kz0lK8`）：gap **4px**、
+ * 实测原站（`.container-_Hbcq4.toolbar-settings-Kz0lK8`）：gap **4px**、
  * 内边距 7px 0、容器高 46（内容高 32）、`flex: 1 1`。
  */
 .create-agent-dock__settings {
@@ -320,7 +402,7 @@
   gap: var(--space-2xs);
   flex: 1 1 auto;
   min-width: 0;
-  padding: 7px 0;
+  padding: 0;
 }
 
 .create-agent-dock__actions {
@@ -330,25 +412,65 @@
   flex-shrink: 0;
 }
 
-/* 语音输入：32×32 圆形（实测 `voice-input-button` 32×32 / 圆角 50%）。 */
-.create-agent-voice {
-  display: grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--color-create-text-ghost);
-  cursor: pointer;
-  transition: background-color 0.1s linear;
+@media (min-width: 900px) {
+  .create-main[data-agent="true"][data-home="false"] { padding-right: 16px; }
 }
 
-.create-agent-voice:hover {
-  background: var(--color-create-block);
-  color: var(--color-create-text-soft);
+.create-agent-stop-icon { width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
+.create-agent-run-status { align-self: center; width: min(calc(100% - 32px), var(--size-create-dock)); color: var(--color-create-text-mute); padding: 8px 0; font-size: 13px; }
+
+.create-agent-approval {
+  align-self: center;
+  flex: none;
+  width: min(calc(100% - 32px), var(--size-create-dock));
+  max-height: 42vh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-create-stroke);
+  border-radius: var(--radius-create-control);
+  background: var(--color-create-sidebar);
+  color: var(--color-create-text);
+  font-size: 13px;
 }
+.create-agent-approval p { margin: 4px 0 0; color: var(--color-create-text-mute); }
+.create-agent-approval ol { min-height: 0; overflow: auto; margin: 0; padding-inline-start: 1.5rem; }
+.create-agent-approval li { padding-block: 6px; overflow-wrap: anywhere; }
+.create-agent-approval li > div { display: inline-grid; margin-inline-start: 12px; gap: 2px; vertical-align: top; }
+.create-agent-approval small { color: var(--color-create-text-mute); }
+.create-agent-approval footer { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.create-agent-approval__submit {
+  min-height: 32px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: var(--color-create-brand);
+  color: #10151a;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.create-agent-approval__submit:hover { filter: brightness(1.12); }
+
+.create-agent-reference-menu { display: grid; gap: 2px; }
+.create-agent-reference-menu button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  min-height: 34px;
+  border: 0;
+  border-radius: 8px;
+  padding: 0 10px;
+  background: transparent;
+  color: var(--color-create-text);
+  font: inherit;
+  cursor: pointer;
+  text-align: start;
+}
+.create-agent-reference-menu button:hover { background: var(--color-create-block); }
+.create-agent-reference-menu small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-create-text-mute); }
 
 /* 提交钮：32×32 圆形，禁用态底 rgba(255,255,255,.16)。 */
 .create-agent-submit {
@@ -385,7 +507,7 @@
 
 /* 技能下拉触发器：60×32、内边距 0 8px、圆角 8。
  *
- * 即梦实测：它是个 `lv-select`（不是普通按钮），**字号 14px**，
+ * 原站实测：它是个 `lv-select`（不是普通按钮），**字号 14px**，
  * 图标是**固定 16×16**（svg width/height = 16，不是 1em）。
  * 我们之前按普通按钮做成 12px + 1em 图标 → 整颗比原站小一档。 */
 .create-agent-skill-trigger {
@@ -405,7 +527,8 @@
   transition: background-color 0.1s linear;
 }
 
-.create-agent-skill-trigger:hover:not(:disabled) {
+.create-agent-skill-trigger:hover:not(:disabled),
+.create-agent-skill-trigger[aria-expanded="true"] {
   background: var(--color-create-block);
 }
 
@@ -415,8 +538,8 @@
 }
 
 .create-agent-skill-trigger__icon {
-  color: var(--color-create-text-ghost);
-  /* 即梦的技能图标是固定 16×16（实测 svg width/height = 16）。 */
+  color: currentColor;
+  /* 原站的技能图标是固定 16×16（实测 svg width/height = 16）。 */
   width: 1rem;
   height: 1rem;
 }
@@ -431,11 +554,47 @@
   border-radius: var(--radius-create-popup);
   background: var(--color-create-popover);
   box-shadow: var(--shadow-create-popup);
-  overflow: hidden;
+}
+
+.create-agent-skill-popup__footer { flex: 0 0 auto; padding: 3px 4px 0 0; border-top: 1px solid var(--color-create-edge); }
+.create-agent-skill-popup__footer button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-create-text);
+  font: 400 13px var(--font-jimeng);
+  cursor: pointer;
+}
+.create-agent-skill-popup__footer button:hover,
+.create-agent-skill-popup__footer button[aria-expanded="true"] { background: var(--color-create-block); }
+.create-agent-skill-popup__footer button[aria-expanded] svg:last-child { margin-left: auto; }
+.create-agent-skill-popup__new { position: relative; }
+.create-agent-skill-popup__create {
+  position: absolute;
+  z-index: 1;
+  inset: auto auto -36px calc(100% + 8px);
+  width: 192px;
+  padding: 4px;
+  border: var(--border-create-popup);
+  border-radius: var(--radius-create-popup);
+  background: var(--color-create-popover);
+  box-shadow: var(--shadow-create-popup);
+}
+.create-agent-skill-popup__create[data-side="left"] { inset: auto calc(100% + 8px) -36px auto; }
+.create-agent-skill-popup__create::before { position: absolute; content: ""; inset: 0 100% 0 auto; width: 9px; }
+.create-agent-skill-popup__create[data-side="left"]::before { inset: 0 auto 0 100%; }
+@media (max-width: 590px) {
+  .create-agent-skill-popup__create[data-side] { inset: auto 4px 100% auto; }
 }
 
 /*
- * 搜索行：即梦实测高 36、内边距 0 12px、gap 4。
+ * 搜索行：原站实测高 36、内边距 0 12px、gap 4。
  * 输入区（含前缀图标）268 宽，「更多技能」按钮 64×20。
  */
 .create-agent-skill-popup__search {
@@ -451,7 +610,7 @@
   align-items: center;
   flex: 1 1 auto;
   min-width: 0;
-  /* 即梦实测：输入区 268 宽（图标 + 输入框合起来）。 */
+  /* 原站实测：输入区 268 宽（图标 + 输入框合起来）。 */
   max-width: 16.75rem;
   height: 2.25rem;
   padding: 0 var(--space-xs) 0 0;
@@ -472,7 +631,7 @@
   flex: 1 1 auto;
   min-width: 0;
   /*
-   * 即梦实测输入框 268×36。高度要**含**内边距，所以这里用 border-box：
+   * 原站实测输入框 268×36。高度要**含**内边距，所以这里用 border-box：
    * 之前按 content-box 算，100% 高度再加上下各 8px 内边距，实际是 52，
    * 撑破了 36 高的搜索行。
    */
@@ -499,8 +658,12 @@
   outline-offset: calc(-1 * var(--rule-active));
 }
 
-/* 「更多技能」：即梦实测 64×20、色 rgba(255,255,255,.35)。 */
+/* 「更多技能」：原站实测 64×20、色 rgba(255,255,255,.35)。 */
 .create-agent-skill-popup__library {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   flex: 0 0 auto;
   width: 4rem;
   height: 1.25rem;
@@ -521,22 +684,30 @@
 .create-agent-skill-popup__divider {
   flex: 0 0 auto;
   height: 1px;
-  margin: 0 var(--space-xs);
+  margin: 4px var(--space-xs) 0;
   background: var(--color-create-stroke);
 }
 
 /*
- * 技能列表：即梦实测最大高 314，超出在列表内部滚动。
- * 第一项没有上边距（即梦的 `margin-top: 4px` 只在项与项之间）。
+ * 技能列表：原站实测最大高 314，超出在列表内部滚动。
+ * 第一项没有上边距（原站的 `margin-top: 4px` 只在项与项之间）。
  */
 .create-agent-skill-popup__list {
   flex: 1 1 auto;
   min-height: 0;
-  max-height: 19.625rem;
+  max-height: 306px;
   overflow-y: auto;
+  scrollbar-width: auto;
+  scrollbar-color: auto;
 }
+.create-agent-skill-popup__list::-webkit-scrollbar { width: 4px; }
+.create-agent-skill-popup__list::-webkit-scrollbar-button { display: none; }
+.create-agent-skill-popup__list::-webkit-scrollbar-thumb { border-radius: 4px; background: rgb(255 255 255 / 0.16); }
 
 .create-agent-skill-popup__empty {
+  display: grid;
+  min-height: min(208px, 40vh);
+  place-items: center;
   margin: 0;
   padding: var(--space-md);
   color: var(--color-create-text-ghost);
@@ -549,9 +720,7 @@
  * 两行信息：第一行「图标 + 名称 + 官方角标」，第二行简介（缩进 24）。
  */
 .create-agent-skill-option {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-xs);
+  display: block;
   width: 100%;
   margin-top: 4px;
   padding: 5px var(--space-sm);
@@ -559,7 +728,7 @@
   border-radius: var(--radius-create-agentic-option);
   background: transparent;
   color: var(--color-create-text);
-  /* 即梦实测：选项行字 14/36 字重 500；名称另起 13/22。 */
+  /* 原站实测：选项行字 14/36 字重 500；名称另起 13/22。 */
   font-size: var(--create-text-sm);
   line-height: 2.571;
   font-weight: 500;
@@ -569,11 +738,12 @@
 }
 
 .create-agent-skill-option:hover,
-.create-agent-skill-option.is-selected {
+.create-agent-skill-option[aria-selected="true"],
+.create-agent-skill-option[data-focused] {
   background: var(--color-create-block);
 }
 
-/* 第一项没有上边距（即梦实测：项与项之间 4px，第一项贴着分隔线）。 */
+/* 第一项没有上边距（原站实测：项与项之间 4px，第一项贴着分隔线）。 */
 .create-agent-skill-option:first-child {
   margin-top: 0;
 }
@@ -587,13 +757,6 @@
   color: var(--color-create-text);
 }
 
-.create-agent-skill-option__body {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
 .create-agent-skill-option__head {
   display: flex;
   align-items: center;
@@ -604,7 +767,7 @@
 .create-agent-skill-option__name {
   font-size: var(--create-text-md);
   line-height: 1.692;
-  /* 即梦实测：名称 13/22 字重 400（选项行本身是 500，名称要单独压回去）。 */
+  /* 原站实测：名称 13/22 字重 400（选项行本身是 500，名称要单独压回去）。 */
   font-weight: 400;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -612,39 +775,24 @@
 }
 
 /*
- * 「官方」角标：即梦实测 26×16、圆角 4、底 rgba(255,255,255,.08)、
+ * 「官方」角标：原站实测 26×16、圆角 4、底 rgba(255,255,255,.08)、
  * 字 9/12 字重 500。
  *
  * 尺寸要按 border-box 算：之前 min-width/height 走的是 content-box，
  * 加上左右各 3px 内边距后实际是 32×20，比实测大了一圈。
  */
-.create-agent-skill-option__tag {
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 26px;
-  height: 1rem;
-  padding: 2px 3px;
-  border-radius: 4px;
-  background: var(--color-create-block);
-  color: var(--color-create-text-soft);
-  font-size: var(--create-text-agentic-tag);
-  line-height: var(--create-leading-agentic-tag);
-  font-weight: 500;
-}
-
 /*
- * 技能简介：即梦实测是**一行**（元素 308×20），长文本被截断，
+ * 技能简介：原站实测是**一行**（元素 308×20），长文本被截断，
  * 所以选项行高固定 52（22 名称 + 20 简介 + 上下各 5）。
  * 这里跟着截断，否则一行简介会撑成两行、行高跳到 92。
  */
 .create-agent-skill-option__description {
+  display: block;
   padding-left: 1.5rem;
   color: var(--color-create-text-ghost);
   font-size: var(--create-text-xs);
   line-height: 1.667;
-  /* 即梦实测：简介行 12/20 字重 400（选项行本身是 500，说明行要压回去）。 */
+  /* 原站实测：简介行 12/20 字重 400（选项行本身是 500，说明行要压回去）。 */
   font-weight: 400;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -670,7 +818,7 @@
 /*
  * @ 主体按钮里的图标：16×16。
  *
- * 即梦那枚 `@` 是品牌路径（1em 属性、实际渲染 16），和我们浮坞里其它 32×32
+ * 原站那枚 `@` 是品牌路径（1em 属性、实际渲染 16），和我们浮坞里其它 32×32
  * 图标钮同尺寸；不写死会随字号缩到 14。
  */
 .create-agent-subject-trigger svg {
@@ -695,6 +843,21 @@
   overflow: hidden;
 }
 
+.create-agent-subject-popup--agent { height: 480px; padding: 4px; border-radius: 16px; }
+.create-agent-subject-tabs { display: flex; flex: 0 0 auto; justify-content: space-between; padding: 0 5px; overflow: auto; scrollbar-width: none; }
+.create-agent-subject-tabs button,
+.create-agent-subject-more,
+.create-agent-subject-popup__footer { border: 0; background: transparent; color: var(--color-create-text-mute); font: inherit; cursor: pointer; }
+.create-agent-subject-tabs button { flex: 0 0 auto; min-height: 43px; padding: 0 6px; border-bottom: 2px solid transparent; }
+.create-agent-subject-tabs button[aria-pressed="true"] { border-bottom-color: currentColor; color: var(--color-create-text); }
+.create-agent-subject-popup--agent .create-agent-subject-popup__list { min-height: 0; padding: 5px 0; }
+.create-agent-subject-row { display: flex; align-items: center; border-radius: 8px; }
+.create-agent-subject-row:hover { background: var(--color-create-block); }
+.create-agent-subject-row > .create-agent-subject-option { flex: 1 1 auto; min-width: 0; }
+.create-agent-subject-more { flex: 0 0 auto; width: 30px; margin-right: 6px; height: 30px; border-radius: 6px; }
+.create-agent-subject-more:hover { background: var(--color-create-block-hover); color: var(--color-create-text); }
+.create-agent-subject-popup__footer { display: flex; align-items: center; gap: 12px; margin-top: auto; min-height: 48px; padding: 0 12px; border-top: 1px solid var(--color-create-edge); text-align: start; color: var(--color-create-text); }
+
 .create-agent-subject-popup__title {
   padding: var(--space-sm) var(--space-sm) var(--space-xs);
   color: var(--color-create-text-ghost);
@@ -703,7 +866,7 @@
 }
 
 /*
- * 空态：即梦实测内边距 32px 12px 48px、gap 12px、整体居中。
+ * 空态：原站实测内边距 32px 12px 48px、gap 12px、整体居中。
  * 内容是「80×80 插画（opacity .8）+ 一句说明 + 一枚「创建主体」按钮」。
  */
 .create-agent-subject-popup__empty {
@@ -714,7 +877,7 @@
   padding: 2rem var(--space-sm) 3rem;
 }
 
-/* 空态插画：即梦实测 80×80、opacity .8。 */
+/* 空态插画：原站实测 80×80、opacity .8。 */
 .create-agent-subject-popup__empty-art {
   display: grid;
   place-items: center;
@@ -728,12 +891,12 @@
   margin: 0;
   color: var(--color-create-text-ghost);
   font-size: var(--create-text-sm);
-  /* 即梦实测：14/20。 */
+  /* 原站实测：14/20。 */
   line-height: var(--create-leading-tight);
 }
 
 /*
- * 「创建主体」按钮：即梦实测 105×36（min-width 104、内边距 0 16px）、
+ * 「创建主体」按钮：原站实测 105×36（min-width 104、内边距 0 16px）、
  * 底 rgba(255,255,255,.08)、圆角 8、字 13/20.43 字重 500，
  * 标签前还有一枚 13×13 的图标，图标与标签之间 8px。
  */
@@ -807,9 +970,48 @@
   font-size: var(--create-text-sm);
 }
 
+.create-agent-reference-picker {
+  padding: var(--space-xs);
+}
+
+.create-agent-reference-picker .create-agent-subject-popup__list { min-height: 0; }
+.create-agent-reference-picker .create-agent-subject-option[aria-selected="true"] {
+  background: var(--color-create-block);
+}
+.create-agent-reference-picker small {
+  color: var(--color-create-text-mute);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.create-agent-reference-picker__empty {
+  margin: var(--space-md);
+  color: var(--color-create-text-mute);
+  font-size: var(--create-text-sm);
+  text-align: center;
+}
+.create-agent-reference-picker__actions {
+  display: flex;
+  gap: var(--space-xs);
+  padding-top: var(--space-xs);
+  border-top: 1px solid var(--color-create-edge);
+}
+.create-agent-reference-picker__actions button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xs);
+  border: 0;
+  border-radius: var(--radius-create-control);
+  background: transparent;
+  color: var(--color-create-text);
+  font: inherit;
+  cursor: pointer;
+}
+.create-agent-reference-picker__actions button:hover { background: var(--color-create-block); }
+
 /* ── 生成偏好面板 ───────────────────────────────────────────────────── */
 
-/* 「自动」触发器：60×32、内边距 0 8px、圆角 8、字 12/18.86 字重 450。 */
 .create-agent-preferences-trigger {
   display: inline-flex;
   align-items: center;
@@ -827,7 +1029,8 @@
   transition: background-color 0.1s linear;
 }
 
-.create-agent-preferences-trigger:hover {
+.create-agent-preferences-trigger:hover,
+.create-agent-preferences-trigger[aria-expanded="true"] {
   background: var(--color-create-block);
 }
 
@@ -835,63 +1038,313 @@
   color: var(--color-create-text-ghost);
 }
 
-.create-agent-preferences {
+.create-agent-preferences,
+.create-agent-planner {
   position: fixed;
   z-index: calc(var(--z-modal) + 20);
-  padding: var(--space-md);
   border: var(--border-create-popup);
-  /*
-   * 圆角 16（实测 `.lv-popover-content` 486×303，圆角 16px）。
-   * 注意：下拉浮层（`lv-select-popup`）是 12px，两者不同——即梦的
-   * popover 与 select 用了两套圆角，这里照抄各自的实测值。
-   */
-  border-radius: var(--radius-create-preferences);
+  border-radius: 16px;
   background: var(--color-create-popover);
-  color: rgb(246 247 255 / 0.7);
+  color: var(--color-create-text);
+  font: 400 13px/20px var(--font-jimeng);
   box-shadow: var(--shadow-create-popup);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.create-agent-preferences {
+  display: flex;
+  flex-direction: column;
+  block-size: var(--size-create-agentic-settings-height);
+  border-radius: var(--radius-create-preferences);
+  font: 400 var(--create-text-md)/var(--create-leading-tight) var(--font-jimeng);
   overflow: hidden;
 }
-
-.create-agent-preferences__fields {
+.create-agent-planner {
   display: flex;
   flex-direction: column;
-  gap: var(--space-lg);
-  padding: var(--space-lg) 0;
+  padding: var(--space-2xs);
+  border-radius: var(--radius-create-popup);
+  overflow: hidden;
 }
-
-.create-agent-preferences__field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xs);
-}
-
-.create-agent-preferences__title {
-  color: var(--color-create-text-ghost);
-  font-size: var(--create-text-xs);
-  line-height: 1;
-}
-
-.create-agent-preferences__title--primary {
+.create-agent-planner-trigger {
+  max-width: min(25vw, var(--size-create-agentic-planner-trigger));
+  gap: var(--space-2xs);
+  padding-inline: var(--space-sm);
+  background: var(--color-create-block);
   color: var(--color-create-text);
-  font-size: var(--create-text-sm);
-  line-height: 1.571;
-  font-weight: 500;
 }
-
-.create-agent-preferences__auto {
+.create-agent-planner-trigger:hover,
+.create-agent-planner-trigger[aria-expanded="true"] { background: var(--color-create-block-hover); }
+.create-agent-planner-trigger .create-select__label { max-width: none; }
+.create-agent-planner-trigger .create-select__icon { color: currentColor; }
+.create-agent-planner-trigger[aria-expanded="true"] .create-select__icon { transform: rotate(180deg); }
+.create-agent-planner__search {
   display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-xs);
+  margin: var(--space-2xs);
+  padding-inline: var(--space-xs);
+  border-radius: var(--radius-create-control);
+  background: var(--color-create-block);
+  color: var(--color-create-text-soft);
+}
+.create-agent-planner__search:focus-within {
+  outline: var(--rule-active) solid var(--color-focus);
+  outline-offset: calc(-1 * var(--rule-active));
+}
+.create-agent-planner__search svg { flex: none; }
+.create-agent-planner__search input {
+  flex: 1;
+  min-width: 0;
+  height: var(--size-control-small);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-create-text);
+  color-scheme: dark;
+  font: inherit;
+}
+.create-agent-planner__search input:focus-visible { outline: none; box-shadow: none; }
+.create-agent-planner__search input::placeholder { color: var(--color-create-text-mute); }
+.create-agent-planner__options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.create-agent-planner__option,
+.create-agent-planner__deep {
+  display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-xs);
+  min-width: 0;
+  padding: var(--space-xs) var(--space-sm);
+  border: 0;
+  border-radius: var(--radius-create-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
 }
-
-.create-agent-preferences__auto-label {
-  color: var(--color-create-text-soft);
+.create-agent-planner__option:hover,
+.create-agent-planner__deep:hover { background: var(--color-create-block); }
+.create-agent-planner__option[aria-pressed="true"] { background: var(--color-create-block-hover); }
+.create-agent-planner__option svg { flex: none; color: var(--color-create-brand); }
+.create-agent-planner__option:focus-visible,
+.create-agent-planner__deep:focus-visible { outline-offset: calc(-1 * var(--rule-active)); }
+.create-agent-planner__route { min-width: 0; }
+.create-agent-planner__route > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.create-agent-planner__route > span { font-size: var(--create-text-sm); font-weight: 500; }
+.create-agent-planner small { font-size: var(--create-text-xs); color: var(--color-create-text-soft); }
+.create-agent-planner__empty { padding: var(--space-xs) var(--space-sm); }
+.create-agent-planner__empty p { margin: 0; color: var(--color-create-text-soft); }
+.create-agent-planner__empty button { padding-inline: 0; color: var(--color-create-brand); }
+.create-agent-planner__deep {
+  margin-block-start: var(--space-2xs);
+  border-top: var(--border-create-popup);
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+.create-agent-planner__deep small { display: block; }
+.create-agent-planner__deep .create-agent-switch { flex: none; }
+.create-agent-settings-header {
+  flex: none;
+  padding: var(--space-xs) var(--space-sm);
+  border-bottom: var(--rule-thin) solid var(--color-create-edge);
+}
+.create-agent-settings-tabs {
+  display: inline-flex;
+  gap: var(--space-3xs);
+  padding: var(--space-3xs);
+  border-radius: var(--radius-create-control);
+  background: var(--color-create-block);
+}
+.create-agent-settings-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-height: var(--size-control-small);
+  padding: 0 var(--space-sm);
+  border: 0;
+  border-radius: var(--radius-create-control);
+  background: transparent;
+  color: var(--color-create-text-mute);
+  font: inherit;
+  cursor: pointer;
+}
+.create-agent-settings-tabs button:hover { color: var(--color-create-text); }
+.create-agent-settings-tabs button[aria-selected="true"] {
+  background: var(--color-create-block-hover);
+  color: var(--color-create-text);
+}
+.create-agent-settings-columns {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 42fr) minmax(0, 58fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+.create-agent-settings-routes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  min-width: 0;
+  padding: var(--space-sm);
+  border-inline-end: var(--rule-thin) solid var(--color-create-edge);
+}
+.create-agent-settings-provider { margin-block-end: var(--space-2xs); }
+.create-agent-settings-models,
+.create-agent-settings-fields {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.create-agent-settings-models h3 {
+  margin: var(--space-xs) var(--space-xs) var(--space-2xs);
+  color: var(--color-create-text-mute);
+  font: 500 var(--create-text-xs)/var(--create-leading-tight) var(--font-jimeng);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.create-agent-settings-model,
+.create-agent-ratio,
+.create-agent-resolutions button {
+  border: 0;
+  border-radius: var(--radius-create-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.create-agent-settings-model {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-xs);
+  width: 100%;
+  min-width: 0;
+  min-height: var(--size-control-small);
+  padding: 0 var(--space-xs);
+  text-align: start;
+}
+.create-agent-settings-model span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.create-agent-settings-model svg { flex: none; color: var(--color-create-text-soft); }
+.create-agent-settings-model:hover,
+.create-agent-ratio:enabled:hover,
+.create-agent-resolutions button:enabled:hover { background: var(--color-create-block-hover); }
+.create-agent-settings-model[aria-pressed="true"],
+.create-agent-ratio[aria-pressed="true"],
+.create-agent-resolutions button[aria-pressed="true"] {
+  background: var(--color-create-block-press);
+  box-shadow: inset 0 0 0 var(--rule-thin) var(--color-create-brand);
+}
+.create-agent-settings-model[aria-pressed="true"] svg:last-child { color: var(--color-create-brand); }
+.create-agent-preferences :is(button, select, input, summary):focus-visible {
+  outline: var(--rule-active) solid var(--color-focus);
+  outline-offset: calc(-1 * var(--rule-active));
+}
+.create-agent-settings-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding: var(--space-sm);
+}
+.create-agent-settings-fields h3 { margin: 0 0 var(--space-2xs); font: inherit; color: var(--color-create-text-soft); }
+.create-agent-settings-current { display: flex; align-items: baseline; gap: var(--space-xs); min-width: 0; }
+.create-agent-settings-current :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.create-agent-settings-current strong { font-weight: 500; }
+.create-agent-settings-current small { color: var(--color-create-text-mute); font-size: var(--create-text-xs); }
+.create-agent-settings-fields p,
+.create-agent-settings-routes p { margin: 0; color: var(--color-create-text-soft); }
+.create-agent-ratios,
+.create-agent-resolutions {
+  display: grid;
+  gap: var(--space-3xs);
+  padding: var(--space-3xs);
+  border-radius: var(--radius-create-agentic-group);
+  background: var(--color-create-block);
+}
+.create-agent-ratios { grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--size-create-agentic-settings-ratio)), 1fr)); }
+.create-agent-ratio {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: var(--space-2xs);
+  min-height: var(--size-control-touch);
+  padding: 0;
   font-size: var(--create-text-xs);
-  line-height: 1.667;
+}
+.create-agent-ratio-shape { border: var(--rule-thin) solid currentColor; border-radius: var(--space-3xs); }
+.create-agent-resolutions { grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--size-create-agentic-settings-ratio)), 1fr)); }
+.create-agent-resolutions button { min-height: var(--size-control-small); padding-inline: var(--space-3xs); font-size: var(--create-text-xs); }
+.create-agent-ratio:disabled,
+.create-agent-resolutions button:disabled { opacity: 0.38; cursor: default; }
+.create-agent-settings-extra { border-top: var(--rule-thin) solid var(--color-create-edge); }
+.create-agent-settings-extra summary {
+  padding: var(--space-xs) var(--space-3xs);
+  border-radius: var(--radius-create-control);
+  color: var(--color-create-text-soft);
+  cursor: pointer;
+}
+.create-agent-settings-extra summary:hover { color: var(--color-create-text); }
+.create-agent-settings-extra__fields { display: grid; gap: var(--space-xs); }
+.create-agent-settings-field {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  color: var(--color-create-text-soft);
+}
+.create-agent-settings-provider { grid-template-columns: auto minmax(0, 1fr); }
+.create-agent-settings-field :is(select, input) {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--size-control-small);
+  padding-inline: var(--space-xs);
+  border: var(--rule-thin) solid var(--color-create-edge);
+  border-radius: var(--radius-create-control);
+  background: var(--color-create-block);
+  color: var(--color-create-text);
+  color-scheme: dark;
+  font: inherit;
+}
+.create-agent-settings-field select { text-overflow: ellipsis; }
+.create-agent-settings-field option { background: var(--color-create-popover); }
+.create-agent-settings-empty button {
+  padding: var(--space-xs) 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-create-brand);
+  font: inherit;
+  cursor: pointer;
 }
 
-/* 自动开关：28×16、亮态底 #009EFA、滑块 12×12 白、轨道圆角 12（实测）。 */
+@media (max-width: 650px) {
+  .create-agent-settings-columns { display: block; overflow-y: auto; overscroll-behavior: contain; }
+  .create-agent-settings-routes { border-inline-end: 0; border-bottom: var(--rule-thin) solid var(--color-create-edge); }
+  .create-agent-settings-models { max-height: var(--size-create-agentic-settings-compact-list); }
+  .create-agent-settings-fields { overflow: visible; }
+}
+
 .create-agent-switch {
   position: relative;
   width: 1.75rem;
@@ -921,131 +1374,6 @@
 
 .create-agent-switch.is-on .create-agent-switch__dot {
   transform: translateX(12px);
-}
-
-.create-agent-radios {
-  display: flex;
-  gap: var(--space-xs);
-}
-
-.create-agent-radios.is-disabled {
-  opacity: 0.5;
-}
-
-/*
- * 「图片 / 视频」单选：每个 223×36、圆角 8、字 12（实测 `.lv-radio`）。
- */
-.create-agent-radio {
-  flex: 1 1 0;
-  height: 2.25rem;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius-create-control);
-  background: transparent;
-  color: inherit;
-  font-size: var(--create-text-xs);
-  line-height: 2.143;
-  cursor: pointer;
-}
-
-.create-agent-radio.is-checked {
-  background: var(--color-create-block);
-  color: var(--color-create-text);
-}
-
-.create-agent-radio:disabled {
-  cursor: not-allowed;
-}
-
-/* 比例方卡：48×60（实测）。 */
-/*
- * 比例组：9 个方卡排成可换行的一组。
- *
- * 实测（`.lv-radio-group.radio-group-nYQa35`）：gap 2px、内边距 2px、
- * 圆角 10、底色 rgba(255,255,255,.08)——即梦给整组垫了一层浅底，
- * 磁贴之间的缝隙因此呈现为底色透出，而不是透明。
- * 单个磁贴 48×60、圆角 10（`.lv-radio` 外框 10、内层 8）。
- */
-.create-agent-ratios {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--radius-create-agentic-group);
-  background: var(--color-create-block);
-}
-
-.create-agent-ratios.is-disabled {
-  opacity: 0.5;
-}
-
-.create-agent-ratio {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  width: 3rem;
-  height: 3.75rem;
-  padding: 0 0 6px;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--color-create-text);
-  font-size: var(--create-text-xs);
-  line-height: 1;
-  cursor: pointer;
-}
-
-.create-agent-ratio.is-checked {
-  background: var(--color-create-block);
-}
-
-.create-agent-ratio:disabled {
-  cursor: not-allowed;
-}
-
-.create-agent-preferences__other {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xs);
-}
-
-/*
- * 「平台 → 模型」两级：平台名短，给固定宽；模型名长，吃剩余空间。
- *
- * 选择器写成复合式（`.create-agent-preferences__models .create-model-select`），
- * 而不是靠样式表的先后顺序压过 `.create-model-select` 自己那份
- * display/gap —— 两份 CSS 的导入顺序一换，布局就悄悄变了。
- *
- * 两枚下拉各自保留偏好面板那套「36 高、底 rgba(255,255,255,.08)」的外观
- * （与面板里其它控件同一档），只是并排放。
- */
-.create-agent-preferences__models .create-model-select {
-  display: flex;
-  width: 100%;
-  gap: var(--space-xs);
-}
-
-.create-agent-preferences__platform {
-  /* 平台名短：按内容宽，下限 7rem（名字太短时按钮不至于太窄）。 */
-  flex: 0 0 auto;
-  min-width: 7rem;
-  justify-content: space-between;
-  min-height: 2.25rem;
-  background: var(--color-create-block);
-}
-
-.create-agent-preferences__model {
-  flex: 1 1 auto;
-  min-width: 0;
-  justify-content: space-between;
-  min-height: 2.25rem;
-  background: var(--color-create-block);
-}
-
-.create-agent-preferences__model-hint {
-  margin: 0;
-  color: var(--color-create-text-ghost);
-  font-size: var(--create-text-xs);
 }
 
 /* ── 创作类型下拉的标题与勾选 ───────────────────────────────────────── */
@@ -1082,12 +1410,12 @@
 
 /*
  * 带图标或带勾的选项排成一行：图标 + 文字 + 右侧勾。
- * 即梦的创作类型下拉就是这个形态（`select-option-icon` + 文字 + 勾），
+ * 原站的创作类型下拉就是这个形态（`select-option-icon` + 文字 + 勾），
  * 每一项高 36（`li.lv-select-option` 实测）。
  *
  * 后端没接入的创作类型要标「后端暂未接入」，但**不另起一行**：
- * 改成名称右侧的一枚角标（与即梦技能下拉的「官方」角标同一形态），
- * 这样每一行仍是 36px，浮层仍是即梦那套 200×317。
+ * 改成名称右侧的一枚角标（与原站技能下拉的「官方」角标同一形态），
+ * 这样每一行仍是 36px，浮层仍是原站那套 200×317。
  * 具体退路放 tooltip 与点击后的提示里。
  */
 .create-select__option--rich {
@@ -1096,7 +1424,7 @@
   align-items: start;
   column-gap: var(--space-xs);
   row-gap: 2px;
-  /* 即梦的创作类型选项高 36（`li.lv-select-option` 实测）。 */
+  /* 原站的创作类型选项高 36（`li.lv-select-option` 实测）。 */
   min-height: 2.25rem;
   /*
    * 不许被压扁：浮层是 flex 列容器，选项一旦被压缩，说明行就会盖住
@@ -1116,9 +1444,9 @@
 }
 
 /*
- * 名称右侧的角标（对照即梦技能下拉的「官方」角标）。
+ * 名称右侧的角标（对照原站技能下拉的「官方」角标）。
  *
- * 即梦实测：26×16、圆角 4、底 `rgba(255,255,255,.08)`、字 9/12 字重 500。
+ * 原站实测：26×16、圆角 4、底 `rgba(255,255,255,.08)`、字 9/12 字重 500。
  * 本项目的文案更长（「后端暂未接入」），宽度随文案走，高度与字号照抄。
  */
 .create-select__option-badge {
@@ -1141,7 +1469,7 @@
 
 .create-select__option--rich .create-select__option-label {
   grid-area: 1 / 2;
-  /* 名称 13/22（即梦技能项的名称行同口径）。 */
+  /* 名称 13/22（原站技能项的名称行同口径）。 */
   line-height: 1.692;
 }
 
@@ -1167,4 +1495,30 @@
 .create-select__check {
   flex: 0 0 auto;
   color: var(--color-create-brand);
+}
+
+.create-select__popover--creation-mode {
+  padding-inline-end: var(--space-2xs);
+  scrollbar-width: none;
+}
+
+.create-select__popover--creation-mode .create-select__option--rich {
+  align-items: center;
+}
+
+.create-select__popover--creation-mode .create-select__option[aria-selected="true"] {
+  color: var(--color-create-text);
+  box-shadow: none;
+}
+
+.create-select__popover--creation-mode .create-select__check {
+  width: var(--size-create-agentic-icon);
+  height: var(--size-create-agentic-icon);
+  margin-top: 0;
+  color: currentColor;
+}
+
+.create-select--creation-mode[aria-expanded="true"] .create-select__icon {
+  color: var(--color-create-brand);
+  transform: rotate(180deg);
 }

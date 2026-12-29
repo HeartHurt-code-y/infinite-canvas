@@ -1,10 +1,11 @@
 import { toMediaSrc } from "../../lib/backend";
 import { copyImageToClipboard } from "../../lib/clipboard";
-import type { CanvasDocumentV2, CanvasNodeEntry } from "../canvas/canvasStore";
+import type { ExportMediaArtifactResult, MediaExportSelection } from "../../lib/mediaExport";
+import type { CanvasNodeEntry } from "../canvas/canvasStore";
 import { artifactFileName } from "./artifactNames";
-import { captureCanvasNodes, pasteCanvasNodes, type PastedCanvasNodes } from "./canvasNodeClipboard";
-import { exportArtifactToDesktop } from "./desktopActions";
+import { exportArtifactWithResult } from "./desktopActions";
 import { imageNodePreview } from "./imageNodeResults";
+import type { OutputNodeData } from "./workspaceModel";
 
 export interface CanvasImageActionTarget {
   readonly name: string;
@@ -13,12 +14,12 @@ export interface CanvasImageActionTarget {
 }
 
 /** Resolve the displayed image, never another result or an upstream reference. */
-export function canvasImageActionTarget(entry: CanvasNodeEntry | undefined): CanvasImageActionTarget | null {
+export function canvasImageActionTarget(entry: CanvasNodeEntry | undefined, legacyOutput?: OutputNodeData | null): CanvasImageActionTarget | null {
   if (entry?.type === "asset" && entry.data.kind === "image") {
     return { name: entry.data.name, localPath: null, src: entry.data.previewUrl };
   }
   const output = entry?.type === "gen" && entry.data.kind === "image"
-    ? imageNodePreview(entry.data)
+    ? imageNodePreview(entry.data) ?? legacyOutput
     : entry?.type === "output" && entry.data.mediaType === "image" ? entry.data : null;
   if (!output && !(entry?.type === "gen" && entry.data.kind === "image")) return null;
   const localPath = output?.finalPath ?? null;
@@ -33,29 +34,18 @@ export function copyCanvasImage(target: CanvasImageActionTarget): Promise<void> 
   return copyImageToClipboard(target);
 }
 
-export function downloadCanvasImage(target: CanvasImageActionTarget): Promise<string | null> {
+export function downloadCanvasImage(
+  target: CanvasImageActionTarget,
+  selection?: MediaExportSelection,
+): Promise<ExportMediaArtifactResult | null> {
   if (!target.localPath) return Promise.reject(new Error("图片尚未保存，请等待保存完成。"));
-  return exportArtifactToDesktop(target.localPath, artifactFileName(target.name, target.localPath));
-}
-
-/** A same-canvas duplicate keeps upstream references without copying downstream consumers. */
-export function duplicateCanvasImage(
-  document: CanvasDocumentV2,
-  key: string,
-): PastedCanvasNodes | null {
-  const captured = captureCanvasNodes(document, new Set([key]));
-  if (captured.nodes.length !== 1) return null;
-  const original = captured.nodes[0]!;
-  const pasted = pasteCanvasNodes(captured, { x: 40, y: 40 }, entry => `${entry.type}-${crypto.randomUUID()}`);
-  const duplicateKey = pasted.keys[0]!;
-  const nodes = pasted.nodes.map(entry => entry.type === "gen" && entry.data.kind === "image"
-    && original.type === "gen" && original.data.kind === "image" && original.data.config.inputSlots
-    ? { ...entry, data: { ...entry.data, config: { ...entry.data.config, inputSlots: [...original.data.config.inputSlots] } } }
-    : entry);
-  return {
-    ...pasted,
-    nodes,
-    edges: document.assetEdges.filter(edge => edge.toKey === key && edge.fromKey !== key)
-      .map(edge => ({ id: `${edge.fromKey}->${duplicateKey}`, fromKey: edge.fromKey, toKey: duplicateKey })),
-  };
+  return exportArtifactWithResult(
+    target.localPath,
+    artifactFileName(target.name, target.localPath),
+    {
+      mediaKind: "image",
+      ...(selection?.format !== undefined ? { format: selection.format } : {}),
+      ...(selection?.gifOptions !== undefined ? { gifOptions: selection.gifOptions } : {}),
+    },
+  );
 }

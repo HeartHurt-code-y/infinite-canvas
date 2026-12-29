@@ -1,112 +1,100 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { backendErrorMessage, isDesktopRuntime } from "../../lib/backend";
+import { createContext, Fragment, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { MediaExportMenuLayer } from "../../components/MediaExportMenu";
+import { backendErrorMessage, isDesktopRuntime, type MediaReferenceTarget } from "../../lib/backend";
+import { exportSuccessToastMessage, type MediaExportSelection } from "../../lib/mediaExport";
 import { toast } from "../../lib/toast";
-import { useCanvasCommands, useCanvasStore } from "../canvas/canvasStore";
+import { prepareCanvasMediaSource } from "../../lib/videoLocalEdit";
 import { artifactFileName, validateArtifactName } from "./artifactNames";
-import { exportArtifactToDesktop } from "./desktopActions";
+import { exportArtifactWithResult } from "./desktopActions";
 import { CanvasNodeActionsMenu } from "./CanvasNodeActionsMenu";
-import { saveCanvasDerivedImage } from "./canvasDerivedImage";
+import { CanvasVideoFrameCaptureContext, CanvasVideoFrameCaptureMenu, CanvasVideoFrameToolbar } from "./CanvasVideoFrameCapture";
+import { CanvasVideoFrameCropMenuItem } from "./CanvasVideoFrameCrop";
+import { CanvasVideoSegmentTrimMenuItem } from "./CanvasVideoSegmentTrim";
+import { CanvasVideoSubjectMenuItems } from "./CanvasVideoSubjectEdit";
+import { CanvasVideoTransport } from "./CanvasVideoTransport";
 import type { CanvasInlineFeatureRequest } from "./canvasFeatureCatalog";
-import { LibTVMediaIcon } from "./LibTVMediaIcon";
+import { LibTVMediaIcon, type LibTVMediaIconName } from "./LibTVMediaIcon";
+import { CanvasSubtitleEraseMenuItems } from "./CanvasVideoSubtitleErase";
+import { CanvasShotBreakdownButton } from "./CanvasShotBreakdown";
+import { CanvasVideoDepthButton } from "./CanvasVideoDepth";
+import { CanvasVideoUpscaleButton } from "./CanvasVideoUpscalePanel";
+import { CanvasVideoMattingButton } from "./CanvasVideoMatting";
+import { CanvasVideoContinuationMenuItem } from "./CanvasVideoContinuation";
+import { CanvasVideoRetakeButton } from "./CanvasVideoRetake";
+import { CanvasVideoSeparationMenu } from "./CanvasVideoSeparationMenu";
+import { CanvasVideoOpeningButton } from "./CanvasVideoOpeningContext";
+import { CanvasImageToolbarSettings, readToolbarTools } from "./CanvasImageToolbarSettings";
 import type { OutputNodeData } from "./workspaceModel";
 
-type FrameKind = "current" | "first" | "last";
-const FRAME_ACTIONS = [
-  { kind: "current", label: "截取当前帧", name: "截图" },
-  { kind: "first", label: "截取首帧", name: "首帧" },
-  { kind: "last", label: "截取尾帧", name: "尾帧" },
-] as const;
+export { captureFrame, captureOpeningFilmstrip } from "./canvasVideoFrames";
 
-function formatTime(seconds: number) {
-  const elapsed = Math.floor(seconds);
-  return Math.floor(elapsed / 60) + ":" + String(elapsed % 60).padStart(2, "0");
+export const CanvasVideoElementReplaceContext = createContext<((key: string) => void) | null>(null);
+export const CanvasVideoReversePromptContext = createContext<((key: string) => void) | null>(null);
+
+const videoToolbarKey = "canvas.video-toolbar.v1";
+const videoToolbarChanged = "canvas:video-toolbar-changed";
+const videoTools = [
+  { label: "深度动作捕捉", icon: "feature-glyph-scan-man" }, { label: "高清", icon: "hd" },
+  { label: "去字幕", icon: "feature-glyph-subtitle" }, { label: "片段重拍", icon: "segment-remake" },
+  { label: "分离音视频", icon: "icon-video-voice" }, { label: "逐帧拉片", icon: "smart-breakdown" },
+  { label: "元素替换", icon: "remix" }, { label: "创意片头", icon: "icon-storyboard-gen" },
+  { label: "画面裁切", icon: "cut" }, { label: "智能续写", icon: "icon-video-gen" },
+  { label: "主体消除", icon: "feature-glyph-remove" }, { label: "片段截取", icon: "icon-scissors" },
+  { label: "提示词反推", icon: "prompt-optimize" },
+  { label: "智能抠像", icon: "feature-glyph-matting" },
+] as const satisfies readonly { label: string; icon: LibTVMediaIconName }[];
+const defaultVideoTools = videoTools.slice(0, 6).map(tool => tool.label);
+
+function VideoToolMenu({ label, icon, children }: { readonly label: string; readonly icon?: LibTVMediaIconName; readonly children: ReactNode }) {
+  return <CanvasNodeActionsMenu label={label} tooltip={label} triggerClassName="canvas-video-frame-trigger" menuClassName="canvas-video-post-menu"
+    icon={<>{icon ? <LibTVMediaIcon name={icon} size={16} /> : null}<span>{label}</span><LibTVMediaIcon name="feature-chevron" size={10} /></>}>
+    {children}
+  </CanvasNodeActionsMenu>;
 }
 
-function waitForVideo(
-  video: HTMLVideoElement,
-  event: "loadeddata" | "seeked",
-  start: () => void,
-  signal: AbortSignal,
-): Promise<void> {
-  signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const finish = (error?: unknown) => {
-      clearTimeout(timer);
-      video.removeEventListener(event, ready);
-      video.removeEventListener("error", failed);
-      signal.removeEventListener("abort", abort);
-      if (error) reject(error);
-      else resolve();
-    };
-    const ready = () => finish();
-    const failed = () => finish(new Error("无法解码当前视频。"));
-    const abort = () => finish(signal.reason);
-    const timer = window.setTimeout(() => finish(new Error("读取视频帧超时。")), 10_000);
-    video.addEventListener(event, ready);
-    video.addEventListener("error", failed);
-    signal.addEventListener("abort", abort, { once: true });
-    try { start(); } catch (error) { finish(error); }
-  });
-}
-
-async function withVideoFrames<T>(
-  src: string, signal: AbortSignal, read: (video: HTMLVideoElement, lastTime: number) => Promise<T>,
-): Promise<T> {
-  const video = document.createElement("video");
-  video.muted = true;
-  video.playsInline = true;
-  video.crossOrigin = "anonymous";
-  video.preload = "auto";
-  try {
-    await waitForVideo(video, "loadeddata", () => { video.src = src; }, signal);
-    const duration = video.duration;
-    if (!Number.isFinite(duration) || duration <= 0) throw new Error("无法读取视频时长。");
-    return await read(video, Math.max(duration - 0.05, 0));
-  } finally {
-    video.removeAttribute("src");
-    video.load();
-  }
-}
-
-/** 在独立视频元素上定位，不移动画布播放器的进度。 */
-export function captureFrame(src: string, kind: FrameKind, currentTime: number, signal: AbortSignal) {
-  return withVideoFrames(src, signal, async (video, lastTime) => {
-    const target = kind === "first" ? 0 : kind === "last" ? lastTime
-      : Math.max(0, Math.min(lastTime, currentTime));
-    if (target !== video.currentTime) {
-      await waitForVideo(video, "seeked", () => { video.currentTime = target; }, signal);
-    }
-    signal.throwIfAborted();
-    const canvas = document.createElement("canvas");
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const context = canvas.getContext("2d");
-    if (!context || !canvas.width || !canvas.height) throw new Error("无法读取视频画面。");
-    context.drawImage(video, 0, 0);
-    return canvas;
-  });
-}
-
-export function captureOpeningFilmstrip(src: string, signal: AbortSignal) {
-  return withVideoFrames(src, signal, async (video, lastTime) => {
-    if (!video.videoWidth || !video.videoHeight) return [];
-    const canvas = document.createElement("canvas");
-    canvas.width = 96;
-    canvas.height = Math.max(1, Math.round(96 * video.videoHeight / video.videoWidth));
-    const context = canvas.getContext("2d");
-    if (!context) return [];
-    const thumbnails: string[] = [];
-    for (let index = 0; index < 11; index += 1) {
-      signal.throwIfAborted();
-      const time = lastTime * index / 10;
-      if (Math.abs(time - video.currentTime) > .001) {
-        await waitForVideo(video, "seeked", () => { video.currentTime = time; }, signal);
-      }
-      context.drawImage(video, 0, 0, canvas.width, canvas.height);
-      thumbnails.push(canvas.toDataURL("image/jpeg", .75));
-    }
-    return thumbnails;
-  });
+export function CanvasVideoPostProductionToolbar({ nodeKey, reversePromptKey = nodeKey, children }: {
+  readonly nodeKey: string;
+  readonly reversePromptKey?: string;
+  readonly children?: ReactNode;
+}) {
+  const replaceElement = useContext(CanvasVideoElementReplaceContext);
+  const reversePrompt = useContext(CanvasVideoReversePromptContext);
+  const [pinned, setPinned] = useState(() => readToolbarTools(videoTools, defaultVideoTools, videoToolbarKey));
+  const [settings, setSettings] = useState(false);
+  useEffect(() => {
+    const update = (event: Event) => setPinned((event as CustomEvent<string[]>).detail);
+    window.addEventListener(videoToolbarChanged, update);
+    return () => window.removeEventListener(videoToolbarChanged, update);
+  }, []);
+  const actions: Record<(typeof videoTools)[number]["label"], ReactNode> = {
+    深度动作捕捉: <CanvasVideoDepthButton nodeKey={nodeKey} showLabel />,
+    高清: <CanvasVideoUpscaleButton nodeKey={nodeKey} showLabel />,
+    去字幕: <VideoToolMenu label="去字幕" icon="feature-glyph-subtitle"><CanvasSubtitleEraseMenuItems nodeKey={nodeKey} /></VideoToolMenu>,
+    片段重拍: <CanvasVideoRetakeButton nodeKey={nodeKey} showLabel />,
+    分离音视频: <CanvasVideoSeparationMenu nodeKey={nodeKey} showLabel />,
+    逐帧拉片: <CanvasShotBreakdownButton nodeKey={nodeKey} showLabel />,
+    元素替换: <button type="button" disabled={!replaceElement} onClick={() => replaceElement?.(nodeKey)}><LibTVMediaIcon name="remix" size={16} />元素替换</button>,
+    创意片头: <CanvasVideoOpeningButton nodeKey={nodeKey} showLabel />,
+    画面裁切: <CanvasVideoFrameCropMenuItem nodeKey={nodeKey} />,
+    智能续写: <CanvasVideoContinuationMenuItem nodeKey={nodeKey} />,
+    主体消除: <VideoToolMenu label="主体消除" icon="feature-glyph-remove"><CanvasVideoSubjectMenuItems nodeKey={nodeKey} /></VideoToolMenu>,
+    片段截取: <CanvasVideoSegmentTrimMenuItem nodeKey={nodeKey} />,
+    智能抠像: <CanvasVideoMattingButton nodeKey={nodeKey} showLabel />,
+    提示词反推: <button type="button" disabled={!reversePrompt} onClick={() => reversePrompt?.(reversePromptKey)}><LibTVMediaIcon name="prompt-optimize" size={16} />提示词反推</button>,
+  };
+  return <>
+    <CanvasVideoFrameToolbar nodeKey={nodeKey}>
+      {pinned.map(label => <Fragment key={label}>{actions[label as keyof typeof actions]}</Fragment>)}
+      <VideoToolMenu label="更多">
+        {videoTools.filter(tool => !pinned.includes(tool.label)).map(tool => <Fragment key={tool.label}>{actions[tool.label]}</Fragment>)}
+        <button type="button" onClick={() => setSettings(true)}>自定义工具栏<LibTVMediaIcon name="nt-chevron-right-small" size={14} /></button>
+      </VideoToolMenu>
+      <CanvasVideoFrameCaptureMenu nodeKey={nodeKey} />
+      {children}
+    </CanvasVideoFrameToolbar>
+    {settings ? <CanvasImageToolbarSettings cards={videoTools} value={pinned} defaults={defaultVideoTools} storageKey={videoToolbarKey}
+      onSave={next => window.dispatchEvent(new CustomEvent(videoToolbarChanged, { detail: next }))} onClose={() => setSettings(false)} /> : null}
+  </>;
 }
 
 export function CanvasVideoResultActions({ nodeKey, output, src, playerRef, onPreview, featureRequest }: {
@@ -117,137 +105,90 @@ export function CanvasVideoResultActions({ nodeKey, output, src, playerRef, onPr
   readonly playerRef: RefObject<HTMLVideoElement | null>;
   readonly onPreview: (key: string) => void;
 }) {
-  const store = useCanvasStore();
-  const commands = useCanvasCommands();
-  const operation = useRef<AbortController | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [playback, setPlayback] = useState({ time: 0, duration: 0, playing: false, muted: false, volume: 1 });
-  useEffect(() => () => { operation.current?.abort(); }, []);
-  useEffect(() => {
-    const player = playerRef.current;
-    if (!player) return;
-    const update = () => setPlayback({
-      time: player.currentTime, duration: Number.isFinite(player.duration) ? player.duration : 0,
-      playing: !player.paused && !player.ended, muted: player.muted, volume: player.volume,
-    });
-    const events = ["loadedmetadata", "durationchange", "timeupdate", "play", "pause", "ended", "emptied", "volumechange"];
-    for (const event of events) player.addEventListener(event, update);
-    update();
-    return () => { for (const event of events) player.removeEventListener(event, update); };
-  }, [playerRef, src]);
-
+  const frameCapture = useContext(CanvasVideoFrameCaptureContext);
   const localPath = output.finalPath;
-  const capture = useCallback(async (action: typeof FRAME_ACTIONS[number], fromCatalog = false) => {
-    if (operation.current || !isDesktopRuntime() || !localPath) return;
-    const player = playerRef.current;
-    if (!fromCatalog && action.kind === "current" && (!player || player.readyState < 2)) {
-      toast.error("请先加载视频，再截取当前帧。");
-      return;
-    }
-    const controller = new AbortController();
-    operation.current = controller;
-    setBusy(true);
-    try {
-      const canvas = await captureFrame(src, action.kind, player?.currentTime ?? 0, controller.signal);
-      await saveCanvasDerivedImage({
-        canvas, name: action.name, store, commands, nodeKey, output, signal: controller.signal,
-      });
-    } catch (error) {
-      if (!controller.signal.aborted) toast.error("截帧失败：" + backendErrorMessage(error));
-    } finally {
-      if (operation.current === controller) operation.current = null;
-      if (!controller.signal.aborted) setBusy(false);
-    }
-  }, [commands, localPath, nodeKey, output, playerRef, src, store]);
   useEffect(() => {
     if (featureRequest?.action.kind !== "frame") return;
     featureRequest.onHandled();
-    if (featureRequest.sourcePath !== localPath) return;
-    const mode = featureRequest.action.mode;
-    const action = FRAME_ACTIONS.find(entry => entry.kind === mode);
-    if (action) void capture(action, true);
-  }, [capture, featureRequest, localPath]);
+    if (featureRequest.sourcePath === localPath) frameCapture?.capture(nodeKey, featureRequest.action.mode);
+  }, [featureRequest, frameCapture, localPath, nodeKey]);
 
   if (!isDesktopRuntime() || !localPath) return null;
 
-  const download = async () => {
+  return <>
+    <CanvasVideoPostProductionToolbar nodeKey={nodeKey} reversePromptKey={output.key}>
+      <CanvasVideoFileActions source={localPath} name={output.name} onPreview={() => {
+        playerRef.current?.pause();
+        onPreview(output.key);
+      }} />
+    </CanvasVideoPostProductionToolbar>
+    <CanvasVideoTransport nodeKey={nodeKey} playerRef={playerRef} src={src} />
+  </>;
+}
+
+export function CanvasVideoFileActions({ source, name, onPreview }: {
+  readonly source: string | MediaReferenceTarget | null | undefined;
+  readonly name?: string | null | undefined;
+  readonly onPreview?: (() => void) | undefined;
+}) {
+  const [exporting, setExporting] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const downloadTrigger = useRef<HTMLButtonElement>(null);
+  const download = async (selection?: MediaExportSelection) => {
+    if (!source) return;
     if (exporting) return;
-    const name = output.name?.trim() || "视频";
+    const title = name?.trim() || "视频";
     setExporting(true);
+    let prepared: Awaited<ReturnType<typeof prepareCanvasMediaSource>> | undefined;
     try {
-      const saved = await exportArtifactToDesktop(localPath, artifactFileName(validateArtifactName(name) ? "视频" : name, localPath));
-      if (saved) toast.success("视频已保存");
+      const localPath = typeof source === "string" ? source : (prepared = await prepareCanvasMediaSource(source)).path;
+      const saved = await exportArtifactWithResult(
+        localPath,
+        artifactFileName(validateArtifactName(title) ? "视频" : title, localPath),
+        {
+          mediaKind: "video",
+          ...(selection?.format !== undefined ? { format: selection.format } : {}),
+          ...(selection?.gifOptions !== undefined ? { gifOptions: selection.gifOptions } : {}),
+        },
+      );
+      if (saved) toast.success(exportSuccessToastMessage(saved, "video"));
     } catch (error) {
       toast.error("下载失败：" + backendErrorMessage(error));
     } finally {
+      if (prepared) void prepared.release();
       setExporting(false);
     }
   };
 
-  const togglePlayback = () => {
-    const player = playerRef.current;
-    if (!player) return;
-    if (player.paused) void player.play().catch(error => toast.error("播放失败：" + backendErrorMessage(error)));
-    else player.pause();
-  };
-  const muted = playback.muted || playback.volume === 0;
-  const progress = playback.duration > 0 ? playback.time / playback.duration * 100 : 0;
-
   return <>
-    <div className="canvas-video-result-actions nodrag nopan" role="group" aria-label="视频操作"
-      onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}
-      onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}>
-      <button type="button" aria-label={exporting ? "下载中" : "下载视频"} data-tooltip="下载视频"
-        disabled={exporting} onClick={() => { void download(); }}>
-        <LibTVMediaIcon name={exporting ? "icon-loading" : "download"} size={16} className={exporting ? "spin-icon" : ""} />
-      </button>
-      <button type="button" aria-label="全屏预览" data-tooltip="全屏预览" onClick={() => {
-        playerRef.current?.pause();
-        onPreview(output.key);
-      }}>
+      {source && isDesktopRuntime() ? <>
+        <button ref={downloadTrigger} type="button"
+          aria-label={exporting ? "下载中" : "下载视频或导出 GIF"}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          data-tooltip={menuOpen ? undefined : "下载视频 / 导出 GIF"}
+          disabled={exporting}
+          onClick={() => { setMenuOpen(open => !open); }}>
+          <LibTVMediaIcon name={exporting ? "icon-loading" : "download"} size={16} className={exporting ? "spin-icon" : ""} />
+        </button>
+        <MediaExportMenuLayer
+          open={menuOpen && !exporting}
+          anchorRef={downloadTrigger}
+          mediaKind="video"
+          sourcePath={typeof source === "string" ? source : undefined}
+          variant="canvas"
+          align="end"
+          preferAbove={false}
+          followAnchor
+          onSelect={selection => {
+            setMenuOpen(false);
+            void download(selection);
+          }}
+          onClose={() => setMenuOpen(false)}
+        />
+      </> : null}
+      {onPreview ? <button type="button" aria-label="全屏预览" data-tooltip="全屏预览" onClick={onPreview}>
         <LibTVMediaIcon name="broad-picture" size={16} />
-      </button>
-    </div>
-    <div className="canvas-video-transport nodrag nopan" role="group" aria-label="视频播放"
-      onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}
-      onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}>
-      <button type="button" aria-label={playback.playing ? "暂停视频" : "播放视频"}
-        disabled={!playback.duration} onClick={togglePlayback}>
-        <LibTVMediaIcon name={playback.playing ? "icon-pause-filled-small" : "icon-play-filled-small"} size={16} />
-      </button>
-      <span>{formatTime(playback.time)}</span>
-      <input className="canvas-video-transport__seek" type="range" aria-label="视频播放位置"
-        disabled={!playback.duration} min={0} max={playback.duration} step="any" value={playback.time}
-        style={{ backgroundSize: progress + "% 3px, 100% 3px" }} onChange={event => {
-          const player = playerRef.current;
-          if (player) player.currentTime = event.currentTarget.valueAsNumber;
-        }} />
-      <span>{playback.duration ? formatTime(playback.duration) : "--:--"}</span>
-      <div className="canvas-video-transport__volume">
-        <button type="button" aria-label={muted ? "取消静音" : "静音"} disabled={!playback.duration} onClick={() => {
-          const player = playerRef.current;
-          if (!player) return;
-          if (player.volume === 0) player.volume = 1;
-          player.muted = !muted;
-        }}><LibTVMediaIcon name={muted ? "off-audio" : "audio"} size={14} /></button>
-        <label className="canvas-video-transport__volume-popover">
-          <span>{Math.round((muted ? 0 : playback.volume) * 100)}</span>
-          <input type="range" aria-label="视频音量" min={0} max={1} step={0.01} value={muted ? 0 : playback.volume}
-            onChange={event => {
-              const player = playerRef.current;
-              if (!player) return;
-              player.volume = event.currentTarget.valueAsNumber;
-              player.muted = player.volume === 0;
-            }} />
-        </label>
-      </div>
-      <CanvasNodeActionsMenu label="截帧" tooltip={busy ? "正在截帧" : "截帧"} preferAbove
-        icon={<LibTVMediaIcon name={busy ? "icon-loading" : "icon-group-storyboard"} size={16} className={busy ? "spin-icon" : ""} />}>
-        {FRAME_ACTIONS.map(action => (
-          <button key={action.kind} type="button" disabled={busy} onClick={() => { void capture(action); }}>{action.label}</button>
-        ))}
-      </CanvasNodeActionsMenu>
-    </div>
+      </button> : null}
   </>;
 }

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../../components/Icon";
 import { toast } from "../../lib/toast";
-import type { ModelParameterCapability, ModelParameterValue } from "../../lib/modelCapabilities";
-import { CreateModeIcon } from "./createModeIcons";
+import { moyuKlingImageDisplayParameters, moyuKlingLongSkill, type ModelParameterCapability, type ModelParameterValue } from "../../lib/modelCapabilities";
+import { CreateModeSelect } from "./CreateModeSelect";
 import { CreateModelSelect } from "./CreateModelSelect";
 import { CreateParamControl } from "./CreateParamControls";
 import { CreateSelect } from "./CreateSelect";
@@ -12,68 +12,19 @@ import {
   summarizeCount,
   summarizeDuration,
   summarizeParameterParts,
-  hasAiMark as hasAiMarkValue,
   type CreateModeId,
   type ParameterGroup,
 } from "./createModel";
-import { AGENT_MODE_ENTRY_VALUE, AGENT_COPY, AGENT_CREATION_MODES } from "./createAgentModel";
-import { JimengIcon, type JimengIconName } from "./JimengIcon";
+import { creationModeForStandard, type AgentCreationModeId } from "./createAgentModel";
+import { JimengIcon } from "./JimengIcon";
 import type { CreateModelOption } from "./useCreateSession";
-
-/**
- * 「创作类型」下拉的**值域**。
- *
- * 下拉项的 value 与选中态（`CreateModeId`）必须是**同一套 id**。
- * 之前下拉项用的是即梦的 option value（agentic / image / video / music /
- * audio / digitalHuman / actionCopy），选中态传的是本项目的 `CreateModeId`
- * （image / video / text / speech），两套 id 只在 image / video / text 上重合：
- * 「音频生成」那一项对不上，`CreateSelect` 就回落到第一项，工具条上那枚按钮
- * 的文案显示成「Agent 模式」，前置图标却是音频波形——语义完全错位。
- *
- * 现在的约定：
- *   · 已接入的类型 → 直接用 `CreateModeId`（即梦的 `audio` 对应本项目的
- *     `speech`，后端操作名是 `speech_generation`）；
- *   · 「Agent 模式」→ 哨兵值 `AGENT_MODE_ENTRY_VALUE`（它只切浮坞形态，
- *     不是一种生成操作）；
- *   · 后端未接入的三项（音乐 / 数字人 / 动作模仿）→ 保留即梦的 id，
- *     在 `onChange` 里被认出来，给出「后端暂未接入」的说明。
- */
-const ENTRY_VALUE_TO_MODE: Readonly<Record<string, CreateModeId | undefined>> = {
-  image: "image",
-  video: "video",
-  speech: "speech",
-  text: "text",
-};
-
-/** 即梦创作类型 id → 下拉项的 value（即梦的 `audio` 对应本项目的 `speech`）。 */
-const CREATION_TYPE_TO_ENTRY_VALUE: Readonly<Record<string, string>> = {
-  image: "image",
-  video: "video",
-  audio: "speech",
-};
-
-/** 即梦创作类型 → 图标（路径取自原站下拉项）。 */
-const CREATION_TYPE_ICON = {
-  agentic: "creationTypeAgentic",
-  image: "creationTypeImage",
-  video: "creationTypeVideo",
-  music: "creationTypeMusic",
-  audio: "creationTypeAudio",
-  digitalHuman: "creationTypeDigitalHuman",
-  actionCopy: "creationTypeActionCopy",
-} as const satisfies Record<string, JimengIconName>;
+import { CreateSeedream55Controls } from "./CreateSeedream55Controls";
+import type { Seedream55Settings } from "./createSeedream55";
 
 export interface CreateToolbarProps {
   readonly mode: CreateModeId;
-  readonly onModeChange: (mode: CreateModeId) => void;
-  /**
-   * 切到 Agent 模式。
-   *
-   * 实测：即梦的「创作类型」下拉在两个浮坞里是同一份 7 项清单，
-   * 选「Agent 模式」就换到 Agent 浮坞。标准浮坞因此也需要一个入口项。
-   * 不给这个 prop 时不显示该项（普通创作页保持原样）。
-   */
-  readonly onSelectAgentMode?: (() => void) | undefined;
+  readonly onModeChange: (mode: AgentCreationModeId) => void;
+  readonly inline: boolean;
   readonly model: CreateModelOption | null;
   readonly models: readonly CreateModelOption[];
   readonly onModelChange: (model: CreateModelOption) => void;
@@ -91,15 +42,18 @@ export interface CreateToolbarProps {
   readonly submitErrorId?: string | undefined;
   readonly onSubmit: () => void;
   /**
-   * 打开主体选择器（即梦普通创作档工具条上的 `@ 主体` 按钮）。
+   * 打开主体选择器（原站普通创作档工具条上的 `@ 主体` 按钮）。
    *
-   * 回调带上触发元素：浮层按它贴靠——即梦那枚按钮点开的是同一块
+   * 回调带上触发元素：浮层按它贴靠——原站那枚按钮点开的是同一块
    * 240 宽的浮层，锚点就是按钮本身。
    */
   readonly onOpenSubjects?: ((anchor: HTMLElement) => void) | undefined;
+  readonly seedream55?: { readonly settings: Seedream55Settings; readonly onChange: (settings: Seedream55Settings) => void; readonly atlas?: boolean } | undefined;
+  readonly onEnhanceText?: (() => void) | undefined;
+  readonly onConfigureModel?: (() => void) | undefined;
 }
 
-/** 能力模式下拉：对应即梦的「全能参考 / 首尾帧 / 智能多帧 / 智能编辑 / 超长视频」。 */
+/** 能力模式下拉：对应原站的「全能参考 / 首尾帧 / 智能多帧 / 智能编辑 / 超长视频」。 */
 function AbilitySelect({
   group,
   value,
@@ -114,7 +68,7 @@ function AbilitySelect({
   const current = value ?? capability.defaultValue;
   return (
     <CreateSelect
-      ariaLabel="能力模式"
+      ariaLabel={capability.key === "result_type" ? capability.label : "能力模式"}
       icon={<JimengIcon name="abilityIcon" />}
       value={String(current)}
       options={capability.options.map((option) => ({
@@ -134,7 +88,7 @@ function AbilitySelect({
 /**
  * 创作台底部参数工具条。
  *
- * 结构与即梦创作页一一对应（实测顺序）：
+ * 结构与原站创作页一一对应（实测顺序）：
  *   创作类型 → 模型 → 能力模式 → 参数（比例/分辨率/数量）→ 时长 → 提交
  *
  * 所有浮层都挂在 document.body 上：工具条本身是横向滚动容器
@@ -144,7 +98,7 @@ function AbilitySelect({
 export function CreateToolbar({
   mode,
   onModeChange,
-  onSelectAgentMode,
+  inline,
   model,
   models,
   onModelChange,
@@ -157,16 +111,24 @@ export function CreateToolbar({
   submitErrorId,
   onSubmit,
   onOpenSubjects,
+  seedream55,
+  onEnhanceText,
+  onConfigureModel,
 }: CreateToolbarProps) {
   const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
   const settingsRef = useRef<HTMLDivElement>(null);
-  const groups = useMemo(() => groupCapabilities(capabilities), [capabilities]);
+  const hasKlingModes = capabilities.some(field => field.key === "long_resolution");
+  const klingLongSkill = hasKlingModes ? moyuKlingLongSkill(values) : null;
+  const visibleCapabilities = useMemo(() => hasKlingModes
+    ? moyuKlingImageDisplayParameters(capabilities, values)
+    : capabilities, [capabilities, hasKlingModes, values]);
+  const groups = useMemo(() => groupCapabilities(visibleCapabilities), [visibleCapabilities]);
   const abilityGroup = groups.find((group) => group.id === "ability");
   const durationGroup = groups.find((group) => group.id === "duration");
   /*
    * 比例与分辨率合在一个按钮；**数量是否单列取决于创作类型**。
    *
-   * 即梦两档的结构不一样（本轮活体实测）：
+   * 原站两档的结构不一样（本轮活体实测）：
    *   · 图片档（`?type=image`）：创作类型 → 模型 → 「智能比例2K」(115)
    *     → 「2张」(55，独立浮层 320×97 / 8 个 34×36 数字磁贴)
    *     → 文字效果增强 → @主体 → 生成
@@ -176,7 +138,7 @@ export function CreateToolbar({
    * 所以数量只在图片档拆出来单列；视频档保持三合一，跟原站一致。
    */
   const countStandsAlone = mode === "image";
-  /* 即梦的「文字效果增强」只在图片档；参数按钮的画框图标也只在图片档。 */
+  /* 原站的「文字效果增强」只在图片档；参数按钮的画框图标也只在图片档。 */
   const isImageMode = mode === "image";
   const parameterGroups = useMemo(
     () =>
@@ -184,74 +146,24 @@ export function CreateToolbar({
         (group) =>
           group.id === "ratio" ||
           group.id === "resolution" ||
+          (klingLongSkill === "ecommerce" && group.id === "other") ||
           (!countStandsAlone && group.id === "count"),
       ),
-    [countStandsAlone, groups],
+    [countStandsAlone, groups, klingLongSkill],
   );
   const countGroup = countStandsAlone ? groups.find((group) => group.id === "count") : undefined;
-  const durationKeys = useMemo(() => new Set(["duration"]), []);
+  const summaryExclusions = useMemo(() => new Set(hasKlingModes
+    ? ["duration", "n", "series_amount", "result_type"] : ["duration"]), [hasKlingModes]);
   const summary = useMemo(
-    () => summarizeParameterParts(capabilities, values, durationKeys),
-    [capabilities, durationKeys, values],
+    () => summarizeParameterParts(visibleCapabilities, values, summaryExclusions),
+    [visibleCapabilities, summaryExclusions, values],
   );
-  /** 即梦那枚蓝色 ✦：当前参数里有 AI 能力标记时才挂。 */
-  const hasAiMark = useMemo(
-    () => hasAiMarkValue(capabilities, values, durationKeys),
-    [capabilities, durationKeys, values],
-  );
-  const countSummary = useMemo(() => summarizeCount(capabilities, values), [capabilities, values]);
+  const countSummary = useMemo(() => summarizeCount(visibleCapabilities, values), [visibleCapabilities, values]);
   const durationSummary = useMemo(
     () => summarizeDuration(capabilities, values),
     [capabilities, values],
   );
 
-  /*
-   * 创作类型下拉。
-   *
-   * **即梦两个浮坞用的是同一个下拉组件**，都是那 7 项（实测顺序）：
-   *   Agent 模式 → 图片生成 → 视频生成 → 音乐生成 → 音频生成 → 数字人 → 动作模仿
-   * 每项左侧一枚 16×16 图标（路径取自原站下拉项）。
-   *
-   * 本项目的对应关系：
-   *   · 图片 / 视频 / 音频 → 本项目直接支持（即梦的 audio 就是我们的「音频生成」，
-   *     下拉项的 value 用本项目的 mode id，见 `ENTRY_VALUE_TO_MODE`）；
-   *   · 音乐 / 数字人 / 动作模仿 → 后端未接入，照即梦的「列出来 + 标注」规矩
-   *     给出「后端暂未接入」角标，点下去给说明（不是藏起来，也不是点了报错）；
-   *   · 「文本生成」是本项目**多出来**的一项（即梦没有），放在最后。
-   */
-  const modeEntries = useMemo(() => {
-    const entries: {
-      value: string;
-      label: string;
-      icon: React.ReactNode;
-      badge?: string;
-    }[] = AGENT_CREATION_MODES.map((item) => ({
-      value: CREATION_TYPE_TO_ENTRY_VALUE[item.id] ?? item.id,
-      label: item.label,
-      icon: <JimengIcon name={CREATION_TYPE_ICON[item.id] ?? "creationTypeAgentic"} />,
-      ...(item.implemented ? {} : { badge: AGENT_COPY.modePendingBadge }),
-    }));
-    if (onSelectAgentMode !== undefined) {
-      /*
-       * 「Agent 模式」已经在 `AGENT_CREATION_MODES` 的第一项（即梦的顺序），
-       * 这里只把它标成「切浮坞」用的入口值，不再插一条重复项。
-       */
-      const agenticIndex = entries.findIndex((entry) => entry.value === "agentic");
-      if (agenticIndex >= 0) {
-        const entry = entries[agenticIndex];
-        if (entry !== undefined) {
-          entries[agenticIndex] = { ...entry, value: AGENT_MODE_ENTRY_VALUE };
-        }
-      }
-    }
-    /* 本项目额外的「文本生成」（即梦的清单里没有）。 */
-    entries.push({
-      value: "text",
-      label: "文本生成",
-      icon: <Icon name="text-aa" size="xs" aria-hidden="true" />,
-    });
-    return entries;
-  }, [onSelectAgentMode]);
   /**
    * 模型列表：只留下能服务当前创作类型的模型。
    *
@@ -271,7 +183,7 @@ export function CreateToolbar({
   /*
    * 参数装不下时的滚动边缘。
    *
-   * 即梦实测（CSS 分包 `css/async/420`）：参数区是 `overflow:auto` 的横向滚动
+   * 原站实测（CSS 分包 `css/async/420`）：参数区是 `overflow:auto` 的横向滚动
    * 容器，左右两侧各有一个 64px 宽的绝对定位浮层（`.scroll-button-container`），
    * 里面的按钮默认 `opacity:0`，**容器 hover 时才 `opacity:1`**；
    * 同时滚动区按「还能往哪边滚」挂 `left-scrollable` / `right-scrollable` 类，
@@ -299,9 +211,9 @@ export function CreateToolbar({
       element.removeEventListener("scroll", update);
       observer.disconnect();
     };
-  }, [groups.length, modeEntries.length, modeModels.length]);
+  }, [groups.length, mode, modeModels.length, seedream55]);
 
-  /** 按方向滚动参数区半屏（与即梦的滚动按钮一致）。 */
+  /** 按方向滚动参数区半屏（与原站的滚动按钮一致）。 */
   const scrollSettings = useCallback((direction: -1 | 1): void => {
     const element = settingsRef.current;
     if (!element) return;
@@ -327,48 +239,24 @@ export function CreateToolbar({
           data-scroll-left={scrollEdges.left ? "true" : "false"}
           data-scroll-right={scrollEdges.right ? "true" : "false"}
         >
-          <CreateSelect
-            primary
-            ariaLabel="创作类型"
-            /*
-             * 标题「创作类型」：即梦的创作类型下拉**有**标题（i18n key
-             * `web_home_tool_dropdown_title`，实测 aria-label 同名）。
-             * 上一版只有 Agent 浮坞带标题，普通浮坞漏了。
-             *
-             * 即梦的模型/参数下拉**没有**标题；本项目的模型下拉拆成
-             * 「平台 → 模型」两级之后，两枚都带标题（见 `CreateModelSelect`），
-             * 否则并排两枚下拉分不清谁是谁。
-             */
-            title="创作类型"
-            value={mode}
-            options={modeEntries}
-            /* 这是创作类型下拉，不是模型下拉：陈旧 id 时不能显示「默认模型」。 */
-            fallbackLabel="创作类型"
-            onChange={(id) => {
-              if (id === AGENT_MODE_ENTRY_VALUE) {
-                onSelectAgentMode?.();
-                return;
-              }
-              /*
-               * 即梦的清单里有「音乐 / 数字人 / 动作模仿」，本项目后端没接。
-               * 照即梦的规矩「列出来 + 标注」，点了给明确说明，不静默失败。
-               *
-               * 查不到映射 = 这一项不是一种本项目的创作类型（未接入的三项）。
-               */
-              const target = ENTRY_VALUE_TO_MODE[id];
-              if (target === undefined) {
-                toast(AGENT_COPY.modePending);
-                return;
-              }
-              onModeChange(target);
-            }}
-            icon={<CreateModeIcon mode={mode} className="create-select__mode-icon" />}
-          />
-          <CreateModelSelect
+          <CreateModeSelect mode={creationModeForStandard(mode)} inline={inline} onModeChange={onModeChange} />
+          {!model && onConfigureModel ? <button className="create-param-button" type="button"
+            onClick={onConfigureModel}>
+            <JimengIcon name="paramsFrame" />{seedream55 ? "配置 Seedream 5.5" : "配置模型"}
+          </button> : seedream55 && onConfigureModel && model ? (
+            <CreateSelect ariaLabel="模型" title="Seedream 5.5" value={model.modelDefinitionId}
+              fallbackLabel="Seedream 5.5" icon={<JimengIcon name="paramsFrame" />}
+              options={modeModels.map(item => ({ value: item.modelDefinitionId,
+                label: "Seedream 5.5", description: item.providerName }))}
+              onChange={id => {
+                const selected = modeModels.find(item => item.modelDefinitionId === id);
+                if (selected) onModelChange(selected);
+              }} />
+          ) : <CreateModelSelect
             models={modeModels}
             model={model}
             onModelChange={onModelChange}
-          />
+          />}
           {abilityGroup ? (
             <AbilitySelect
               group={abilityGroup}
@@ -376,10 +264,11 @@ export function CreateToolbar({
               onChange={onParameterChange}
             />
           ) : null}
+          {seedream55 ? <CreateSeedream55Controls {...seedream55} /> : <>
           <CreateParamControl
             ariaLabel="生成参数"
             /*
-             * 参数按钮的图标**按档位**给（即梦实测）：
+             * 参数按钮的图标**按档位**给（原站实测）：
              *   · 图片档「智能比例2K」：前置 16×16 画框图标；
              *   · 视频档「16:9 720P」：**没有**图标。
              */
@@ -389,11 +278,6 @@ export function CreateToolbar({
             values={values}
             onChange={onParameterChange}
             panelMinWidth={336}
-            /*
-             * 即梦给「AI 能力」在参数摘要末尾挂一枚蓝色 ✦（截图里是
-             * 「智能比例 · 2K ✦」）。标记位由能力目录驱动：`aiMark`。
-             */
-            aiMark={hasAiMark}
           />
           {countGroup ? (
             <CreateParamControl
@@ -406,10 +290,11 @@ export function CreateToolbar({
               panelMinWidth={320}
             />
           ) : null}
+          </>}
           {durationGroup ? (
             <CreateParamControl
               ariaLabel="生成时长"
-              /* 即梦视频档的「5s」按钮前置一枚时钟图标。 */
+              /* 原站视频档的「5s」按钮前置一枚时钟图标。 */
               icon={<JimengIcon name="durationIcon" />}
               summary={durationSummary}
               groups={[durationGroup]}
@@ -418,18 +303,18 @@ export function CreateToolbar({
             />
           ) : null}
           {/*
-         * 「文字效果增强」与「@主体」两枚图标钮（即梦普通浮坞也有）。
+         * 「文字效果增强」与「@主体」两枚图标钮（原站普通浮坞也有）。
          *
-         * 即梦图片生成档工具条实测（左→右）：
+         * 原站图片生成档工具条实测（左→右）：
          *   创作类型(100) → 模型(120) → 「智能比例2K」(115) → 「2张」(55)
          *   → 文字效果增强(32) → @主体(32) → 生成(32)
-         * 即梦视频生成档实测：
+         * 原站视频生成档实测：
          *   创作类型(100) → 模型(144) → 全能参考(84) → 「16:9 720P」(104)
          *   → 「5s」(49) → @主体(32) → 生成(32)
-         * 即梦这两档都用即梦的图标，本地先前的通用图标库与原站形状不同，
+         * 原站这两档都用原站的图标，本地先前的通用图标库与原站形状不同，
          * 一眼能看出来。
         {/*
-         * 「文字效果增强」只在**图片档**（即梦视频档没有这枚，实测如上）。
+         * 「文字效果增强」只在**图片档**（原站视频档没有这枚，实测如上）。
          * 「@主体」两档都有。
          *
          * 两个能力本项目后端都没有，按 AGENTS.md「Agent 模式约定」的规矩：
@@ -440,7 +325,8 @@ export function CreateToolbar({
               type="button"
               className="create-toolbar__tool"
               aria-label="文字效果增强"
-              onClick={() => toast("文字效果增强后端暂未接入。")}
+              data-tooltip="文字效果增强"
+              onClick={onEnhanceText ?? (() => toast("当前模型未接入文字效果增强。"))}
             >
               <JimengIcon name="textEffect" />
             </button>
@@ -456,9 +342,9 @@ export function CreateToolbar({
         </div>
 
         {/*
-         * 左右滚动浮层（即梦 `.scroll-button-container`）。
+         * 左右滚动浮层（原站 `.scroll-button-container`）。
          *
-         * 即梦把这两块做成参数区**两侧**的 64px 绝对定位浮层，按钮默认透明、
+         * 原站把这两块做成参数区**两侧**的 64px 绝对定位浮层，按钮默认透明、
          * hover 工具条才显形；渐隐交给参数区的 `mask-image`。
          *
          * 它们是参数区（`.create-toolbar__params`）的子元素，不是整条工具条的
@@ -491,28 +377,11 @@ export function CreateToolbar({
       </div>
 
       <div className="create-toolbar__actions">
-        {disabledHint ? (
+        {disabledHint && !seedream55 ? (
           <span className="create-hint" role="status">
             {disabledHint}
           </span>
         ) : null}
-        {/*
-         * 消耗位（即梦 `.credit-price-display`）。
-         *
-         * 即梦在提交键左边放一枚「蓝色四角星 + N/张」——那是它 SaaS 的积分单价。
-         * 本项目按供应商 API 计费，后端没有成本预估接口，所以这块保留**位置与外观**
-         * （图标 16px、字 12px/12px Montserrat、色 rgba(255,255,255,.6)），
-         * 内容如实写「待接入」，点它说明原因，不编造一个假单价。
-         */}
-        <button
-          type="button"
-          className="create-toolbar__cost"
-          title="本次生成的消耗预估"
-          onClick={() => toast("消耗预估后端暂未接入。")}
-        >
-          <JimengIcon name="creditStar" className="create-toolbar__cost-icon" />
-          <span className="create-toolbar__cost-value">待接入</span>
-        </button>
         <button
           type="button"
           className="create-submit"

@@ -1,9 +1,6 @@
 import { Icon } from "../../components/Icon";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import {
-  formatBytes,
-  type PromptMaterialKind,
-  type PromptOptimizationMode,
   type ProviderCatalogEntry,
 } from "../../lib/backend";
 
@@ -13,552 +10,20 @@ import { CanvasSelect } from "../../components/CanvasSelect";
 import { ImeTextarea } from "../../components/ImeTextField";
 
 import { NodeTypeIcon, PromptMentionInput } from "./PromptNodeViews";
-import type { CinematicDialogueGuard } from "./cinematicDialogueValidator";
 import { AutoSizeThumb } from "./MediaNodeViews";
-import { RequiredMark } from "../../components/RequiredMark";
 import type {
   AssetKind,
   CanvasNodeDimensions,
-  ConnectedScreenplayInput,
-  DocumentSkillNodeData,
   GenNodeData,
   MentionCandidate,
   PromptNodeConfig,
-  ScreenplayNodeConfig,
   StaticNodeDescriptor,
 } from "./workspaceModel";
 import type { PromptContentEditorSession, PromptContentModule } from "../../lib/promptContent";
 import {
-  DOCUMENT_SKILL_NODE_COPY,
-  PROMPT_OPTIMIZATION_MODE_LABELS,
-  documentSkillRoleLabel,
   isTextGenerationModel,
   promptConversationRoleLabel,
-  resolvePromptOptimizationMode,
 } from "./workspaceModel";
-
-function ScreenplayMaterialIcon({ kind }: { readonly kind: PromptMaterialKind }) {
-  const props = { size: 15, weight: "bold" as const, "aria-hidden": true as const };
-  if (kind === "image") return <Icon name="image-square" {...props} size="md" />;
-  if (kind === "audio") return <Icon name="music-notes" {...props} size="md" />;
-  if (kind === "video") return <Icon name="video-camera" {...props} size="md" />;
-  return <Icon name="file-text" {...props} size="md" />;
-}
-
-function screenplayMaterialKindLabel(kind: PromptMaterialKind): string {
-  if (kind === "image") return "图片";
-  if (kind === "audio") return "音频";
-  if (kind === "video") return "视频";
-  return "文档";
-}
-
-function screenplayMaterialCompatibilityHint(remoteModelId: string | undefined): string {
-  const identity = remoteModelId?.toLowerCase() ?? "";
-  if (identity.startsWith("gemini")) return "当前所选模型接口可读取全部受支持格式。";
-  if (identity.startsWith("claude")) return "当前所选模型接口可读取图片、PDF 与文本。";
-  if (identity.includes("audio")) {
-    return "当前所选模型接口可读取图片、MP3 / WAV 与文本；视频或 PDF 请在项目供应商中选择支持该格式的模型。";
-  }
-  return "当前所选模型接口可读取图片与文本；音视频或 PDF 请在项目供应商中选择支持该格式的模型。";
-}
-
-/** 内置技能文档节点：完整多轮对话、可编辑稿件和 Markdown 导出。 */
-export function CanvasDocumentSkillNode({
-  node,
-  selected,
-  dragging,
-  running,
-  streamingText,
-  error,
-  providerCatalog,
-  sourceInput = null,
-  sourceInputs,
-  connectedMedia = [],
-  onSelect,
-  onNodeDragStart,
-  onUnlink,
-  onSizeChange,
-  onChange,
-  onPickMaterials,
-  onRemoveMaterial,
-  onSend,
-  onExport,
-}: {
-  readonly node: DocumentSkillNodeData;
-  readonly selected: boolean;
-  readonly dragging: boolean;
-  readonly running: boolean;
-  readonly streamingText: string | null;
-  readonly error: string | null;
-  readonly providerCatalog: readonly ProviderCatalogEntry[];
-  readonly sourceInput?: ConnectedScreenplayInput | null;
-  readonly sourceInputs?: readonly ConnectedScreenplayInput[];
-  readonly connectedMedia?: readonly { key: string; name: string; edgeId: string }[];
-  readonly onSelect: (key: string) => void;
-  readonly onNodeDragStart: (
-    key: string,
-    x: number,
-    y: number,
-    clientX: number,
-    clientY: number,
-  ) => void;
-  /**
-   * 删除节点：原站节点卡上没有叉号按钮，删除走「选中后按 Delete」。
-   * 这里只保留 prop 形状以兼容父组件既有传参，卡片里不再渲染删除按钮。
-   */
-  readonly onRemove: (key: string) => void;
-  readonly onUnlink: (edgeId: string) => void;
-  readonly onSizeChange: (key: string, dimensions: CanvasNodeDimensions) => void;
-  readonly onChange: (config: ScreenplayNodeConfig) => void;
-  readonly onPickMaterials?: (key: string) => Promise<void>;
-  readonly onRemoveMaterial?: (key: string, materialId: string) => void;
-  readonly onSend: (key: string) => void;
-  readonly onExport: (key: string) => Promise<void>;
-}) {
-  const nodeElementRef = useRef<HTMLDivElement>(null);
-  const conversationRef = useRef<HTMLDivElement>(null);
-  const composerRef = useRef<HTMLTextAreaElement>(null);
-  const [exporting, setExporting] = useState(false);
-  const [pickingMaterials, setPickingMaterials] = useState(false);
-  /** 文档区视图：默认「预览」渲染 Markdown；无内容或用户主动编辑时切回「编辑」。 */
-  const [documentMode, setDocumentMode] = useState<"edit" | "preview">("preview");
-  const copy = DOCUMENT_SKILL_NODE_COPY[node.kind];
-  const textModelProviders = providerCatalog
-    .map((entry) => ({
-      provider: entry.provider,
-      models: entry.models.filter(isTextGenerationModel),
-    }))
-    .filter((entry) => entry.provider.enabled && entry.models.length > 0);
-  const selectedProvider = textModelProviders.find(
-    (entry) => entry.provider.id === node.config.modelSelection.providerId,
-  );
-  const availableModels = selectedProvider?.models ?? [];
-  const selectedModel = availableModels.find(
-    (model) => model.definitionId === node.config.modelSelection.modelDefinitionId,
-  );
-  const selectionReady = Boolean(selectedProvider && selectedModel);
-  const materials = node.config.materials ?? [];
-  const screenplayHasMaterials = node.kind === "screenplay" && materials.length > 0;
-  const textInputs = sourceInputs ?? (sourceInput ? [sourceInput] : []);
-  const sourceDocumentReady =
-    textInputs.some((input) => input.document.trim()) || connectedMedia.length > 0;
-  // 文档区视图：无稿件时始终落在「编辑」，方便粘贴；有稿件时按用户选择的 预览/编辑 展示。
-  const hasDocument = node.config.currentDocument.trim().length > 0;
-  const effectiveDocumentMode = hasDocument ? documentMode : "edit";
-
-  useEffect(() => {
-    const element = nodeElementRef.current;
-    if (element == null) return;
-    const reportSize = () => {
-      if (element.offsetWidth > 0 && element.offsetHeight > 0) {
-        onSizeChange(node.key, { width: element.offsetWidth, height: element.offsetHeight });
-      }
-    };
-    reportSize();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(reportSize);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [node.key, onSizeChange]);
-
-  useEffect(() => {
-    const conversation = conversationRef.current;
-    if (conversation) conversation.scrollTop = conversation.scrollHeight;
-  }, [node.config.conversation]);
-
-  const publishComposer = (value: string) => {
-    onChange({ ...node.config, composer: value });
-  };
-
-  return (
-    <div
-      ref={nodeElementRef}
-      className={`canvas-screenplay-node canvas-screenplay-node--${node.kind}${selected ? " is-selected" : ""}${dragging ? " is-dragging" : ""}`}
-      aria-busy={running || exporting}
-      onMouseDown={(event) => {
-        const target = event.target as HTMLElement;
-        onSelect(node.key);
-        if (target.closest("textarea, select, button, .canvas-screenplay-node__body")) return;
-        onNodeDragStart(node.key, node.x, node.y, event.clientX, event.clientY);
-      }}
-    >
-      <div className="canvas-gen-node__header">
-        <span className={`canvas-gen-node__type canvas-gen-node__type--${node.kind}`}>
-          <span className="canvas-gen-node__type-icon" aria-hidden="true">
-            <NodeTypeIcon kind={node.kind} size={16} />
-          </span>
-          <span className="canvas-gen-node__type-copy">
-            <strong>{copy.descriptor.kindLabel}</strong>
-            <small>{selectedModel?.displayName ?? "文本模型待配置"}</small>
-          </span>
-        </span>
-        <span className="canvas-gen-node__actions">
-          <button
-            type="button"
-            className="canvas-screenplay-node__export"
-            aria-label={copy.exportAriaLabel}
-            disabled={exporting || !node.config.currentDocument.trim()}
-            title={
-              node.config.currentDocument.trim() ? copy.exportReadyTitle : copy.exportEmptyTitle
-            }
-            onMouseDown={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.stopPropagation();
-              setExporting(true);
-              void onExport(node.key).finally(() => setExporting(false));
-            }}
-          >
-            {exporting ? (
-              <Icon name="circle-notch" aria-hidden="true" className="spin-icon" size="sm" />
-            ) : (
-              <Icon name="download-simple" aria-hidden="true" size="sm" />
-            )}
-            <span>{exporting ? "导出中" : "导出 MD"}</span>
-          </button>
-        </span>
-      </div>
-
-      <div className="canvas-screenplay-node__body">
-        {textInputs.map((input) => (
-          <div key={input.key} className="canvas-screenplay-node__source is-connected">
-            <span className="canvas-screenplay-node__source-copy">
-              <Icon name="book-open-text" aria-hidden="true" size="md" />
-              <span>
-                <small>输入文本</small>
-                <strong>{input.name}</strong>
-              </span>
-            </span>
-            <button
-              type="button"
-              aria-label={`解除剧本连线：${input.name}`}
-              onMouseDown={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation();
-                onUnlink(input.edgeId);
-              }}
-            >
-              <Icon name="x" aria-hidden="true" size="sm" />
-            </button>
-          </div>
-        ))}
-        {connectedMedia.map((input) => (
-          <div key={input.key} className="canvas-screenplay-node__source is-connected">
-            <span className="canvas-screenplay-node__source-copy">
-              <small>参考素材</small>
-              <strong>{input.name}</strong>
-            </span>
-            <button
-              type="button"
-              aria-label={`解除素材连线：${input.name}`}
-              onClick={() => onUnlink(input.edgeId)}
-            >
-              <Icon name="x" aria-hidden="true" size="sm" />
-            </button>
-          </div>
-        ))}
-        <div className="canvas-screenplay-node__skill-badge">
-          <Icon name="book-open-text" aria-hidden="true" size="md" />
-          <span>
-            <strong>{copy.skillTitle}</strong>
-            <small>{copy.skillDetail}</small>
-          </span>
-        </div>
-
-        <div className="canvas-prompt-node__fields">
-          <label className="canvas-prompt-node__field">
-            <span>文本模型供应商</span>
-            <CanvasSelect
-              ariaLabel={copy.providerAriaLabel}
-              value={node.config.modelSelection.providerId}
-              options={[
-                ...(node.config.modelSelection.providerId
-                  ? []
-                  : [{ value: "", label: "请选择供应商" }]),
-                ...(node.config.modelSelection.providerId && !selectedProvider
-                  ? [
-                      {
-                        value: node.config.modelSelection.providerId,
-                        label: `${node.config.modelSelection.providerId}（不可用）`,
-                      },
-                    ]
-                  : []),
-                ...textModelProviders.map((entry) => ({
-                  value: entry.provider.id,
-                  label: entry.provider.displayName,
-                })),
-              ]}
-              onChange={(providerId) => {
-                const modelDefinitionId =
-                  textModelProviders.find((entry) => entry.provider.id === providerId)?.models[0]
-                    ?.definitionId ?? "";
-                onChange({ ...node.config, modelSelection: { providerId, modelDefinitionId } });
-              }}
-            />
-          </label>
-          <label className="canvas-prompt-node__field">
-            <span>文本模型</span>
-            <CanvasSelect
-              ariaLabel={copy.modelAriaLabel}
-              value={node.config.modelSelection.modelDefinitionId}
-              options={[
-                ...(node.config.modelSelection.modelDefinitionId
-                  ? []
-                  : [
-                      {
-                        value: "",
-                        label: availableModels.length ? "请选择文本模型" : "没有可用文本模型",
-                      },
-                    ]),
-                ...(node.config.modelSelection.modelDefinitionId && !selectedModel
-                  ? [
-                      {
-                        value: node.config.modelSelection.modelDefinitionId,
-                        label: `${node.config.modelSelection.modelDefinitionId}（不可用）`,
-                      },
-                    ]
-                  : []),
-                ...availableModels.map((model) => ({
-                  value: model.definitionId,
-                  label: model.displayName,
-                })),
-              ]}
-              onChange={(modelDefinitionId) =>
-                onChange({
-                  ...node.config,
-                  modelSelection: {
-                    ...node.config.modelSelection,
-                    modelDefinitionId,
-                  },
-                })
-              }
-            />
-          </label>
-        </div>
-
-        <div
-          ref={conversationRef}
-          className="canvas-screenplay-node__conversation nodrag"
-          role="log"
-          aria-label={copy.conversationAriaLabel}
-          aria-live="polite"
-        >
-          {node.config.conversation.length === 0 ? (
-            <div className="canvas-screenplay-node__empty">
-              <strong>{copy.emptyTitle}</strong>
-              <span>{copy.emptyDescription}</span>
-            </div>
-          ) : (
-            node.config.conversation.map((entry) => (
-              <article
-                key={entry.id}
-                className={`canvas-screenplay-node__message is-${entry.role}`}
-              >
-                <span>{documentSkillRoleLabel(entry.role, node.kind)}</span>
-                <MarkdownView content={entry.content} />
-              </article>
-            ))
-          )}
-          {running ? (
-            <div className="canvas-screenplay-node__thinking" role="status">
-              <Icon name="circle-notch" aria-hidden="true" className="spin-icon" size="sm" />
-              {copy.loadingLabel}
-            </div>
-          ) : null}
-        </div>
-
-        <label className="canvas-prompt-node__field">
-          <span>本轮消息</span>
-          <ImeTextarea
-            ref={composerRef}
-            className="canvas-screenplay-node__composer"
-            aria-describedby={error ? `text-node-error-${node.key}` : undefined}
-            aria-label={copy.composerAriaLabel}
-            placeholder={
-              sourceDocumentReady
-                ? "可留空直接生成，或输入画幅、时长、平台等拆镜要求"
-                : copy.composerPlaceholder
-            }
-            value={node.config.composer}
-            disabled={running}
-            onValueChange={publishComposer}
-          />
-        </label>
-        {node.kind === "screenplay" ? (
-          <div className="canvas-screenplay-node__materials" aria-label="剧本参考素材">
-            <div className="canvas-screenplay-node__materials-heading">
-              <span>
-                <strong>参考素材</strong>
-                <small>{materials.length ? `已添加 ${materials.length} 项` : "可选"}</small>
-              </span>
-              <button
-                type="button"
-                className="canvas-screenplay-node__materials-add"
-                aria-label="添加多模态参考素材"
-                disabled={running || pickingMaterials}
-                onMouseDown={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  if (!onPickMaterials) return;
-                  setPickingMaterials(true);
-                  void onPickMaterials(node.key).finally(() => setPickingMaterials(false));
-                }}
-              >
-                {pickingMaterials ? (
-                  <Icon name="circle-notch" aria-hidden="true" className="spin-icon" size="md" />
-                ) : (
-                  <Icon name="paperclip" aria-hidden="true" size="md" />
-                )}
-                {pickingMaterials ? "读取中" : "添加素材"}
-              </button>
-            </div>
-            {materials.length ? (
-              <ul className="canvas-screenplay-node__material-list">
-                {materials.map((material) => (
-                  <li key={material.id}>
-                    <span className="canvas-screenplay-node__material-icon" aria-hidden="true">
-                      <ScreenplayMaterialIcon kind={material.kind} />
-                    </span>
-                    <span className="canvas-screenplay-node__material-copy">
-                      <strong title={material.displayName}>{material.displayName}</strong>
-                      <small>
-                        {screenplayMaterialKindLabel(material.kind)}
-                        {formatBytes(material.byteSize)
-                          ? ` · ${formatBytes(material.byteSize)}`
-                          : ""}
-                      </small>
-                    </span>
-                    <button
-                      type="button"
-                      aria-label={`移除参考素材：${material.displayName}`}
-                      title="移除素材"
-                      disabled={running}
-                      onMouseDown={(event) => event.stopPropagation()}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onRemoveMaterial?.(node.key, material.id);
-                      }}
-                    >
-                      <Icon name="x" aria-hidden="true" size="sm" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p>图片、音频、视频、PDF、TXT / Markdown。</p>
-            )}
-            <p className="canvas-screenplay-node__materials-hint">
-              {screenplayMaterialCompatibilityHint(selectedModel?.remoteModelId)}
-            </p>
-          </div>
-        ) : null}
-        <div className="canvas-screenplay-node__composer-actions">
-          <span>Ctrl / ⌘ + Enter 发送</span>
-          <button
-            type="button"
-            data-canvas-generate=""
-            aria-describedby={error ? `text-node-error-${node.key}` : undefined}
-            disabled={
-              running ||
-              !selectionReady ||
-              (!node.config.composer.trim() && !sourceDocumentReady && !screenplayHasMaterials)
-            }
-            onMouseDown={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.stopPropagation();
-              onSend(node.key);
-            }}
-          >
-            {running ? (
-              <Icon name="circle-notch" aria-hidden="true" className="spin-icon" size="sm" />
-            ) : (
-              <Icon name="paper-plane-right" aria-hidden="true" size="sm" />
-            )}
-            {running ? "生成中" : "发送"}
-          </button>
-        </div>
-
-        <div className="canvas-screenplay-node__document">
-          <div className="canvas-screenplay-node__document-heading">
-            <label htmlFor={`document-skill-document-${node.key}`}>
-              {copy.currentDocumentLabel}
-            </label>
-            <span className="canvas-screenplay-node__document-tools">
-              <span
-                className="canvas-screenplay-node__document-mode"
-                role="group"
-                aria-label={`${copy.currentDocumentLabel}视图`}
-              >
-                <button
-                  type="button"
-                  aria-pressed={effectiveDocumentMode === "edit"}
-                  title="切换到 Markdown 源码编辑"
-                  onMouseDown={(event) => event.stopPropagation()}
-                  onClick={() => setDocumentMode("edit")}
-                >
-                  编辑
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={effectiveDocumentMode === "preview"}
-                  title="切换到 Markdown 渲染预览"
-                  onMouseDown={(event) => event.stopPropagation()}
-                  onClick={() => setDocumentMode("preview")}
-                >
-                  预览
-                </button>
-              </span>
-            </span>
-          </div>
-          {effectiveDocumentMode === "preview" ? (
-            <div
-              className="canvas-screenplay-node__document-preview nodrag"
-              role="region"
-              aria-label={`${copy.currentDocumentLabel}预览`}
-            >
-              <MarkdownView content={node.config.currentDocument} />
-            </div>
-          ) : (
-            <textarea
-              id={`document-skill-document-${node.key}`}
-              aria-label={copy.currentDocumentLabel}
-              placeholder={copy.documentPlaceholder}
-              value={node.config.currentDocument}
-              disabled={running}
-              onChange={(event) => {
-                setDocumentMode("edit");
-                onChange({ ...node.config, currentDocument: event.target.value });
-              }}
-            />
-          )}
-        </div>
-
-        {running && streamingText ? (
-          // 流式草稿：模型还在生成时就把已收到的正文展示出来，任务完成后由
-          // 配置里的完整结果取代（父组件在 finally 里清空本字段）。
-          <div
-            className="canvas-screenplay-node__document-preview nodrag is-streaming"
-            role="region"
-            aria-label={`${copy.currentDocumentLabel}流式草稿`}
-            data-testid="streaming-text"
-          >
-            <p className="canvas-screenplay-node__streaming-note">
-              正在生成（已接收 {streamingText.length} 字符）
-            </p>
-            <MarkdownView content={streamingText} />
-          </div>
-        ) : null}
-
-        {error ? (
-          <ErrorAlert
-            id={`text-node-error-${node.key}`}
-            error={error}
-            hint="检查本轮消息、上游内容、参考素材与文本模型设置后再试；已生成的正文会保留。"
-          />
-        ) : null}
-      </div>
-    </div>
-  );
-}
 
 /** 独立提示词节点：用文本模型生成/优化结果，并通过右侧端口下发给媒体生成节点。 */
 export function CanvasPromptNode({
@@ -662,16 +127,6 @@ export function CanvasPromptNode({
   );
   const selectionReady = Boolean(selectedProvider && selectedModel);
   const taskLabel = node.config.task === "generate" ? "生成提示词" : "优化提示词";
-  const isFpvPath = node.config.mode === "fpv_path";
-  const isFightPromptMaster = node.config.mode === "fight_prompt_master";
-  const isCinematicDialogue = node.config.mode === "cinematic_dialogue";
-  const cinematicDialogueGuard: CinematicDialogueGuard = node.config.cinematicDialogueGuard ?? {
-    lockedLines: "",
-    targetDurationSeconds: null,
-    targetFormat: "generic",
-  };
-  const hasModeHint = isFpvPath || isFightPromptMaster || isCinematicDialogue;
-  const modeHintId = `prompt-mode-hint-${node.key}`;
   const conversation = node.config.conversation ?? [];
   const conversationRef = useRef<HTMLDivElement>(null);
   const promptOutputId = `prompt-output-${node.key}`;
@@ -684,16 +139,6 @@ export function CanvasPromptNode({
   const lastExternalTextRef = useRef<string | null>(null);
   // 输出编辑器的会话：「自己编写内容」要把光标放进去（编辑器里已有 @引用与附件）。
   const outputSessionRef = useRef<PromptContentEditorSession | null>(null);
-  const updateCinematicDialogueGuard = (patch: Partial<CinematicDialogueGuard>) => {
-    lastExternalTextRef.current = "";
-    promptContents.replaceText(node.key, "", mentionCandidates);
-    onChange({
-      ...node.config,
-      generatedPrompt: "",
-      cinematicDialogueValidated: false,
-      cinematicDialogueGuard: { ...cinematicDialogueGuard, ...patch },
-    });
-  };
   // 大模型生成新提示词时，同步到 PromptMentionInput 的 session，并自动识别 @素材名。
   useEffect(() => {
     const next = node.config.generatedPrompt;
@@ -747,12 +192,9 @@ export function CanvasPromptNode({
       onChange({
         ...node.config,
         generatedPrompt: text,
-        cinematicDialogueValidated: isCinematicDialogue
-          ? false
-          : (node.config.cinematicDialogueValidated ?? false),
       });
     },
-    [isCinematicDialogue, node.config, onChange],
+    [node.config, onChange],
   );
 
   /** 输出编辑器的会话出口（稳定引用，避免编辑器每渲染一次就重挂一次会话）。 */
@@ -825,14 +267,8 @@ export function CanvasPromptNode({
       <div className="canvas-prompt-node__body">
         <details className="canvas-prompt-node__guide nodrag">
           <summary>使用说明</summary>
-          <strong>
-            {isFpvPath ? "沿参考路径规划第一人称飞行镜头" : "把创意变成可执行的提示词"}
-          </strong>
-          <span>
-            {isFpvPath
-              ? "连接带红线或箭头的场景图，保留路径标记用于分析；也可直接描述路线。生成参考图版、纯文字版提示词，以及时长建议、运镜时间线和速度节奏。"
-              : "支持多轮对话：每次生成或优化都会携带之前的全部对话；连入图片素材或已生成的图片/视频产物辅助多模态理解，最新输出自动下发到连接的图片或视频节点。"}
-          </span>
+          <strong>把创意变成可执行的提示词</strong>
+          <span>每次生成或优化都会携带之前的对话。连接的图片、视频或文本可作为参考，最新输出会传给下游节点。</span>
         </details>
         {sourceConnections.length > 0 ? (
           <div className="canvas-prompt-node__connections">
@@ -953,109 +389,6 @@ export function CanvasPromptNode({
             />
           </label>
         </div>
-        <label className="canvas-prompt-node__field">
-          <span>提示词技能模式</span>
-          <CanvasSelect
-            ariaLabel="提示词技能模式"
-            ariaDescribedBy={hasModeHint ? modeHintId : undefined}
-            value={resolvePromptOptimizationMode(node.config.mode)}
-            options={(
-              Object.keys(PROMPT_OPTIMIZATION_MODE_LABELS) as PromptOptimizationMode[]
-            ).map((mode) => ({
-              value: mode,
-              label: PROMPT_OPTIMIZATION_MODE_LABELS[mode],
-            }))}
-            onChange={(mode) =>
-              onChange({
-                ...node.config,
-                mode: mode as PromptOptimizationMode,
-                cinematicDialogueValidated: false,
-              })
-            }
-          />
-        </label>
-        {isFpvPath ? (
-          <div id={modeHintId} className="canvas-prompt-node__intro">
-            <span>
-              读图请使用支持图片理解的文本模型。默认按 15
-              秒规划，可在需求中调整；复杂路线会建议分段并保留关键途经点。下游节点会读取路径图；可断开不需要传入的参考图。
-            </span>
-          </div>
-        ) : isFightPromptMaster ? (
-          <div id={modeHintId} className="canvas-prompt-node__intro">
-            <span>
-              在对话中指定目标视频模型（SD2.0 / SD2.5 /
-              H3）、时长和速度档，缺失时会先补问；默认交付高强度、中间型、慢节奏三套方案。参考图片与视频画面需使用支持图片理解的文本模型。
-            </span>
-          </div>
-        ) : isCinematicDialogue ? (
-          <div id={modeHintId} className="canvas-prompt-node__intro">
-            <span>
-              把剧本或创意整理成对白表演视频提示词。填写目标时长后会检查时间线；需要逐字保留的台词请逐行锁定。话轮、预算和验收建议留在对话里，下方输出只传给视频节点。
-            </span>
-          </div>
-        ) : null}
-        {isCinematicDialogue ? (
-          <div
-            className="canvas-prompt-node__dialogue-guard nodrag"
-            role="group"
-            aria-label="对白确定性校验基准"
-          >
-            <div className="canvas-prompt-node__fields">
-              <label className="canvas-prompt-node__field">
-                <RequiredMark>目标时长（秒）</RequiredMark>
-                <input
-                  type="number"
-                  min="1"
-                  step="1"
-                  aria-label="对白目标时长（秒）"
-                  value={cinematicDialogueGuard.targetDurationSeconds ?? ""}
-                  disabled={running}
-                  onChange={(event) =>
-                    updateCinematicDialogueGuard({
-                      targetDurationSeconds: event.target.value ? Number(event.target.value) : null,
-                    })
-                  }
-                />
-              </label>
-              <label className="canvas-prompt-node__field">
-                目标格式
-                <CanvasSelect
-                  ariaLabel="对白目标格式"
-                  value={cinematicDialogueGuard.targetFormat}
-                  disabled={running}
-                  options={[
-                    { value: "generic", label: "通用视频提示词" },
-                    { value: "h3", label: "H3 分区格式" },
-                  ]}
-                  onChange={(targetFormat) =>
-                    updateCinematicDialogueGuard({
-                      targetFormat: targetFormat as CinematicDialogueGuard["targetFormat"],
-                    })
-                  }
-                />
-              </label>
-            </div>
-            <label className="canvas-prompt-node__field">
-              锁定原台词（逐字保留时填写，每行“角色：台词”）
-              <ImeTextarea
-                aria-label="锁定原台词"
-                placeholder={"甲：别走。\n乙：我会回来。"}
-                value={cinematicDialogueGuard.lockedLines}
-                disabled={running}
-                onValueChange={(lockedLines) => updateCinematicDialogueGuard({ lockedLines })}
-              />
-            </label>
-            <small>更改这些基准会清除旧输出；未锁定原台词时，逐字保留无法核验。</small>
-            {node.config.generatedPrompt ? (
-              <small>
-                {node.config.cinematicDialogueValidated
-                  ? "当前输出与最近一次通过校验的模型结果一致。"
-                  : "当前输出已手动改动或来自旧版本；对话中的校验报告不适用于它。"}
-              </small>
-            ) : null}
-          </div>
-        ) : null}
         <div
           ref={conversationRef}
           className="canvas-screenplay-node__conversation canvas-prompt-node__conversation nodrag"
@@ -1065,15 +398,7 @@ export function CanvasPromptNode({
         >
           {conversation.length === 0 && !(running && streamingText) ? (
             <div className="canvas-screenplay-node__empty">
-              <strong>
-                {isFpvPath
-                  ? "连接路径图，或写下起点、途经点和终点"
-                  : isFightPromptMaster
-                    ? "描述一场打斗，或连接角色、场景与动作参考素材"
-                    : isCinematicDialogue
-                      ? "提供双人或多人对白、目标视频模型与时长"
-                      : "从一句创意或待优化提示词开始"}
-              </strong>
+              <strong>从一句创意或待优化提示词开始</strong>
               <span>每一轮都会带上之前的全部对话；最新输出会自动下发给连接的图片或视频节点。</span>
             </div>
           ) : (
@@ -1109,24 +434,9 @@ export function CanvasPromptNode({
           <span>{node.config.task === "generate" ? "创意 / 需求" : "待优化提示词"}</span>
           <ImeTextarea
             aria-label={node.config.task === "generate" ? "创意或需求" : "待优化提示词"}
-            aria-describedby={hasModeHint ? modeHintId : undefined}
-            placeholder={
-              isFpvPath
-                ? node.config.task === "generate"
-                  ? "例如：沿红线贴地切入，绕过塔楼后拉升到屋顶，15 秒一镜到底；已连接路径图时可直接生成"
-                  : "粘贴飞行提示词或填写修改要求，例如：保留路线，放慢环绕；留空可优化当前输出"
-                : isFightPromptMaster
-                  ? node.config.task === "generate"
-                    ? "例如：SD2.5，15 秒，超高速；雨夜站台双人近战。已连接参考素材时可直接生成"
-                    : "粘贴打斗提示词或填写修改要求，例如：加强攻防因果，减少镜头切换；留空可优化当前输出"
-                  : isCinematicDialogue
-                    ? node.config.task === "generate"
-                      ? "例如：这段台词可以改编；目标视频模型和时长…… 两人因一封信发生争执，附对白原文……"
-                      : "例如：保留原台词与角色关系，调整抢话时机；留空可优化当前输出"
-                    : node.config.task === "generate"
-                      ? "例如：雨夜站台，女孩撑伞等候列车，电影感"
-                      : "粘贴一段已有提示词，补充镜头、主体和风格细节"
-            }
+            placeholder={node.config.task === "generate"
+              ? "例如：雨夜站台，女孩撑伞等候列车，电影感"
+              : "粘贴一段已有提示词，补充镜头、主体和风格细节"}
             value={node.config.sourcePrompt}
             disabled={running}
             onValueChange={(sourcePrompt) => onChange({ ...node.config, sourcePrompt })}
@@ -1216,11 +526,7 @@ export function CanvasPromptNode({
         type="button"
         className="node-port node-port--right node-port--prompt canvas-prompt-node__port"
         aria-label="拖出提示词连线"
-        title={
-          isFpvPath
-            ? "连接其他节点，传递输出文本与上游参考素材"
-            : "拖到图片或视频生成节点，自动导入输出提示词；视频节点同时继承视觉参考图"
-        }
+        title="连接其他节点，传递输出文本与上游参考素材"
         onMouseDown={(event) => {
           event.stopPropagation();
           onConnectionStart(node.key);

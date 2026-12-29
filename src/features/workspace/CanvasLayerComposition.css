@@ -1,0 +1,23 @@
+.layer-composition { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 0.45fr); gap: 16px; }
+.layer-composition__stage {
+  display: grid;
+  place-items: center;
+  min-height: 260px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--nt-bg-overlay, #232323);
+}
+.layer-composition__stage canvas {
+  max-width: 100%;
+  max-height: min(60dvh, 560px);
+  object-fit: contain;
+  cursor: move;
+  touch-action: none;
+  background: repeating-conic-gradient(#292929 0% 25%, #343434 0% 50%) 50% / 16px 16px;
+}
+.layer-composition__layers { display: grid; gap: 6px; max-height: 190px; padding: 0; margin: 0; overflow: auto; list-style: none; }
+.layer-composition__layers li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+.layer-composition__layers button:first-child { overflow-wrap: anywhere; }
+.layer-composition__adjustment input { width: 100%; }
+.layer-composition__adjustment output { float: right; color: var(--nt-text-secondary, #a3a3a3); }
+@media (max-width: 720px) { .layer-composition { grid-template-columns: minmax(0, 1fr); } }

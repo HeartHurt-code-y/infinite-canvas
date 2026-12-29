@@ -1,0 +1,27 @@
+.clip-speech-panel.clip-timeline__export-dialog {
+  width: min(510px, calc(100vw - 32px));
+  max-height: min(74dvh, calc(100dvh - 80px));
+  overflow: auto;
+}
+.clip-speech-panel header, .clip-speech-actions, .clip-speech-suggestion {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.clip-speech-actions { justify-content: flex-start; }
+.clip-speech-panel header > button, .clip-speech-actions button { display: inline-flex; gap: 6px; align-items: center; }
+.clip-speech-panel details { display: block; }
+.clip-speech-panel details > summary { cursor: pointer; padding: 6px 0; }
+.clip-speech-review, .clip-speech-candidate, .clip-speech-track {
+  display: grid;
+  gap: 8px;
+  margin: 7px 0;
+  padding: 10px;
+  border: 1px solid var(--nt-border-neutral-l1, #393939);
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+}
+.clip-speech-suggestion label { flex: 1 1 215px; display: flex; align-items: start; gap: 8px; }
+.clip-speech-track label { display: grid; gap: 4px; }

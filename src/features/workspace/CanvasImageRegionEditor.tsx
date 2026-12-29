@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { CanvasSelect } from "../../components/CanvasSelect";
 import { useEscapeHandler } from "../../components/escapeArbiter";
 import { backendErrorMessage, type ProviderCatalogEntry } from "../../lib/backend";
+import { imageMaskEditors } from "../../lib/canvasImage";
 import { IMAGE_EDIT_RATIOS } from "./CanvasImageInlineEditor";
 import { LibTVMediaIcon } from "./LibTVMediaIcon";
 import { useCanvasCommands, useCanvasStore } from "../canvas/canvasStore";
@@ -23,6 +24,7 @@ type Stroke = { tool: MaskTool; points: readonly Point[]; width: number };
 export type ImageRegionRequest = {
   readonly mode: "outpaint" | "repaint" | "erase" | "elements";
   readonly providerId: string;
+  readonly modelDefinitionId: string;
   readonly prompt: string;
   readonly count: number;
   readonly image: HTMLCanvasElement;
@@ -75,9 +77,11 @@ function paintStroke(context: CanvasRenderingContext2D, stroke: Stroke, color: s
 }
 
 function outputSize(width: number, height: number) {
-  const scale = Math.min(1, 1024 / Math.max(width, height));
-  return { width: Math.max(32, Math.round(width * scale / 32) * 32),
-    height: Math.max(32, Math.round(height * scale / 32) * 32) };
+  const aspect = width / height;
+  const pixels = Math.min(1_572_864, Math.max(700_000, width * height));
+  const w = Math.ceil(Math.sqrt(pixels * aspect) / 16) * 16;
+  const h = Math.ceil(Math.sqrt(pixels / aspect) / 16) * 16;
+  return { width: Math.min(w, h * 3), height: Math.min(h, w * 3) };
 }
 
 function imageContext(width: number, height: number) {
@@ -110,8 +114,8 @@ export function CanvasImageRegionEditor({ mode, mediaHost, pixelSize, source, no
   const [pads, setPads] = useState<Pads>(EMPTY_PADS);
   const [count, setCount] = useState("1");
   const [providerId, setProviderId] = useState("");
-  const atlasProviders = providers.filter(entry => entry.provider.enabled && entry.provider.adapterId === "atlascloud_v1");
-  const provider = atlasProviders.find(entry => entry.provider.id === providerId) ?? atlasProviders[0];
+  const editors = imageMaskEditors(providers);
+  const provider = editors.find(entry => entry.provider.id === providerId) ?? editors[0];
   const [prompt, setPrompt] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -209,15 +213,17 @@ export function CanvasImageRegionEditor({ mode, mediaHost, pixelSize, source, no
   } : EMPTY_PADS;
   const targetWidth = (pixelSize?.width ?? 0) + sourcePads.left + sourcePads.right;
   const targetHeight = (pixelSize?.height ?? 0) + sourcePads.top + sourcePads.bottom;
-  const targetSize = targetWidth && targetHeight ? outputSize(targetWidth, targetHeight) : null;
+  const unsupportedRatio = targetWidth > targetHeight * 3 || targetHeight > targetWidth * 3;
+  const targetSize = targetWidth && targetHeight && !unsupportedRatio ? outputSize(targetWidth, targetHeight) : null;
   const hasPadding = Object.values(sourcePads).some(value => value > 0);
-  const submitHint = !annotate && !provider ? "请在全局设置中启用 Atlas Cloud" :
-    !source.finalPath || !targetSize ? "等待原图落盘" :
+  const submitHint = !annotate && !provider ? "请在 Atlas Cloud 中启用 GPT Image 2.6 Flare Edit" :
+    !annotate && unsupportedRatio ? "编辑模型支持 1:3 到 3:1 的画幅，请调整扩图比例或裁剪原图。" :
+    !source.finalPath || !pixelSize || (!annotate && !targetSize) ? "等待原图落盘" :
       outpaint && !hasPadding ? "向外拖动扩图边框" :
         !outpaint && !history.cursor ? "请在图片上标出区域" :
           !outpaint && !annotate && !erase && !prompt.trim() ? "请输入编辑描述" : null;
   const submit = async () => {
-    if (submission.current || submitHint || !source.finalPath || !targetSize) return;
+    if (submission.current || submitHint || !source.finalPath) return;
     const controller = new AbortController();
     submission.current = controller;
     setSubmitting(true);
@@ -241,7 +247,7 @@ export function CanvasImageRegionEditor({ mode, mediaHost, pixelSize, source, no
           if (!controller.signal.aborted) onClose();
           return;
         }
-        if (!provider) return;
+        if (!provider || !targetSize) return;
         const image = imageContext(targetSize.width, targetSize.height);
         const mask = imageContext(targetSize.width, targetSize.height);
         const x = Math.round(sourcePads.left * targetSize.width / targetWidth);
@@ -253,28 +259,22 @@ export function CanvasImageRegionEditor({ mode, mediaHost, pixelSize, source, no
           if (x === 0 && y === 0 && w === targetSize.width && h === targetSize.height) {
             throw new Error("扩图范围太小，请继续向外拖动边框。");
           }
-          image.fillStyle = "#fff";
-          image.fillRect(0, 0, targetSize.width, targetSize.height);
-          mask.fillStyle = "#fff";
-          mask.fillRect(0, 0, targetSize.width, targetSize.height);
           mask.fillStyle = "#000";
           mask.fillRect(x, y, w, h);
         } else {
-          for (const mark of history.strokes.slice(0, history.cursor)) paintStroke(mask, mark, "#fff");
-          const pixels = mask.getImageData(0, 0, targetSize.width, targetSize.height);
-          let painted = false;
-          for (let index = 0; index < pixels.data.length; index += 4) {
-            const value = pixels.data[index + 3] ? 255 : 0;
-            painted ||= value > 0;
-            pixels.data[index] = pixels.data[index + 1] = pixels.data[index + 2] = value;
-            pixels.data[index + 3] = 255;
+          const marks = imageContext(targetSize.width, targetSize.height);
+          for (const mark of history.strokes.slice(0, history.cursor)) paintStroke(marks, mark, "#fff");
+          if (!marks.getImageData(0, 0, targetSize.width, targetSize.height).data.some((value, index) => index % 4 === 3 && value > 0)) {
+            throw new Error("蒙版是空的，请涂抹需要编辑的区域。");
           }
-          if (!painted) throw new Error("蒙版是空的，请涂抹需要重绘的区域。");
-          mask.putImageData(pixels, 0, 0);
+          mask.fillRect(0, 0, targetSize.width, targetSize.height);
+          mask.globalCompositeOperation = "destination-out";
+          mask.drawImage(marks.canvas, 0, 0);
         }
         image.drawImage(bitmap, x, y, w, h);
         await onStart(nodeKey, source, {
-          mode, providerId: provider.provider.id, count: Number(count), image: image.canvas, mask: mask.canvas,
+          mode, providerId: provider.provider.id, modelDefinitionId: provider.model.definitionId,
+          count: Number(count), image: image.canvas, mask: mask.canvas,
           prompt: outpaint ? "Seamlessly extend the original scene into the surrounding blank areas. Match its content, lighting and composition."
             : erase ? "Remove the objects in the masked area and fill the gap with matching background. Preserve all unmasked content."
             : prompt.trim(),
@@ -305,7 +305,7 @@ export function CanvasImageRegionEditor({ mode, mediaHost, pixelSize, source, no
           triggerValue={ratio === 0 ? { label: "自定义", icon: <LibTVMediaIcon name="image-crop-custom" size={16} /> } : undefined}
           disabled={submitting} onChange={selectRatio} /> : null}
         {!annotate && provider ? <CanvasSelect ariaLabel="编辑模型" value={provider.provider.id} disabled={submitting} {...SELECT_ICONS}
-          options={atlasProviders.map(({ provider }) => ({ value: provider.id, label: "FLUX Dev · " + provider.displayName }))}
+          options={editors.map(({ provider, model }) => ({ value: provider.id, label: model.displayName + " · " + provider.displayName }))}
           preferAbove onChange={setProviderId} /> : null}
         {!annotate ? <CanvasSelect ariaLabel="生成数量" value={count} {...SELECT_ICONS} options={["1", "2", "3", "4"].map(value => ({ value, label: value + "张" }))}
           preferAbove disabled={submitting} onChange={setCount} /> : null}

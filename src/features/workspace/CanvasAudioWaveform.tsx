@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
+import * as v from "valibot";
 import { ErrorAlert } from "../../components/ErrorAlert";
+import { invokeDesktop } from "../../lib/ipc";
 import { LibTVMediaIcon } from "./LibTVMediaIcon";
 import type { AudioRange } from "./audioSplitPlan";
+
+const waveSchema = v.object({ peaks: v.array(v.number()), onsets: v.array(v.number()) });
+
+export function readCanvasAudioWaveform(path: string) {
+  return invokeDesktop("read_canvas_audio_waveform", waveSchema, { path });
+}
 
 export function audioClock(seconds: number) {
   const whole = Math.floor(Math.max(0, seconds));

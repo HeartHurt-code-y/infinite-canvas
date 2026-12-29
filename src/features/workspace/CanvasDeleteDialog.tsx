@@ -6,16 +6,18 @@ import { createPortal } from "react-dom";
 import "./CanvasDeleteDialog.css";
 
 export interface CanvasDeleteDialogProps {
-  readonly canvasName: string;
+  readonly canvases: readonly { readonly id: string; readonly name: string }[];
   readonly busy: boolean;
+  readonly trash?: boolean;
   readonly error?: string | null;
   readonly onConfirm: () => void;
   readonly onClose: () => void;
 }
 
 export function CanvasDeleteDialog({
-  canvasName,
+  canvases,
   busy,
+  trash = false,
   error,
   onConfirm,
   onClose,
@@ -25,6 +27,8 @@ export function CanvasDeleteDialog({
   const confirmRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const descriptionId = useId();
+  const canvasName = canvases[0]?.name ?? "";
+  const multiple = canvases.length > 1;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -93,13 +97,17 @@ export function CanvasDeleteDialog({
         <span className="canvas-delete-dialog__icon" aria-hidden="true">
           <Icon name="trash" size="xl" />
         </span>
-        <h2 id={titleId}>删除画布？</h2>
+        <h2 id={titleId}>{trash ? "移入回收站？" : "删除画布？"}</h2>
       </header>
       <div className="canvas-delete-dialog__body" id={descriptionId}>
-        <p>
-          将删除画布“<strong>{canvasName}</strong>
-          ”，以及其中的所有节点、连线和提示内容。此操作无法撤销。
-        </p>
+        {multiple ? <>
+          <p>将选中的 <strong>{canvases.length}</strong> 张画布移入回收站。可以在项目管理中恢复画布。</p>
+          <ul className="canvas-delete-dialog__selection" aria-label="选中的画布">
+            {canvases.map(canvas => <li key={canvas.id}>{canvas.name}</li>)}
+          </ul>
+        </> : trash ? <p>将「<strong>{canvasName}</strong>」移入回收站。可以在项目管理中恢复画布。</p> : <p>
+          将删除画布“<strong>{canvasName}</strong>”，以及其中的所有节点、连线和提示内容。此操作无法撤销。
+        </p>}
         <p className="canvas-delete-dialog__retained">已保存的媒体文件和任务历史会保留。</p>
       </div>
       {error && (
@@ -122,7 +130,7 @@ export function CanvasDeleteDialog({
           }}
           disabled={busy}
         >
-          {busy ? "正在删除…" : "确认删除"}
+          {trash ? busy ? "正在移入…" : "确认移入" : busy ? "正在删除…" : "确认删除"}
         </button>
       </footer>
     </dialog>,

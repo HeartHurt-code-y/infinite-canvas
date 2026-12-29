@@ -202,6 +202,7 @@
     .asset-token-settings,
     .tos-settings,
     .app-update-settings,
+    .canvas-mcp-settings,
     .token-group-settings
   ) {
   margin-block-start: var(--space-xl);
@@ -212,6 +213,70 @@
 .settings-dialog .model-list {
   gap: var(--space-xs);
   padding: var(--space-2xs);
+}
+
+.settings-dialog .model-availability-filter {
+  width: fit-content;
+  max-width: 100%;
+  margin-block-start: var(--space-md);
+}
+
+.settings-dialog .model-picker[data-availability-only="true"] .model-picker__header {
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.settings-dialog .model-picker[data-availability-only="true"] .model-list {
+  max-height: min(26rem, 45vh);
+}
+
+.settings-dialog .model-picker[data-availability-only="true"] .model-option {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: var(--size-control);
+}
+
+.settings-dialog .model-option__availability {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin-block-start: var(--space-2xs);
+}
+
+.settings-dialog .provider-availability-hint {
+  color: var(--nt-text-muted);
+  font-size: var(--text-xs);
+}
+
+.settings-dialog :is(.model-option__availability button, .model-picker__header .provider-availability-action) {
+  min-height: var(--size-control);
+  padding-inline: var(--space-sm);
+  color: var(--nt-text);
+  background: var(--color-transparent);
+  border: var(--rule-thin) solid var(--color-rule-2);
+  border-radius: var(--radius-control);
+  font-size: var(--text-xs);
+}
+
+.settings-dialog .model-option__availability button[aria-checked="true"] {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+
+.settings-dialog :is(.model-option__availability button, .model-picker__header .provider-availability-action):hover:not([aria-disabled="true"]) {
+  background: var(--color-chrome-3);
+}
+
+.settings-dialog :is(.model-option__availability button, .provider-availability-action)[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.settings-dialog .model-search input:focus-visible {
+  outline: none;
 }
 
 .settings-dialog :is(.model-option, .token-group-settings__row) {
@@ -228,10 +293,7 @@
 .settings-dialog
   :is(
     .model-option__identity strong,
-    .model-option__kind label,
-    .model-option__uses label,
-    .model-type-filter button,
-    .model-picker__summary
+    .model-type-filter button
   ) {
   font-size: var(--text-sm);
   font-weight: 500;
@@ -241,7 +303,6 @@
   :is(
     .model-option__identity code,
     .model-option__identity span,
-    .model-picker__summary span,
     .asset-token-status,
     .tos-status-badge,
     .model-type-filter button > span
@@ -262,17 +323,6 @@
   box-shadow: var(--shadow-small);
 }
 
-.settings-dialog :is(.model-option__kind label, .model-option__uses label) {
-  background: var(--color-field);
-  border-color: var(--color-rule);
-}
-
-.settings-dialog :is(.model-option__kind label, .model-option__uses label):has(input:checked) {
-  color: var(--color-accent);
-  background: var(--color-accent-soft);
-  border-color: color-mix(in oklch, var(--color-accent) 35%, var(--color-rule));
-}
-
 .settings-dialog
   :is(.provider-switcher button, .provider-save-action, .token-group-settings__actions button) {
   color: var(--color-text-2);
@@ -282,7 +332,7 @@
   font-weight: 500;
 }
 
-.settings-dialog :is(.provider-fetch-action, .model-save-action, .asset-token-save-action),
+.settings-dialog :is(.provider-fetch-action, .asset-token-save-action),
 .settings-dialog .token-group-settings__actions .token-group-settings__add {
   color: var(--color-brand-ink);
   background: var(--color-brand);
@@ -678,7 +728,7 @@
   }
 
   .settings-dialog
-    :is(.provider-fetch-action, .model-save-action, .asset-token-save-action):hover:not(:disabled),
+    :is(.provider-fetch-action, .asset-token-save-action):hover:not(:disabled),
   .settings-dialog .token-group-settings__actions .token-group-settings__add:hover:not(:disabled),
   .history-dialog .remote-video-history .remote-video-history__primary:hover:not(:disabled),
   .history-dialog .history-date-filter__actions button[type="submit"]:hover:not(:disabled),

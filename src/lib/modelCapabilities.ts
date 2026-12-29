@@ -2,16 +2,49 @@ import type { GenerationOperation, ModelOperationSchema } from "./backend";
 import { perTaskVideoProfile } from "./perTaskVideo";
 import { isSeedanceDraftModel, SEEDANCE_DRAFT_PROFILE_ID } from "./seedanceDraft";
 import { FZY_IMAGE_PROFILE, FZY_VIDEO_PROFILE } from "./providerAdapters";
+import { isSeedreamProImageModel } from "./seedreamPro";
+import { isNanoBanana21Model, nanoBanana21Parameters } from "./nanoBanana21";
+import kling45Parameters from "../../shared/kling-v45-parameters.json";
+import { isMoyuKling45Model, isMoyuKlingV4Model, klingV4Parameters } from "./klingV4";
+import { GPT_IMAGE_25_PROFILE, isGptImage25Model, gptImage25Parameters } from "./gptImage25";
 
 export type ModelParameterValue = string | number | boolean;
+
+export const MOYU_KLING_IMAGE_PROFILE = "moyu_kling_image_v1";
+
+export function moyuKlingLongSkill(values: Readonly<Record<string, unknown>>): "webpage" | "ecommerce" | null {
+  const skill = values["skill"];
+  if (skill === "webpage" || skill === "ecommerce") return skill;
+  const mode = values["result_type"];
+  return mode === "webpage" || mode === "ecommerce" ? mode : null;
+}
+
+export function moyuKlingImageDisplayParameters(
+  capabilities: readonly ModelParameterCapability[],
+  values: Readonly<Record<string, ModelParameterValue>>,
+): readonly ModelParameterCapability[] {
+  const longSkill = moyuKlingLongSkill(values);
+  const series = longSkill === null && values["result_type"] === "series";
+  return capabilities.filter(({ key }) => {
+    switch (key) {
+      case "aspect_ratio":
+      case "resolution": return longSkill === null;
+      case "long_resolution": return longSkill !== null;
+      case "length": return longSkill === "ecommerce";
+      case "n": return longSkill === null && !series;
+      case "series_amount": return series;
+      default: return true;
+    }
+  });
+}
 
 export interface ModelParameterOption {
   readonly value: ModelParameterValue;
   readonly label: string;
   /**
-   * 即梦给「AI 能力」打的那枚蓝色 ✦ 标记。
+   * 原站给「AI 能力」打的那枚蓝色 ✦ 标记。
    *
-   * 即梦用它标「新模型 / 新能力」（例：Seedream 5.0 Pro、智能比例 2K）。
+   * 原站用它标「新模型 / 新能力」（例：Seedream 5.0 Pro、智能比例 2K）。
    * 那是它自己的产品配置，我们的模型目录没有这层信息，
    * 所以只对**语义明确是 AI 能力**的选项打标（例如「智能比例」）。
    */
@@ -92,6 +125,8 @@ const OPTION_LABELS: Readonly<Record<string, string>> = {
   hd: "高清 HD",
   auto: "自动",
   high: "高",
+  xhigh: "极高",
+  max: "最高",
   medium: "中",
   low: "低",
   small: "小",
@@ -152,6 +187,7 @@ function isParameterValue(value: unknown): value is ModelParameterValue {
 
 function optionLabel(value: ModelParameterValue, key: string): string {
   const raw = String(value);
+  if (key === "thinking_level") return ({ minimal: "快速", medium: "均衡", high: "深入" } as Record<string, string>)[raw] ?? raw;
   if (OPTION_LABELS[raw]) return OPTION_LABELS[raw];
   if (key === "duration" && typeof value === "number") return `${value} 秒`;
   if (key === "size") return raw.replace("x", " × ");
@@ -164,11 +200,11 @@ function optionLabel(value: ModelParameterValue, key: string): string {
 }
 
 /**
- * 这个选项要不要带即梦那枚蓝色 ✦。
+ * 这个选项要不要带原站那枚蓝色 ✦。
  *
  * 只有**语义明确是 AI 能力**的选项才带：画幅里的「智能比例」——
  * 由后端按图自适应（后端用 `auto` / `intelligent_ratio` 两种写法），
- * 是即梦标了 ✦ 的那一类能力。其余选项不打。
+ * 是原站标了 ✦ 的那一类能力。其余选项不打。
  */
 function optionAiMark(key: string, value: ModelParameterValue): boolean {
   if (key !== "ratio") return false;
@@ -254,8 +290,8 @@ function parameterCapability(
 /**
  * Doubao Seedream 图片生成模型（如 doubao-seedream-5-0-260128（moyu 文档推荐）/
  * doubao-seedream-4-5-251128 / doubao-seedream-5-0-pro-260628）：走 moyu OpenAI
- * Images API，但契约与 dall-e/gpt-image 不同——`size` 只接受 `2K` 及 ≥2K 的像素
- * 尺寸，`quality` 仅 `standard`/`hd`，并支持 watermark、response_format
+ * Images API。普通版本沿用网关的 2K 基础参数；5.0 Pro 使用独立的
+ * 1K/1.5K/2K 与自定义尺寸契约，并支持 response_format
  * （url/b64_json）、组图（sequential_image_generation）与输出格式
  * （output_format：jpg/png/webp）等专属参数。
  * 与视频模型 seedance 名称不同（seedream 不含 seedance），互不干扰。
@@ -265,6 +301,22 @@ export function isSeedreamImageModel(modelId: string): boolean {
 }
 
 type SeedreamImageVersion = "5.0" | "5.0-pro" | "5.0-lite" | "4.5" | "4.0" | "generic";
+
+function seedream55Parameters(modelId: string, imageToImage: boolean): Record<string, unknown> | null {
+  if (!/seedream-5[-.]5(?:[-/]|$)/i.test(modelId)) return null;
+  return {
+    size: { type: "string", label: "尺寸", default: "2K", description: "1K、1.5K、2K 或宽×高像素", order: 0 },
+    output_format: { type: "string", label: "输出格式", default: "png", enum: ["png", "jpeg"], order: 1 },
+    background: { type: "string", label: "背景", default: "auto", enum: ["auto", "transparent", "opaque"], order: 2 },
+    ...(imageToImage ? {
+      layer_decomposition: { type: "boolean", label: "图层拆分", default: false, order: 3 },
+      layer_max_images: { type: "integer", label: "图层产物上限", optional: true, minimum: 2, maximum: 100, order: 4 },
+      layer_text_recognition: { type: "boolean", label: "识别图层文字", default: false, order: 5 },
+    } : {}),
+    response_format: { type: "string", label: "返回格式", default: "url", enum: ["url", "b64_json"], order: 8 },
+    watermark: { type: "boolean", label: "添加水印", default: false, order: 9 },
+  };
+}
 
 /** Seedream 能力版本：5.0（文档推荐，组图/输出格式）、5.0 pro（图层拆分/
  * 优化/输出格式/透明背景）、5.0 lite（组图/优化/联网搜索/输出格式）、
@@ -319,6 +371,19 @@ function seedreamTextToImageBaseParameters(): Record<string, unknown> {
       order: 9,
     },
   };
+}
+
+function seedreamProImageParameters(imageToImage: boolean): Record<string, unknown> {
+  const parameters: Record<string, unknown> = {
+    ...seedreamTextToImageBaseParameters(),
+    ...seedreamVersionParameters("5.0-pro", imageToImage),
+    size: { type: "string", label: "尺寸", default: "2K", format: "seedream_pro_size", description: "支持 1K、1.5K、2K 或宽×高像素；总像素 921,600～4,624,220，宽高比 1:16～16:1。", order: 0 },
+    quality: { type: "string", label: "网关质量", optional: true, enum: ["standard", "hd"], description: "魔芋网关扩展；留空沿用供应商默认质量。", order: 10 },
+    optimize_prompt_mode: { type: "string", label: "提示词优化", default: "standard", enum: ["standard", "fast"], description: "标准模式质量更高；快速模式耗时更短，效果略低。", order: 5 },
+    output_format: { type: "string", label: "输出格式", default: "jpeg", enum: ["jpeg", "png"], description: "Pro 支持 JPEG、PNG；透明背景必须使用 PNG。", order: 6 },
+  };
+  delete parameters["watermark"];
+  return parameters;
 }
 
 /** 通用 dall-e 契约（`/v1/images/generations`）的返回格式参数。
@@ -406,13 +471,14 @@ function seedreamVersionParameters(
   return parameters;
 }
 
-/** gpt-image-2.5（sunburst / flare）走异步任务接口：画幅和分辨率，而不是 size / quality。 */
+/** Other gateway aliases retain their task contract; official 2.5 uses native Images. */
 export function isAsyncImageTaskModel(modelId: string): boolean {
   const normalized = modelId.toLocaleLowerCase();
-  return normalized.includes("gpt-image-2.5") || normalized.includes("gpt-image-2-5");
+  return !isGptImage25Model(modelId) && (normalized.includes("gpt-image-2.5") || normalized.includes("gpt-image-2-5"));
 }
 
 function textToImageParameters(modelId: string): Record<string, unknown> {
+  if (isGptImage25Model(modelId)) return gptImage25Parameters();
   if (isAsyncImageTaskModel(modelId)) {
     return {
       aspect_ratio: {
@@ -433,6 +499,9 @@ function textToImageParameters(modelId: string): Record<string, unknown> {
   }
   // Doubao Seedream 契约：2K 尺寸 / standard-hd 质量 / 水印 + 版本高级参数。
   if (isSeedreamImageModel(modelId)) {
+    const newParameters = seedream55Parameters(modelId, false);
+    if (newParameters) return newParameters;
+    if (isSeedreamProImageModel(modelId)) return seedreamProImageParameters(false);
     const version = seedreamImageVersion(modelId) ?? "generic";
     return {
       ...seedreamTextToImageBaseParameters(),
@@ -442,6 +511,7 @@ function textToImageParameters(modelId: string): Record<string, unknown> {
   // Gemini 图片生成契约：size 只接受画幅比例（1:1/16:9/…），不声明 quality，
   // 且接口忽略 n（多张走任务拆分）。
   if (isGeminiImageModel(modelId)) {
+    if (isNanoBanana21Model(modelId)) return nanoBanana21Parameters();
     return {
       size: {
         type: "string",
@@ -504,7 +574,11 @@ function textToImageParameters(modelId: string): Record<string, unknown> {
  *  data URI 传入，声明画幅比例 `size`（与原生 imageConfig.aspectRatio 同义），
  *  不声明 quality，且接口忽略 n（多张走任务拆分）。 */
 function imageToImageParameters(modelId: string): Record<string, unknown> {
+  if (isGptImage25Model(modelId)) return gptImage25Parameters();
   if (isSeedreamImageModel(modelId)) {
+    const newParameters = seedream55Parameters(modelId, true);
+    if (newParameters) return newParameters;
+    if (isSeedreamProImageModel(modelId)) return seedreamProImageParameters(true);
     const version = seedreamImageVersion(modelId) ?? "generic";
     return {
       ...seedreamTextToImageBaseParameters(),
@@ -512,6 +586,7 @@ function imageToImageParameters(modelId: string): Record<string, unknown> {
     };
   }
   if (isGeminiImageModel(modelId)) {
+    if (isNanoBanana21Model(modelId)) return nanoBanana21Parameters();
     return {
       size: {
         type: "string",
@@ -551,6 +626,18 @@ function imageToImageParameters(modelId: string): Record<string, unknown> {
 export function isWan30VideoModel(modelId: string): boolean {
   const normalized = modelId.toLocaleLowerCase();
   return normalized.includes("wan3.0-video") || normalized.includes("wan3-0-video");
+}
+
+export function isHappyWanVideoModel(modelId: string): boolean {
+  return /^(happywan|happywan-prime)$/i.test(modelId);
+}
+
+export function isMagi2VideoModel(modelId: string): boolean {
+  return /^magi-2$/i.test(modelId);
+}
+
+export function happyWanVideoParameters(mode: string | undefined, values: Readonly<Record<string, ModelParameterValue>>) {
+  return mode === "edit" ? { duration: -1, ...values } : values;
 }
 
 /** 万相 3.0 可分配给连接素材的媒体角色（文档 file / 网页 link 走 URL 输入，不在此列）。 */
@@ -593,23 +680,32 @@ export function isGptImageModel(modelId: string): boolean {
 }
 
 /**
- * Gemini 图片生成模型（如 gemini-2.5-flash-image / gemini-3-pro-image-preview）：
- * 走 OpenAI Images API，`size` 只接受画幅比例（1:1/16:9/…），不声明 quality，
- * 且上游忽略 `n`（一次只返回一张，多张由业务侧并发拆分任务）。
+ * Gemini 图片生成家族。旧型号使用 OpenAI Images 比例参数；Nano Banana 2.1
+ * 使用独立原生档案，避免丢失分辨率和思考配置。多张由业务侧拆分任务。
  */
 export function isGeminiImageModel(modelId: string): boolean {
   const normalized = modelId.toLocaleLowerCase();
-  return normalized.includes("gemini") && normalized.split(/[^a-z0-9]+/).includes("image");
+  return isNanoBanana21Model(normalized) || (normalized.includes("gemini") && normalized.split(/[^a-z0-9]+/).includes("image"));
 }
 
-function isSeedance20VideoModel(modelId: string): boolean {
+export function isSeedance20VideoModel(modelId: string): boolean {
   const normalized = modelId.toLocaleLowerCase();
   return normalized.includes("seedance-2-0") || normalized.includes("seedance-2.0");
 }
 
+// 方舟把 2.6 与 2.5 归为同一合同；2.6 与 2.5 的差异（无 480p、无样片）见 isSeedance26VideoModel。
 export function isSeedance25VideoModel(modelId: string): boolean {
   const normalized = modelId.toLocaleLowerCase();
-  return normalized.includes("seedance-2-5") || normalized.includes("seedance-2.5");
+  return normalized.includes("seedance-2-5") || normalized.includes("seedance-2.5") || isSeedance26VideoModel(normalized);
+}
+
+export function isSeedance26VideoModel(modelId: string): boolean {
+  const normalized = modelId.toLocaleLowerCase();
+  return normalized.includes("seedance-2-6") || normalized.includes("seedance-2.6");
+}
+
+export function isSeedance25FlashVideoModel(modelId: string): boolean {
+  return modelId.toLowerCase() === "doubao-seedance-2-5-flash-261115";
 }
 
 /**
@@ -619,12 +715,12 @@ export function isSeedance25VideoModel(modelId: string): boolean {
  * 《视频生成教程 · 使用限制》：
  * - Seedance 2.5：参考图片 30 张、参考视频 10 个（合计 ≤ 30 秒）、
  *   参考音频 10 段（合计 ≤ 30 秒）；
+ * - Seedance 2.5 Flash：参考图片 10 张、参考视频 5 个、参考音频 5 段，
+ *   参考视频与参考音频各自合计 ≤ 30 秒；
  * - Seedance 2.0 系列：参考图片 9 张、参考视频 3 个（合计 ≤ 15 秒）、
  *   参考音频 3 段（合计 ≤ 15 秒）。
  *
- * 后端在提交前按同一份契约校验（Rust 的 `seedance_reference_limits`），这里是
- * 同一份契约的前端镜像：上限在界面上提前说清，别让用户撞一次供应商 400
- * 才知道参考音频不能超过半分钟。
+ * 在界面上提前说明文档中的参考素材额度。
  */
 export interface SeedanceReferenceLimits {
   readonly familyLabel: string;
@@ -636,27 +732,30 @@ export interface SeedanceReferenceLimits {
 }
 
 export function seedanceReferenceLimits(modelId: string): SeedanceReferenceLimits | null {
-  // RD 网关与按次系列是另一套契约；海外 Dreamina 的参考素材上限未在方舟文档
-  // 登记。这两类都不套用方舟原生的上限。
+  // RD 网关与按次系列是另一套契约，不套用方舟 / BytePlus 的 content 全模态参考上限。
+  // 海外 Dreamina Seedance（BytePlus ModelArk）与国内 Seedance 2.0/2.5 遵守相同的
+  // 参考素材数量与时长上限（2.5 合计 ≤ 30 秒，2.0 合计 ≤ 15 秒）。
   //
   // 草稿样片也不排除：`doubao-seedance-2-5-260628` 既是普通 Seedance 2.5 的
   // 模型 ID，又被草稿档案复用，而样片模式同样携带参考素材、同样受方舟上限
   // 约束（只有 `draft_task` 晋升请求不携带参考素材，那条路径没有参考素材）。
   if (isRdVideoModel(modelId) || perTaskVideoProfile(modelId)) return null;
-  if (isDreaminaSeedanceVideoModel(modelId)) return null;
+  const dreamina = isDreaminaSeedanceVideoModel(modelId);
   if (isSeedance25VideoModel(modelId)) {
+    const flash = isSeedance25FlashVideoModel(modelId) || modelId.toLocaleLowerCase().includes("flash");
+    const prefix = `${dreamina ? "Dreamina " : ""}Seedance ${isSeedance26VideoModel(modelId) ? "2.6" : "2.5"}`;
     return {
-      familyLabel: "Seedance 2.5",
-      maxImages: 30,
-      maxVideos: 10,
-      maxAudios: 10,
+      familyLabel: flash ? `${prefix} Flash` : prefix,
+      maxImages: flash ? 10 : 30,
+      maxVideos: flash ? 5 : 10,
+      maxAudios: flash ? 5 : 10,
       maxVideoTotalSeconds: 30,
       maxAudioTotalSeconds: 30,
     };
   }
   if (isSeedance20VideoModel(modelId)) {
     return {
-      familyLabel: "Seedance 2.0",
+      familyLabel: dreamina ? "Dreamina Seedance 2.0" : "Seedance 2.0",
       maxImages: 9,
       maxVideos: 3,
       maxAudios: 3,
@@ -714,7 +813,7 @@ export const PIXVERSE_VIDEO_PROFILE_ID = "moyu_pixverse_video_v1";
 /** Only the model IDs documented by the Moyu PixVerse contract use this profile. */
 export function isPixverseVideoModel(modelId: string): boolean {
   const normalized = modelId.toLowerCase();
-  return normalized === "pixverse-v6" || normalized === "pixverse-c1";
+  return normalized === "pixverse-v6" || normalized === "pixverse-c1" || normalized === "pixverse-v6-max";
 }
 
 function pixverseVideoParameters(modelId: string): Record<string, unknown> {
@@ -739,7 +838,7 @@ function pixverseVideoParameters(modelId: string): Record<string, unknown> {
         "upscale",
         "avatar",
         "agent",
-      ],
+      ].filter(action => !pixverseActionRestriction(modelId, action)),
       requestLocation: "metadata",
       order: 7,
     },
@@ -765,7 +864,7 @@ function pixverseVideoParameters(modelId: string): Record<string, unknown> {
       enum: Array.from({ length: 15 }, (_, index) => index + 1),
       order: 1,
     },
-    seed: { type: "integer", label: "随机种子", optional: true, order: 5 },
+    seed: { type: "integer", label: "随机种子", optional: true, minimum: 0, maximum: 2147483647, order: 5 },
     generate_audio_switch: {
       type: "boolean",
       label: "生成音频",
@@ -798,6 +897,11 @@ function pixverseVideoParameters(modelId: string): Record<string, unknown> {
       requestLocation: "metadata",
       order: 8,
     },
+    video_media_id: { type: "string", label: "已上传视频 ID", optional: true, requestLocation: "metadata", order: 8.1 },
+    audio_media_id: { type: "string", label: "已上传音频 ID", optional: true, requestLocation: "metadata", order: 10.1 },
+    sound_effect_content: { type: "string", label: "音效描述", optional: true, requestLocation: "metadata", order: 10.2 },
+    sound_effect_switch: { type: "boolean", label: "生成音效", default: true, requestLocation: "metadata", order: 10.3 },
+    ...(modelId.toLowerCase() === "pixverse-v6" ? { reference_mode: { type: "string", label: "参考模式", optional: true, enum: ["omni"], requestLocation: "metadata", order: 7.1 } } : {}),
     restyle_id: {
       type: "string",
       label: "重绘风格 ID",
@@ -881,6 +985,8 @@ function rdVideoParameters(modelId: string): Record<string, unknown> {
 
 function videoParameters(modelId: string): Record<string, unknown> {
   const normalized = modelId.toLocaleLowerCase();
+  if (isMoyuKling45Model(modelId)) return kling45Parameters;
+  if (isMoyuKlingV4Model(modelId)) return klingV4Parameters();
   if (/^kling-(?:(?:video-)?v3(?:\.0)?|3\.0)(?:-omni)?$/i.test(modelId)) return {
     duration: { type: "integer", label: "时长", default: 5, enum: Array.from({ length: 13 }, (_, index) => index + 3), order: 0 },
     aspect_ratio: { type: "string", label: "画幅", default: "16:9", enum: ["16:9", "9:16", "1:1"], order: 1 },
@@ -922,6 +1028,7 @@ function videoParameters(modelId: string): Record<string, unknown> {
   }
   const minimaxH3 = isMinimaxH3VideoModel(normalized);
   if (minimaxH3) {
+    const standardResolution = ["minimax-h3-fast", "minimax-h3-max"].includes(normalized);
     // MiniMax-H3（魔芋平台新一代视频生成模型）：duration/resolution/ratio/
     // aigc_watermark 为顶层字段；task_type 归入 metadata。
     // task_type=regeneration（再生成）时连接的源视频作为 base_video_url，
@@ -937,8 +1044,8 @@ function videoParameters(modelId: string): Record<string, unknown> {
       resolution: {
         type: "string",
         label: "分辨率",
-        default: "2K",
-        enum: ["768P", "2K"],
+        default: standardResolution ? "768P" : "2K",
+        enum: standardResolution ? ["480P", "768P"] : ["768P", "2K"],
         order: 1,
       },
       ratio: {
@@ -1153,22 +1260,20 @@ function videoParameters(modelId: string): Record<string, unknown> {
   if (!seedance20 && !seedance25) return {};
   const dreamina = isDreaminaSeedanceVideoModel(normalized);
   const mini = normalized.includes("mini");
-  const fast = normalized.includes("fast");
+  const fast = normalized.includes("fast") || (seedance25 && normalized.includes("flash"));
   const durations = seedance25
     ? [-1, ...Array.from({ length: 27 }, (_, index) => index + 4)]
     : seedance20
       ? [-1, ...Array.from({ length: 12 }, (_, index) => index + 4)]
       : [5, 8, 12];
-  // Native Ark keeps its declared capabilities; the Moyu draft profile is applied separately.
-  const resolutions = dreamina
+  // Native BytePlus options come from the provider schema.
+  const resolutions = dreamina || fast || mini
     ? ["720p", "480p"]
-    : seedance25
-      ? fast || mini
-        ? ["720p", "480p"]
-        : ["720p", "480p", "1080p"]
-      : seedance20
-        ? ["720p", "480p", "1080p", "4k"]
-        : ["720p", "480p", "1080p"];
+    : isSeedance26VideoModel(normalized)
+      ? ["720p", "1080p", "4k"]
+    : seedance20 || isSeedanceDraftModel(modelId)
+      ? ["720p", "480p", "1080p", "4k"]
+      : ["720p", "480p", "1080p"];
   const parameters: Record<string, unknown> = {
     ratio: {
       type: "string",
@@ -1196,7 +1301,7 @@ function videoParameters(modelId: string): Record<string, unknown> {
   };
   // 联网搜索：Seedance 2.0 标准版，以及全部 Seedance 2.5（国内与海外）均支持，
   // 仅在无媒体输入的文生视频场景启用。
-  if ((seedance20 && !mini) || seedance25) {
+  if (seedance20 || seedance25) {
     parameters["web_search"] = {
       type: "boolean",
       label: "联网搜索",
@@ -1239,7 +1344,7 @@ function seedanceDraftVideoParameters(): Record<string, unknown> {
       default: "adaptive",
       enum: ["16:9", "4:3", "1:1", "3:4", "9:16", "21:9", "adaptive"],
     },
-    resolution: { type: "string", label: "分辨率", default: "720p", enum: ["720p", "480p", "1080p"] },
+    resolution: { type: "string", label: "分辨率", default: "720p", enum: ["720p", "480p", "1080p", "4k"] },
     duration: {
       type: "integer",
       label: "时长",
@@ -1248,6 +1353,8 @@ function seedanceDraftVideoParameters(): Record<string, unknown> {
     },
     generate_audio: { type: "boolean", label: "生成音频", default: true },
     draft: { type: "boolean", label: "先生成草稿样片", default: false },
+    omni_reference_task_type: { type: "string", label: "任务类型", default: "auto", enum: ["auto", "reference", "edit", "extend"] },
+    output_format: { type: "string", label: "输出格式", default: "mp4", enum: ["mp4", "mov"] },
   };
 }
 
@@ -1258,10 +1365,10 @@ export function defaultModelOperationSchema(
   return Object.fromEntries(
     operations.map((operation) => {
       if (operation === "text_to_image") {
-        return [operation, { resultType: "image", parameters: textToImageParameters(modelId) }];
+        return [operation, { resultType: "image", parameters: textToImageParameters(modelId), ...(isGptImage25Model(modelId) ? { requestProfileId: GPT_IMAGE_25_PROFILE } : {}) }];
       }
       if (operation === "image_to_image") {
-        return [operation, { resultType: "image", parameters: imageToImageParameters(modelId) }];
+        return [operation, { resultType: "image", parameters: imageToImageParameters(modelId), ...(isGptImage25Model(modelId) ? { requestProfileId: GPT_IMAGE_25_PROFILE } : {}) }];
       }
       if (operation === "text_generation") {
         return [operation, { resultType: "text", parameters: {} }];
@@ -1354,6 +1461,7 @@ export function modelParameterCapabilities(
       isMinimaxH3VideoModel(modelId) ||
       isPixverseVideoModel(modelId) ||
       isRdVideoModel(modelId) ||
+      isMoyuKling45Model(modelId) || isMoyuKlingV4Model(modelId) ||
       /^kling-(?:(?:video-)?v3(?:\.0)?|3\.0)(?:-omni)?$/i.test(modelId) ||
       isGptImageModel(modelId) ||
       isGeminiImageModel(modelId) ||
@@ -1363,7 +1471,7 @@ export function modelParameterCapabilities(
     Object.keys(declaredParameters).length === 0
       ? fallback
       : draftProfile
-        ? fallback
+        ? { ...fallback, ...declaredParameters }
         : declaredParameters;
   return Object.entries(effectiveParameters)
     .flatMap(([key, value], index) => parameterCapability(key, value, fallback[key], index) ?? [])
@@ -1433,3 +1541,4 @@ export function modelSupportsBatchCount(
     (capability) => capability.key === "n" && capability.type === "integer",
   );
 }
+import { pixverseActionRestriction } from "./canvasModelCapabilities";

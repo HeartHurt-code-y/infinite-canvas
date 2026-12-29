@@ -17,3 +17,19 @@ export function clipTimelineLayout(clips: readonly ClipEdit[]) {
     return { clip, index, start, end, overlap };
   });
 }
+
+/** Clips of the same type share a lane when their times do not overlap. */
+export function clipTimeLanes<T>(items: readonly T[], range: (item: T) => readonly [start: number, end: number]): T[][] {
+  const lanes: { end: number; items: T[] }[] = [];
+  const ordered = items.map(item => ({ item, range: range(item) })).sort((a, b) => a.range[0] - b.range[0]);
+  for (const { item, range: [start, end] } of ordered) {
+    const free = lanes.find(lane => lane.end <= start + 0.001);
+    if (free) {
+      free.items.push(item);
+      free.end = end;
+    } else {
+      lanes.push({ end, items: [item] });
+    }
+  }
+  return lanes.map(lane => lane.items);
+}

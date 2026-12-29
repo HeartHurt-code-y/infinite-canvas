@@ -51,6 +51,13 @@
   margin: 0;
 }
 
+.canvas-delete-dialog__selection {
+  max-height: min(9rem, 30dvh);
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  overflow: auto;
+}
+
 .canvas-delete-dialog__retained {
   color: var(--color-muted);
 }

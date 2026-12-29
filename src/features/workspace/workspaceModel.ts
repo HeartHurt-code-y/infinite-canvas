@@ -1,4 +1,3 @@
-import type { CinematicDialogueGuard } from "./cinematicDialogueValidator";
 import { readCanvasCameraPreferences } from "../../lib/canvasCameraControl";
 import {
   referenceCandidateFromTarget,
@@ -19,7 +18,6 @@ import {
   type MediaLibraryKind,
   type MediaReferenceTarget,
   type PromptOptimizationContextEntry,
-  type PromptOptimizationMode,
   type PromptMaterialKind,
   type ProviderCallRecord,
   type ProviderCatalogEntry,
@@ -28,6 +26,7 @@ import {
   toMediaSrc,
 } from "../../lib/backend";
 import { defaultModelOperationSchema, type ModelParameterValue } from "../../lib/modelCapabilities";
+import { isSpokenAudioSchema } from "../../lib/providerAdapters";
 import type { PerTaskVideoUrlInput } from "../../lib/perTaskVideo";
 import type { SeedanceTaskMode } from "../../lib/seedanceTasks";
 import type { WhiteModelControlConfig } from "../../lib/whiteModelControl";
@@ -64,17 +63,19 @@ export type NodeModelSelections = Record<CanvasGenNodeKind, NodeModelSelection>;
 
 // 新建画布、空画布「回到起始位置」，以及有内容时框选全貌的放大上限：一半比例，
 // 便于一次看到比旧 74% 更大的画布范围。
-export const DEFAULT_ZOOM = 50;
-// 缩放下限放宽到 10%（桌面与触屏同一读数）：缩小按钮、快捷键、滚轮缩放（RF minZoom）
+export const DEFAULT_ZOOM = 100;
+// 缩放下限对齐 LibTV Desktop 1.1.15 的 5%（桌面与触屏同一读数）：缩小按钮、快捷键、滚轮缩放（RF minZoom）
 // 与视图恢复共用一份边界，长工作流可以在同一屏内看清整体结构。不设真正的"无限"：
-// 0% 附近平移/坐标换算会退化，且低于 10% 的节点已经失去可读性，保留硬底更稳妥。
-export const MIN_ZOOM = 10;
-// 放大上限提升至 10 倍。不设真正的"无限"：极端缩放下平移/坐标计算会因
+// 0% 附近平移/坐标换算会退化，且低于 5% 的节点已经失去可读性，保留硬底更稳妥。
+export const MIN_ZOOM = 5;
+// 放大上限对齐 LibTV Desktop 1.1.15 的 8 倍。不设真正的"无限"：极端缩放下平移/坐标计算会因
 // 浮点精度出现抖动，栅格图也会放大到失去意义，保留硬顶更稳妥。
-export const MAX_ZOOM = 1000;
+export const MAX_ZOOM = 800;
 export const ZOOM_STEP = 8;
-/** 连线拖拽时端口周围的屏幕像素吸附半径；端口视觉尺寸仍保持 24px。 */
-export const CANVAS_CONNECTION_RADIUS = 48;
+/** 连线拖拽时端口周围的屏幕像素吸附半径，对齐 LibTV Desktop 的 80px；端口视觉尺寸仍保持 24px。 */
+export const CANVAS_CONNECTION_RADIUS = 80;
+/** 节点拖动吸附步长，对齐 LibTV Desktop 的 snapGrid = [12, 12]。 */
+export const CANVAS_SNAP_GRID: [number, number] = [12, 12];
 
 export interface AssetItem {
   readonly id: string;
@@ -132,10 +133,19 @@ export interface AssetUploadEntry {
 
 /** 所有普通画布节点共用的组织属性，独立于工作流审批与执行身份。 */
 export interface CanvasNodeOrganization {
+  /** Common library identity of a role, scene, prop or material placed on this canvas. */
+  readonly sharedProductionAsset?: { readonly id: string; readonly kind: import("../../lib/sharedProductionAssets").SharedProductionAssetKind };
+  /** Original card dimensions from an imported Toolbox snapshot. */
+  readonly toolboxSize?: CanvasNodeDimensions;
+  readonly breakdownResult?: { readonly sourceNodeId: string; readonly runId: string };
+  readonly subtitleEraseDraft?: import("../../lib/subtitleErase").SubtitleEraseDraft;
+  readonly multiAngleDraft?: import("../../lib/multiAngle").MultiAngleDraft;
+  readonly relightDraft?: import("../../lib/imageRelight").ImageRelightDraft;
+  readonly elementEdits?: import("./imageElementEdit").ElementEditDocument;
+  readonly portraitEmotionDraft?: import("./portraitEmotion").PortraitEmotionDraft;
   /** 普通组织组身份。只组织节点，不授权或触发执行。沿用旧素材组字段以兼容存档。 */
-  readonly assetGroupId?: string;
-  /** 画布节点的本地评级，0 或缺省表示未评级。 */
-  readonly rating?: number;
+  readonly parentId?: string;
+  readonly createdAtMs?: number;
 }
 
 /** 从素材库拖到画布上生成的素材节点。旧文档未保存 source 时按 cloud 处理。 */
@@ -148,6 +158,8 @@ export interface AssetNodeData extends CanvasNodeOrganization {
   readonly kind: AssetKind;
   /** 底部素材库的风格／特效资源。缩略图只用于展示。 */
   readonly libraryResource?: import("./canvasLibraryResources").CanvasLibraryResource;
+  /** 连续视频截图的位置序号，随画布保存。 */
+  readonly frameCapture?: { readonly sourceNodeKey: string; readonly index: number };
   readonly name: string;
   readonly previewUrl: string | null;
   /** 可播放的视频源地址（视频素材节点：中间帧封面 + 悬浮播放）。 */
@@ -176,7 +188,6 @@ export interface AssetEdgeData {
 }
 
 export interface CanvasFlowNodeData extends Record<string, unknown> {
-  readonly groupMemberKeys?: readonly string[];
   readonly content: ReactNode;
   /** 编辑器独立于 React Flow 的视口卸载与缩放，按节点身份保留输入会话。 */
   readonly editorContent?: ReactNode;
@@ -296,9 +307,9 @@ export function inheritedVideoAssetInputs(
   return inherited;
 }
 
-// 素材节点最大尺寸（与 CSS 保持一致）；图片/视频在此范围内按原始比例缩放。
-export const ASSET_NODE_WIDTH = 500;
-export const ASSET_NODE_HEIGHT = 437.5;
+// LibTV media cards use a 350px base width and retain the original aspect ratio.
+export const ASSET_NODE_WIDTH = 350;
+export const ASSET_NODE_HEIGHT = 350;
 
 export interface CanvasNodeDimensions {
   readonly width: number;
@@ -306,8 +317,8 @@ export interface CanvasNodeDimensions {
 }
 
 /**
- * 在素材节点最大边界内按原始比例取最大尺寸：横图限制宽度，竖图限制高度。
- * 卡片比例与媒体一致，因此既不裁切，也不需要留黑/白边。
+ * Media width stays consistent across landscape and portrait cards.
+ * The original aspect ratio controls height without cropping or letterboxing.
  */
 export function fitMediaNodeDimensions(aspectRatio?: number): CanvasNodeDimensions {
   const fallbackRatio = ASSET_NODE_WIDTH / ASSET_NODE_HEIGHT;
@@ -315,13 +326,11 @@ export function fitMediaNodeDimensions(aspectRatio?: number): CanvasNodeDimensio
     aspectRatio != null && Number.isFinite(aspectRatio) && aspectRatio > 0
       ? aspectRatio
       : fallbackRatio;
-  if (ratio >= fallbackRatio) {
-    return { width: ASSET_NODE_WIDTH, height: ASSET_NODE_WIDTH / ratio };
-  }
-  return { width: ASSET_NODE_HEIGHT * ratio, height: ASSET_NODE_HEIGHT };
+  return { width: ASSET_NODE_WIDTH, height: ASSET_NODE_WIDTH / ratio };
 }
 
 export function assetNodeDimensions(node: AssetNodeData): CanvasNodeDimensions {
+  if (node.toolboxSize) return node.toolboxSize;
   if (node.libraryResource) return { width: 242, height: 242 };
   return node.kind === "audio"
     ? { width: ASSET_NODE_WIDTH, height: ASSET_NODE_HEIGHT }
@@ -340,9 +349,19 @@ export const OUTPUT_NODE_WIDTH = ASSET_NODE_WIDTH;
 export const OUTPUT_NODE_HEIGHT = ASSET_NODE_HEIGHT;
 
 // 生成节点紧凑尺寸（与 CSS 保持一致），用于连线端点与落点命中检测。
-export const IMAGE_GEN_NODE_WIDTH = 622;
-export const IMAGE_GEN_NODE_HEIGHT = 400;
-export const IMAGE_GEN_NODE_COARSE_HEIGHT = 406;
+export const IMAGE_GEN_NODE_WIDTH = 350;
+export const IMAGE_GEN_NODE_HEIGHT = 350;
+export const IMAGE_GEN_NODE_COARSE_HEIGHT = 356;
+export function imageDraftDimensions(value?: string | number | boolean): CanvasNodeDimensions {
+  const match = /^(\d+(?:\.\d+)?)\s*[:x×]\s*(\d+(?:\.\d+)?)$/i.exec(String(value ?? ""));
+  const ratio = match && Number(match[1]) > 0 && Number(match[2]) > 0
+    ? Math.min(3, Math.max(1 / 3, Number(match[1]) / Number(match[2])))
+    : /^(?:auto|adaptive)$/i.test(String(value)) ? 1 : 16 / 9;
+  return {
+    width: Math.round(IMAGE_GEN_NODE_WIDTH * Math.max(1, ratio)),
+    height: Math.round(IMAGE_GEN_NODE_HEIGHT * Math.max(1, 1 / ratio)),
+  };
+}
 export const VIDEO_GEN_NODE_WIDTH = 622;
 export const VIDEO_GEN_NODE_HEIGHT = 350;
 export const VIDEO_GEN_NODE_COARSE_HEIGHT = 356;
@@ -353,10 +372,7 @@ export const PROMPT_NODE_COARSE_HEIGHT = 406;
 export const AUDIO_GEN_NODE_WIDTH = 320;
 export const AUDIO_GEN_NODE_HEIGHT = 350;
 export const AUDIO_GEN_NODE_COARSE_HEIGHT = 356;
-export const SCREENPLAY_NODE_WIDTH = 622;
-export const SCREENPLAY_NODE_HEIGHT = 400;
 export const SCRIPT_GENERATOR_NODE_SIZE = 350;
-export const SCREENPLAY_NODE_COARSE_HEIGHT = 406;
 /** 智能剪辑节点：空态 350×350（原站实测），连接态封面区更宽。 */
 export const VIDEO_CLIP_NODE_WIDTH = 350;
 export const VIDEO_CLIP_NODE_HEIGHT = 350;
@@ -380,13 +396,14 @@ export interface CanvasNodeRect {
 export function isNodeRectAvailable(
   candidate: CanvasNodeRect,
   occupied: readonly CanvasNodeRect[],
+  gap = NEW_NODE_GAP,
 ): boolean {
   return occupied.every(
     (node) =>
-      candidate.x + candidate.width + NEW_NODE_GAP <= node.x ||
-      candidate.x >= node.x + node.width + NEW_NODE_GAP ||
-      candidate.y + candidate.height + NEW_NODE_GAP <= node.y ||
-      candidate.y >= node.y + node.height + NEW_NODE_GAP,
+      candidate.x + candidate.width + gap <= node.x ||
+      candidate.x >= node.x + node.width + gap ||
+      candidate.y + candidate.height + gap <= node.y ||
+      candidate.y >= node.y + node.height + gap,
   );
 }
 
@@ -398,20 +415,25 @@ export function isNodeRectAvailable(
 export function nearestAvailableNodePosition(
   desired: CanvasNodeRect,
   occupied: readonly CanvasNodeRect[],
+  { gap = NEW_NODE_GAP, minX = -Infinity, preferAbove = false }: {
+    readonly gap?: number;
+    readonly minX?: number;
+    readonly preferAbove?: boolean;
+  } = {},
 ): { x: number; y: number } {
-  if (isNodeRectAvailable(desired, occupied)) return { x: desired.x, y: desired.y };
+  if (desired.x >= minX && isNodeRectAvailable(desired, occupied, gap)) return { x: desired.x, y: desired.y };
 
-  const candidateXs = new Set([desired.x]);
+  const candidateXs = new Set([Math.max(desired.x, minX)]);
   const candidateYs = new Set([desired.y]);
   const obstacles = occupied.map((node) => {
     const { x, y, width, height } = node;
-    const right = x + width + NEW_NODE_GAP;
-    const bottom = y + height + NEW_NODE_GAP;
+    const right = x + width + gap;
+    const bottom = y + height + gap;
     // Set 去重并保留原顺序，等距离时仍按原候选顺序选择。
     candidateXs.add(right);
-    candidateXs.add(x - desired.width - NEW_NODE_GAP);
+    candidateXs.add(x - desired.width - gap);
     candidateYs.add(bottom);
-    candidateYs.add(y - desired.height - NEW_NODE_GAP);
+    candidateYs.add(y - desired.height - gap);
     return { left: x, right, top: y, bottom };
   });
   obstacles.sort((a, b) => a.top - b.top);
@@ -420,9 +442,10 @@ export function nearestAvailableNodePosition(
   let best: { x: number; y: number } | null = null;
   let bestDistance = Number.POSITIVE_INFINITY;
   for (const x of candidateXs) {
+    if (x < minX) continue;
     const distanceX = (x - desired.x) ** 2;
     if (distanceX >= bestDistance) continue;
-    const right = x + desired.width + NEW_NODE_GAP;
+    const right = x + desired.width + gap;
     let obstacleIndex = 0;
     let blockedUntil = -Infinity;
     let columnY = desired.y;
@@ -433,7 +456,7 @@ export function nearestAvailableNodePosition(
       // 沿用原碰撞公式的加法顺序，避免小数边界因减法反推产生舍入差异。
       while (
         obstacleIndex < obstacles.length &&
-        y + desired.height + NEW_NODE_GAP > obstacles[obstacleIndex]!.top
+        y + desired.height + gap > obstacles[obstacleIndex]!.top
       ) {
         const obstacle = obstacles[obstacleIndex++]!;
         if (right > obstacle.left && x < obstacle.right) {
@@ -442,7 +465,7 @@ export function nearestAvailableNodePosition(
       }
       if (y < blockedUntil) continue;
       const distance = distanceX + (y - desired.y) ** 2;
-      if (distance < columnDistance || (distance === columnDistance && order < columnYOrder)) {
+      if (distance < columnDistance || (!preferAbove && distance === columnDistance && order < columnYOrder)) {
         columnY = y;
         columnDistance = distance;
         columnYOrder = order;
@@ -455,7 +478,7 @@ export function nearestAvailableNodePosition(
   }
 
   // candidateXs 至少含最右侧节点之外的位置，理论上不会触发；保留理想位置作防御兜底。
-  return best ?? { x: desired.x, y: desired.y };
+  return best ?? { x: Math.max(desired.x, minX), y: desired.y };
 }
 
 // 产物卡片自动落点：与来源节点的水平间距，以及可见第二行的行距。
@@ -521,6 +544,9 @@ export interface ScreenplayNodeConfig {
   readonly conversation: readonly ScreenplayConversationEntry[];
   /** 当前可编辑、可导出的 Markdown 剧本文档。 */
   readonly currentDocument: string;
+  /** Date of the manuscript shown on the script card. */
+  readonly manuscriptCreatedAt?: string;
+  readonly manuscriptSlug?: string;
   /** 每轮创作都会重新发送的本地多模态参考素材。 */
   readonly materials?: readonly ScreenplayMaterialInput[];
   /** 新建脚本生成器；缺失时保留原有的剧本创作与优化节点。 */
@@ -530,6 +556,7 @@ export interface ScreenplayNodeConfig {
 
 export interface ScreenplayNodeData extends CanvasNodeOrganization {
   readonly key: string;
+  readonly name?: string;
   readonly kind: "screenplay";
   readonly x: number;
   readonly y: number;
@@ -754,6 +781,8 @@ export interface OutputLayerInfo {
  * 任务进行中先落下占位卡片展示进度，结果返回后先展示会话内预览，保存完成后切换到本地文件，失败展示完整原始错误。
  */
 export interface OutputNodeData extends CanvasNodeOrganization {
+  readonly panorama?: boolean;
+  readonly frameCrop?: boolean;
   /** 视频生成默认在原节点内展示；用户主动展开的结果才单独铺到画布。 */
   readonly standalone?: boolean;
   /** 用户改名独立于媒体身份和自动保存路径，结果补发不能覆盖。 */
@@ -775,10 +804,13 @@ export interface OutputNodeData extends CanvasNodeOrganization {
     | "frame_extract"
     | "video_edit"
     | "video_preparation"
+    | "av_separation"
+    | "shot_breakdown"
     | "long_video"
     | "ai_media"
     | "white_model"
     | "white_model_still"
+    | "toolbox_preset"
     | "green_screen";
   /** 本地产物文件绝对路径（桌面端经 convertFileSrc 展示）；任务未完成时为 null。 */
   readonly finalPath: string | null;
@@ -806,7 +838,18 @@ export interface OutputNodeData extends CanvasNodeOrganization {
   readonly measured?: { readonly width: number; readonly height: number };
 }
 
+export function isCompactAudioOutput(node: OutputNodeData): boolean {
+  return node.mediaType === "audio" && (node.origin === "av_separation" || node.origin === "composition");
+}
+
 export function outputNodeDimensions(node: OutputNodeData): CanvasNodeDimensions {
+  if (isCompactAudioOutput(node)) return { width: 320, height: 146 };
+  if (node.frameCrop && node.aspectRatio && Number.isFinite(node.aspectRatio) && node.aspectRatio > 0) {
+    const ratio = node.aspectRatio;
+    return ratio >= 1
+      ? { width: Math.min(5600, Math.round(OUTPUT_NODE_HEIGHT * ratio)), height: OUTPUT_NODE_HEIGHT }
+      : { width: OUTPUT_NODE_HEIGHT, height: Math.min(5600, Math.round(OUTPUT_NODE_HEIGHT / ratio)) };
+  }
   if (node.mediaType === "text" || node.mediaType === "audio") {
     return { width: OUTPUT_NODE_WIDTH, height: OUTPUT_NODE_HEIGHT };
   }
@@ -1442,14 +1485,14 @@ export function parseAssetLibrarySource(value: unknown): AssetLibrarySource | nu
 }
 
 export function readAssetLibrarySource(): AssetLibrarySource {
-  if (typeof window === "undefined") return "cloud";
+  if (typeof window === "undefined") return "local";
   try {
     return (
       parseAssetLibrarySource(window.localStorage.getItem(ASSET_LIBRARY_SOURCE_STORAGE_KEY)) ??
-      "cloud"
+      "local"
     );
   } catch {
-    return "cloud";
+    return "local";
   }
 }
 
@@ -1469,41 +1512,50 @@ export function persistActiveAssetProviderId(providerConnectionId: string): void
   }
 }
 
-// 从后端 runtime record（JSON）中提取人类可读的失败原因。
-export function stagingErrorSummary(error: unknown): string | null {
-  if (error == null) return null;
-  if (typeof error === "string") return error;
-  if (typeof error === "object") {
-    const record = error as Record<string, unknown>;
-    const message = typeof record["message"] === "string" ? record["message"] : null;
-    const kind = typeof record["kind"] === "string" ? record["kind"] : null;
-    const transportDetails = record["details"];
-    if (kind === "transport" && transportDetails != null && typeof transportDetails === "object") {
-      const flags = transportDetails as Record<string, unknown>;
-      if (flags["isConnect"] === true && flags["isTimeout"] === true) {
-        return "网络连接超时，请检查网络或代理后重试。";
-      }
-      if (flags["isConnect"] === true) {
-        return "网络连接失败，请检查网络或代理后重试。";
-      }
-    }
-    // 后端 BackendErrorPayload 的 details 中包含供应商返回的 itemError，
-    // 比通用的 "reached terminal status Failed" 更有诊断价值。
-    const details = record["details"];
-    const itemError =
-      details != null && typeof details === "object"
-        ? (details as Record<string, unknown>)["itemError"]
-        : null;
-    const itemErrorText = formatStagingItemError(itemError);
-    if (message != null) {
-      const base = kind != null ? `${kind}：${message}` : message;
-      return itemErrorText != null ? `${base}\n${itemErrorText}` : base;
-    }
-    if (itemErrorText != null) return itemErrorText;
+function stagingErrorRecord(value: unknown): Record<string, unknown> | null {
+  return value != null && typeof value === "object" ? (value as Record<string, unknown>) : null;
+}
+
+export function stagingErrorPresentation(error: unknown): {
+  readonly summary: string;
+  readonly importFailed: boolean;
+  readonly reviewRejected: boolean;
+} {
+  const record = stagingErrorRecord(error);
+  const details = stagingErrorRecord(record?.["details"]);
+  const legacyItemError = details?.["itemError"];
+  const item = stagingErrorRecord(legacyItemError);
+  const category = details?.["assetImportFailure"];
+  const code = [details?.["failureCode"], item?.["code"], item?.["Code"]]
+    .find((value): value is string => typeof value === "string" && value.trim() !== "");
+  const providerMessage = typeof legacyItemError === "string" ? legacyItemError : (item?.["message"] ?? item?.["Message"]);
+  const legacyCode = code ?? (typeof providerMessage === "string"
+    ? /^\s*\[([\w.-]+)\]/.exec(providerMessage)?.[1]
+    : undefined);
+  const legacyCopyright = /^Input(?:Image|Video|Audio)SensitiveContentDetected\.PolicyViolation$/.test(legacyCode ?? "");
+  const lastStatus = record?.["lastBackendStatus"];
+  const phase = record?.["stagingPhase"];
+  // Older desktop builds did not persist the stage. Their terminal provider response
+  // or last observed import state is still evidence that the TOS upload completed.
+  const importFailed = phase === "asset_import" || (phase == null && (
+    lastStatus === "importing" || lastStatus === "staged" || lastStatus === "cleaning" ||
+    typeof category === "string" || details?.["retryableAssetImport"] != null ||
+    (details != null && "itemError" in details) ||
+    (typeof record?.["message"] === "string" && /asset (?:import|upload) reached terminal status/i.test(record["message"]))
+  ));
+  let summary = backendErrorMessage(error);
+  if (legacyCopyright && category == null) {
+    summary = "素材未通过供应商版权审核。请更换有权使用的素材；如认为误判，请复制报错并凭请求 ID 联系供应商复核。";
+  } else if (record?.["kind"] === "transport" && details?.["isConnect"] === true) {
+    summary = details["isTimeout"] === true
+      ? "网络连接超时，请检查网络或代理后重试。"
+      : "网络连接失败，请检查网络或代理后重试。";
   }
-  // 兜底也必须是人话：以前这里直接返回 `formatRawBackendError` 的 JSON 原文，
-  // 素材库列表里会直接显示一坨 `{"kind":"validation",…}`。
-  return backendErrorMessage(error);
+  return {
+    summary,
+    importFailed,
+    reviewRejected: category === "copyright" || category === "privacy" || category === "review" || legacyCopyright,
+  };
 }
 
 export function stagingErrorFullText(error: unknown): string | null {
@@ -1529,36 +1581,6 @@ export function stagingErrorFullText(error: unknown): string | null {
   }
 }
 
-function formatStagingItemError(value: unknown): string | null {
-  if (value == null) return null;
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    return trimmed || null;
-  }
-  if (typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    const message = typeof record["message"] === "string" ? record["message"] : null;
-    if (message != null) return message;
-  }
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    if (value instanceof Error) return value.message;
-    if (typeof value === "object" && value !== null) {
-      try {
-        return JSON.stringify(value, Object.getOwnPropertyNames(value), 2);
-      } catch {
-        return "";
-      }
-    }
-    return typeof value === "number" ||
-      typeof value === "boolean" ||
-      typeof value === "symbol" ||
-      typeof value === "bigint"
-      ? String(value)
-      : "";
-  }
-}
 
 export const ASSET_RAW_RESPONSE_MARKER = "原始响应：";
 
@@ -1630,6 +1652,8 @@ export const ASSET_KIND_LABELS: Record<AssetKind, string> = {
   video: "视频",
   audio: "音频",
 };
+
+export const DEFAULT_CANVAS_ASSET_TAGS = ["角色", "场景", "物品", "风格", "音效", "3D-BOX"] as const;
 
 export const ASSETS: readonly AssetItem[] = [
   {
@@ -1903,7 +1927,7 @@ export function getNodeDescriptor(
 export const CANVAS_ID = "canvas-scene-03";
 
 /** 画布文档标题（仅用于 canvas_documents 表展示）。 */
-export const CANVAS_DOCUMENT_TITLE = "未命名画布";
+export const CANVAS_DOCUMENT_TITLE = "画布 1";
 
 /** 画布状态变更后的自动保存防抖间隔。 */
 export const CANVAS_SAVE_DEBOUNCE_MS = 1000;
@@ -1936,16 +1960,23 @@ export function parseGenerationCountInput(raw: string, max: number = MAX_GENERAT
 
 /** 图片节点的生成配置。 */
 export interface ImageNodeConfig {
+  /** 专用元素编辑结果卡；生成期间沿用原图比例。 */
+  readonly elementEditPreviewAspectRatio?: number;
+  readonly multiAngle?: import("../../lib/multiAngle").MultiAngleSettings | undefined;
+  readonly relight?: import("../../lib/imageRelight").ImageRelightIntent | undefined;
+  readonly portraitEmotionPreviewAspectRatio?: number;
   readonly imageMarks?: readonly import("../../lib/imageMarks").ImageMark[];
   readonly markModelSelection?: NodeModelSelection;
   readonly cameraControl?: import("../../lib/canvasCameraControl").CanvasCameraControl | undefined;
+  readonly filmGuidance?: import("../../lib/filmGuidance").FilmGuidance | undefined;
   readonly imagePreset?: import("../../lib/canvasImagePresets").CanvasImagePresetSelection | undefined;
   readonly imageMode?: import("../../lib/canvasImage").CanvasImageMode;
   readonly autoLink?: boolean;
   readonly advancedOpen?: boolean;
   readonly upscaleResolution?: "1K" | "2K" | "4K";
   readonly upscaleProviderId?: string | undefined;
-  readonly upscaleScale?: 2 | 4;
+  readonly upscaleScale?: import("../../lib/canvasImage").ImageUpscaleScale;
+  readonly upscaleModel?: import("../../lib/canvasImage").ImageUpscaleModel;
   readonly styleReference?: import("../../lib/imageStyleMarket").ImageStyleReference | undefined;
   readonly translationTask?: import("../../lib/canvasImage").CanvasImageTranslationTask | null;
   readonly modelSelection: NodeModelSelection;
@@ -1959,7 +1990,21 @@ export interface ImageNodeConfig {
   readonly panoramaEnabled?: boolean;
 }
 
+export type VideoReferenceTool = "mark" | "character" | "effect" | "file" | "link";
+
 export interface VideoNodeConfig {
+  readonly filmGuidance?: import("../../lib/filmGuidance").FilmGuidance | undefined;
+  readonly videoSwitch?: import("./videoSwitch").VideoSwitchMode;
+  readonly imageMarks?: readonly import("../../lib/imageMarks").ImageMark[];
+  readonly markModelSelection?: NodeModelSelection;
+  readonly retake?: import("../../lib/videoRetake").VideoRetakeDraft;
+  readonly continuation?: import("../../lib/videoContinuation").VideoContinuationDraft | undefined;
+  readonly subjectEdit?: import("../../lib/videoSubjectEdit").VideoSubjectEditDraft | undefined;
+  readonly upscaleTask?: import("../../lib/videoUpscale").VideoUpscaleDraft;
+  readonly depthTask?: import("../../lib/videoDepth").VideoDepthDraft;
+  readonly depthOutput?: { readonly jobId: string; readonly path: string; readonly width: number | null; readonly height: number | null } | undefined;
+  readonly subtitleEraseTask?: import("../../lib/subtitleErase").SubtitleEraseTask;
+  readonly mattingTask?: import("../../lib/videoMatting").VideoMattingTask;
   readonly storyboard?: import("../../lib/videoStoryboard").VideoStoryboardConfig;
   readonly effectVersionIds?: readonly number[];
   readonly directorStyleKey?: string;
@@ -1972,8 +2017,10 @@ export interface VideoNodeConfig {
   readonly videoMode?: import("../../lib/canvasVideoMode").CanvasVideoMode;
   readonly autoLink?: boolean;
   readonly autoVerifyMaterials?: boolean;
+  readonly useOriginalCloudMedia?: boolean;
   readonly verificationProviderId?: string;
   readonly advancedOpen?: boolean;
+  readonly pinnedReferenceTools?: readonly VideoReferenceTool[];
   readonly modelSelection: NodeModelSelection;
   readonly generationCount: number;
   readonly parameterValues: Readonly<Record<string, ModelParameterValue>>;
@@ -1996,7 +2043,7 @@ export interface VideoNodeConfig {
 }
 
 /** 音频节点语种（原站实测：中文 / 英文）。 */
-export type AudioNodeLanguage = "zh" | "en";
+export type AudioNodeLanguage = (typeof import("./audioStudio").AUDIO_STUDIO_LANGUAGES)[number]["value"];
 /** 音频节点采样率（原站实测：8k / 16k / 24k / 48k）。 */
 export type AudioNodeSampleRate = 8000 | 16000 | 24000 | 48000;
 /** 音频节点输出格式（原站实测：wav / mp3 / pcm / ogg_opus）。 */
@@ -2008,19 +2055,6 @@ export const AUDIO_NODE_SPEED_RANGE = { min: 0.5, max: 2, step: 0.01 } as const;
 export const AUDIO_NODE_PITCH_RANGE = { min: -12, max: 12, step: 1 } as const;
 /** 音量滑杆区间（原站实测）。 */
 export const AUDIO_NODE_VOLUME_RANGE = { min: 0.01, max: 10, step: 0.01 } as const;
-/** 提示词字数上限（原站实测「0/2000」）。 */
-export const AUDIO_NODE_PROMPT_MAX_LENGTH = 2000;
-/** 上传音频的大小上限（原站文案：50MB）。 */
-export const AUDIO_NODE_UPLOAD_MAX_BYTES = 50 * 1024 * 1024;
-
-export const AUDIO_NODE_LANGUAGES: readonly {
-  readonly value: AudioNodeLanguage;
-  readonly label: string;
-}[] = [
-  { value: "zh", label: "中文" },
-  { value: "en", label: "英文" },
-];
-
 export const AUDIO_NODE_SAMPLE_RATES: readonly {
   readonly value: AudioNodeSampleRate;
   readonly label: string;
@@ -2076,6 +2110,7 @@ export interface AudioNodeConfig {
   /** 音量：0.01–10，步长 0.01。 */
   readonly voiceSettingVolume: number;
   readonly advancedOpen: boolean;
+  readonly studio?: import("./audioStudio").AudioStudioDraft;
   readonly autoLink?: boolean;
   /** 输入素材的槽位顺序；元素为素材节点 key，null 表示空槽。 */
   readonly inputSlots?: readonly (string | null)[];
@@ -2106,7 +2141,8 @@ export interface PromptConversationEntry {
 export interface PromptNodeConfig {
   readonly modelSelection: NodeModelSelection;
   readonly task: PromptNodeTask;
-  readonly mode: PromptOptimizationMode;
+  /** 历史画布保留原模式，用于解析此前保存的输出与素材。 */
+  readonly mode?: string;
   /** 尚未发送的本轮输入草稿（随画布保存；多轮对话的输入框）。 */
   readonly sourcePrompt: string;
   /** 全部已完成轮次；每次请求都会完整注入上一轮上下文。 */
@@ -2115,10 +2151,10 @@ export interface PromptNodeConfig {
   readonly generatedPrompt: string;
   /** 空正文也可保留已进入的手写状态。 */
   readonly textResource?: true;
-  /** 电影对白模式由用户确认的校验基准；不能用模型自报原文代替。 */
-  readonly cinematicDialogueGuard?: CinematicDialogueGuard;
-  /** 仅表示当前输出仍与最近一次通过项目校验的模型结果相同。 */
-  readonly cinematicDialogueValidated?: boolean;
+  readonly imagePromptReverse?: import("./canvasImagePromptReverse").ImagePromptReverseTask | undefined;
+  readonly videoPromptReverse?: import("./canvasVideoPromptReverse").VideoPromptReverseTask | undefined;
+  readonly textBackground?: string | undefined;
+  readonly inputSlots?: readonly (string | null)[];
   readonly catalogResolved: boolean;
   /** 兼容旧文档：旧版审计上下文在恢复时迁移进 conversation，此后不再写入。 */
   readonly auditContextHistory?: readonly PromptOptimizationContextEntry[];
@@ -2217,16 +2253,9 @@ export function createPromptNodeConfig(
   return {
     modelSelection: { ...modelSelection },
     task: "generate",
-    mode: "seedance_2_5",
     sourcePrompt: "",
     conversation: [],
     generatedPrompt: "",
-    cinematicDialogueGuard: {
-      lockedLines: "",
-      targetDurationSeconds: null,
-      targetFormat: "generic",
-    },
-    cinematicDialogueValidated: false,
     catalogResolved,
   };
 }
@@ -2243,28 +2272,6 @@ export function createScreenplayNodeConfig(
     materials: [],
     catalogResolved,
   };
-}
-
-export const PROMPT_OPTIMIZATION_MODE_LABELS: Record<PromptOptimizationMode, string> = {
-  seedance_2_0: "Seedance 2.0 专用",
-  seedance_2_5: "Seedance 2.5 专用",
-  wan_3_0: "万相 3.0 专用",
-  minimax_h3: "MiniMax H3 专用",
-  realistic_character: "人物真实感图片 专用",
-  fpv_path: "FPV 路径",
-  fight_prompt_master: "打斗导演",
-  cinematic_dialogue: "电影对白表演",
-};
-
-/**
- * 旧画布可能仍带着已下线的提示词模式（例如随组件删除的风格库模式）。
- * 画布文档按 JSON 透传，不做结构校验，因此这里把未知模式降级成默认模式，
- * 让历史节点仍能提交，而不是被后端的枚举校验直接拒绝。
- */
-export function resolvePromptOptimizationMode(mode: string): PromptOptimizationMode {
-  return mode in PROMPT_OPTIMIZATION_MODE_LABELS
-    ? (mode as PromptOptimizationMode)
-    : "seedance_2_5";
 }
 
 /** 把提示词段序列（文本 + @引用）压成纯文本：引用内联为「@显示名」。 */
@@ -2361,8 +2368,11 @@ export function formatTaskRawResponse(detail: {
   const call = [...detail.calls]
     .reverse()
     .find((item) => Boolean(item.rawResponse) || Boolean(item.runtimeError));
+  // 先呈现最终诊断，再保留完整供应商回执；否则前置校验、素材归属等
+  // 诊断会被上一条 HTTP 返回盖掉，甚至把校验失败显示成 HTTP 200。
+  const reason = detail.finalError == null ? null : backendErrorMessage(detail.finalError);
   if (call) {
-    const lines: string[] = [];
+    const lines: string[] = reason ? [reason] : [];
     if (call.httpStatus != null) lines.push(`HTTP ${call.httpStatus}`);
     if (call.rawResponse) lines.push(call.rawResponse);
     if (call.runtimeError) lines.push(JSON.stringify(call.runtimeError, null, 2));
@@ -2371,7 +2381,7 @@ export function formatTaskRawResponse(detail: {
   }
   if (detail.finalError != null) {
     const body = JSON.stringify(detail.finalError, null, 2);
-    if (body && body !== "null") return body;
+    if (body && body !== "null") return reason ? `${reason}\n\n${body}` : body;
   }
   return null;
 }
@@ -2539,9 +2549,12 @@ export function outputNodeReferenceTarget(node: OutputNodeData): MediaReferenceT
     node.origin === "composition" ||
     node.origin === "download" ||
     node.origin === "video_preparation" ||
+    node.origin === "av_separation" ||
+    node.origin === "shot_breakdown" ||
     node.origin === "long_video" ||
     node.origin === "ai_media" ||
     node.origin === "white_model" ||
+    node.origin === "toolbox_preset" ||
     node.origin === "green_screen"
   ) {
     if (node.finalPath == null) return null;
@@ -2615,14 +2628,21 @@ export function supportsGenerationNode(model: ConfiguredModel, nodeId: Generatio
   return isImageGenerationModel(model);
 }
 
-export function isImageGenerationModel(model: ConfiguredModel): boolean {
-  return !["atlascloud/image-upscaler", "atlascloud/masked-image-edit", "youchuan/v8.1/remove-background",
+export function isImageGenerationModel(model: Pick<ConfiguredModel, "remoteModelId" | "operations">): boolean {
+  return !["atlascloud/image-upscaler", "topaz-image-upscaler", "atlascloud/masked-image-edit", "youchuan/v8.1/remove-background",
     "bytedance/seedream-v5.0-pro/layer-decomposition"].includes(model.remoteModelId) &&
     (model.operations.includes("text_to_image") || model.operations.includes("image_to_image"));
 }
 
-export function isVideoGenerationModel(model: ConfiguredModel): boolean {
-  return model.remoteModelId !== "atlascloud/video-upscaler" && model.operations.includes("video_generation");
+/** Ordinary requests freeze independent inputs and results. Staged video workflows share state. */
+export function allowsConcurrentNodeGeneration(node: GenNodeData): boolean {
+  return (node.kind === "image" && node.config.imageMode !== "upscale") || (node.kind === "video" &&
+    !node.config.retake && !node.config.continuation && !node.config.videoSwitch && node.config.videoMode !== "longVideo2video" && node.config.greenScreen?.enabled !== true);
+}
+
+export function isVideoGenerationModel(model: Pick<ConfiguredModel, "remoteModelId" | "operations">): boolean {
+  return !["atlascloud/video-upscaler", "topaz-video-upscaler", "volcano-video-upscaler", "volcano-portrait-matting",
+    "volcano-subtitle-eraser", "volcano-video-depth", "bytedance/avatar-omni-human-v1.5"].includes(model.remoteModelId) && model.operations.includes("video_generation");
 }
 
 /** 语音（音频）生成模型：画布音频节点只认这一类。 */
@@ -2665,6 +2685,19 @@ export function resolveGenerationSelection(
   return provider && model ? { provider, model } : null;
 }
 
+export function pausedCanvasModelName(
+  providerCatalog: readonly ProviderCatalogEntry[],
+  selection: NodeModelSelection,
+): string | undefined {
+  if (!selection.providerId || !selection.modelDefinitionId) return undefined;
+  const entry = providerCatalog.find(({ provider }) => provider.id === selection.providerId);
+  const paused = entry?.pausedModels?.find((model) => model.definitionId === selection.modelDefinitionId);
+  if (paused) return paused.displayName;
+  return entry?.provider.paused
+    ? entry.models.find((model) => model.definitionId === selection.modelDefinitionId)?.displayName
+    : undefined;
+}
+
 export function reconcileNodeModelSelection(
   nodeId: GenerationNodeId,
   current: NodeModelSelection,
@@ -2672,9 +2705,8 @@ export function reconcileNodeModelSelection(
   operation?: GenerationOperation,
 ): NodeModelSelection {
   const supportsCurrentOperation = (model: ConfiguredModel) =>
-    operation == null
-      ? supportsGenerationNode(model, nodeId)
-      : model.operations.includes(operation);
+    (nodeId !== "audio" || isSpokenAudioSchema(model.operationSchema)) && supportsGenerationNode(model, nodeId) &&
+    (operation == null || model.operations.includes(operation));
   const currentProvider = providerCatalog.find(
     (entry) => entry.provider.enabled && entry.provider.id === current.providerId,
   );
@@ -2733,6 +2765,8 @@ export function resolvePendingGenerationNodeConfig(
   mediaInputTargetKeys: ReadonlySet<string>,
 ): GenNodeData {
   if (node.config.catalogResolved) return node;
+  const selection = node.config.modelSelection;
+  const retained = pausedCanvasModelName(providerCatalog, selection) ? selection : null;
   if (node.kind === "prompt") {
     // 先补齐旧文档缺失的多轮对话字段（旧版审计上下文迁移进 conversation），再校准模型选择。
     const migrated = migratePromptNodeConfig(node.config);
@@ -2740,7 +2774,7 @@ export function resolvePendingGenerationNodeConfig(
       ...node,
       config: {
         ...migrated,
-        modelSelection: reconcileTextModelSelection(migrated.modelSelection, providerCatalog),
+        modelSelection: retained ?? reconcileTextModelSelection(migrated.modelSelection, providerCatalog),
         catalogResolved: true,
       },
     };
@@ -2750,7 +2784,7 @@ export function resolvePendingGenerationNodeConfig(
       ...node,
       config: {
         ...node.config,
-        modelSelection: reconcileNodeModelSelection(
+        modelSelection: retained ?? reconcileNodeModelSelection(
           "image",
           node.config.modelSelection,
           providerCatalog,
@@ -2765,7 +2799,7 @@ export function resolvePendingGenerationNodeConfig(
       ...node,
       config: {
         ...node.config,
-        modelSelection: reconcileNodeModelSelection(
+        modelSelection: retained ?? reconcileNodeModelSelection(
           "audio",
           node.config.modelSelection,
           providerCatalog,
@@ -2779,7 +2813,7 @@ export function resolvePendingGenerationNodeConfig(
     ...node,
     config: {
       ...node.config,
-      modelSelection: reconcileNodeModelSelection(
+      modelSelection: retained ?? reconcileNodeModelSelection(
         "video",
         node.config.modelSelection,
         providerCatalog,
@@ -2800,7 +2834,9 @@ export function resolvePendingDocumentNodeConfig<T extends DocumentSkillNodeData
         ...node,
         config: {
           ...node.config,
-          modelSelection: reconcileTextModelSelection(node.config.modelSelection, providerCatalog),
+          modelSelection: pausedCanvasModelName(providerCatalog, node.config.modelSelection)
+            ? node.config.modelSelection
+            : reconcileTextModelSelection(node.config.modelSelection, providerCatalog),
           catalogResolved: true,
         },
       };

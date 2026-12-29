@@ -4,7 +4,14 @@
 //! DOM 结构与 aria 属性保持与拆分前一致（App.test.tsx 依赖这些语义）。
 
 import { Icon } from "../../components/Icon";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
+import { Download, FolderInput, SlidersHorizontal, SquarePlus, Trash2, X } from "lucide-react";
+import { CanvasSelect } from "../../components/CanvasSelect";
+import { ImeInput } from "../../components/ImeTextField";
+import { useEscapeHandler } from "../../components/escapeArbiter";
+import { FloatingLayerParentContext } from "../create/floatingLayerFamily";
+import { useDismissOnOutside, useFloatingLayerAnchor } from "../create/useFloatingLayerAnchor";
 import {
   isDesktopRuntime,
   LOCAL_ASSET_UNGROUPED_GROUP_ID,
@@ -14,9 +21,17 @@ import {
 } from "../../lib/backend";
 import { isDeletableCloudAssetGroupId } from "../../lib/assetLibrarySupport";
 import { AssetFlow, AssetPanelError, AssetUploadRow } from "./AssetLibraryViews";
-import { AssetKindIcon } from "./PromptNodeViews";
 import type { AssetItem, AssetKind, AssetLibrarySource, AssetUploadEntry } from "./workspaceModel";
-import { ASSET_KIND_LABELS } from "./workspaceModel";
+import { ASSET_KIND_LABELS, DEFAULT_CANVAS_ASSET_TAGS } from "./workspaceModel";
+import { CanvasAssetLibraryDialog, type AssetLibraryView } from "./CanvasAssetLibraryDialog";
+import { CanvasAssetHistory } from "./CanvasAssetHistory";
+import { LibTVMediaIcon } from "./LibTVMediaIcon";
+import "./CanvasAssetLibrary.css";
+
+export type AssetPanelKind = AssetKind | "all";
+const MEDIA_KINDS = ["image", "video", "audio"] as const;
+const ASSET_PANEL_KINDS = ["all", ...MEDIA_KINDS] as const;
+const NO_ASSET_DESTINATION = "asset-no-destination";
 
 const EMPTY_ASSET_PICK_ORDERS = new Map<string, number>();
 const EMPTY_LOCAL_ASSET_GROUPS: readonly LocalBase64AssetGroupRecord[] = [];
@@ -24,51 +39,6 @@ function noopAssetPanelAction() {}
 // 零参函数可安全赋给带参回调类型；避免为未用参数引入下划线约定。
 function noopLocalGroupChange(): void {}
 function noopLocalGroupChangeWithId(): void {}
-
-/** 素材面板标题行：面板名 + 上传入口。 */
-export function AssetPanelHeader({
-  uploadActionLabel,
-  onImport,
-  multiSelect = false,
-  onToggleMultiSelect,
-  referenceMode = false,
-}: {
-  readonly uploadActionLabel: string;
-  readonly onImport: () => void;
-  readonly multiSelect?: boolean;
-  readonly onToggleMultiSelect?: () => void;
-  readonly referenceMode?: boolean;
-}) {
-  return (
-    <div className="panel-title-row">
-      <div className="panel-title-row__identity">
-        <Icon name="stack-simple" aria-hidden="true" size="lg" />
-        <h2>素材库</h2>
-      </div>
-      <div className="panel-title-row__actions">
-        {!referenceMode ? <button
-          type="button"
-          className={`asset-multi-toggle${multiSelect ? " is-on" : ""}`}
-          aria-pressed={multiSelect}
-          aria-label={multiSelect ? "关闭多选素材" : "开启多选素材"}
-          data-tooltip="按点选顺序多选，再一次放到画布"
-          onClick={onToggleMultiSelect}
-        >
-          多选
-        </button> : null}
-        <button
-          type="button"
-          className="square-action"
-          aria-label={uploadActionLabel}
-          data-tooltip={uploadActionLabel}
-          onClick={onImport}
-        >
-          <Icon name="upload-simple" aria-hidden="true" size="lg" />
-        </button>
-      </div>
-    </div>
-  );
-}
 
 /** 云端素材库的断网提示条。 */
 export function AssetOfflineBanner({ source }: { readonly source: AssetLibrarySource }) {
@@ -188,7 +158,7 @@ export function AssetCloudControls({
   onOpenRealPersonDialog,
 }: {
   readonly providerId: string | null;
-  readonly availableProviders: readonly ProviderConnection[];
+  readonly availableProviders: readonly Pick<ProviderConnection, "id" | "displayName">[];
   readonly isOffline: boolean;
   readonly onProviderChange: (providerConnectionId: string) => void;
   readonly onOpenRealPersonDialog: () => void;
@@ -512,32 +482,29 @@ export function LocalAssetGroupsPicker({
   getKindCount,
   onKindChange,
 }: {
-  readonly kind: AssetKind;
+  readonly kind: AssetPanelKind;
   readonly getKindCount: (kind: AssetKind) => number | null;
-  readonly onKindChange: (kind: AssetKind) => void;
+  readonly onKindChange: (kind: AssetPanelKind) => void;
 }) {
+  const counts = MEDIA_KINDS.map(getKindCount);
+  const total = counts.some(value => value == null) ? null : counts.reduce<number>((sum, value) => sum + (value ?? 0), 0);
   return (
-    <div className="asset-tabs" role="tablist" aria-label="素材类型">
-      {(["image", "video", "audio"] as const).map((tabKind) => {
-        const kindCount = getKindCount(tabKind);
+    <div className="canvas-asset-library__types" role="group" aria-label="素材类型">
+      {ASSET_PANEL_KINDS.map(tabKind => {
+        const kindCount = tabKind === "all" ? total : getKindCount(tabKind);
+        const label = tabKind === "all" ? "全部" : ASSET_KIND_LABELS[tabKind];
         return (
           <button
             key={tabKind}
             type="button"
-            role="tab"
-            aria-label={
-              kindCount == null
-                ? ASSET_KIND_LABELS[tabKind]
-                : `${ASSET_KIND_LABELS[tabKind]} ${kindCount}`
-            }
-            aria-selected={kind === tabKind}
+            aria-label={kindCount == null ? label : `${label} ${kindCount}`}
+            aria-pressed={kind === tabKind}
             onClick={() => {
               onKindChange(tabKind);
             }}
           >
-            <AssetKindIcon kind={tabKind} />
-            <span className="asset-tab__label">{ASSET_KIND_LABELS[tabKind]}</span>
-            {kindCount != null ? <span>{kindCount}</span> : null}
+            <span>{label}</span>
+            {kindCount != null ? <small>{kindCount}</small> : null}
           </button>
         );
       })}
@@ -556,8 +523,10 @@ export function AssetSearchBar({
   resultSummary,
   onSearchChange,
   onRefreshCloud,
+  inputRef,
+  onClose,
 }: {
-  readonly kind: AssetKind;
+  readonly kind: AssetPanelKind;
   readonly source: AssetLibrarySource;
   readonly cloudCollection?: "library" | "object_storage";
   readonly providerId: string | null;
@@ -567,7 +536,10 @@ export function AssetSearchBar({
   readonly resultSummary: string;
   readonly onSearchChange: (value: string) => void;
   readonly onRefreshCloud: () => void;
+  readonly inputRef: React.Ref<HTMLInputElement>;
+  readonly onClose: () => void;
 }) {
+  const label = kind === "all" ? "搜索资产" : `搜索${ASSET_KIND_LABELS[kind]}素材`;
   return (
     <div className="asset-search-group">
       <label className="asset-search-label" htmlFor="asset-search-input">
@@ -575,16 +547,21 @@ export function AssetSearchBar({
       </label>
       <div className="asset-search">
         <Icon name="magnifying-glass" aria-hidden="true" size="md" />
-        <input
+        <ImeInput
+          ref={inputRef}
           id="asset-search-input"
           type="search"
-          aria-label={`搜索${ASSET_KIND_LABELS[kind]}素材`}
+          aria-label={label}
           aria-describedby="asset-search-status"
           aria-controls="asset-grid"
-          placeholder={`搜索${ASSET_KIND_LABELS[kind]}素材`}
+          placeholder={label}
           value={search}
-          onChange={(event) => {
-            onSearchChange(event.target.value);
+          onValueChange={onSearchChange}
+          onKeyDown={event => {
+            if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+            event.preventDefault();
+            event.stopPropagation();
+            onClose();
           }}
         />
         {source === "cloud" && (cloudCollection === "object_storage" || providerId != null) ? (
@@ -628,99 +605,40 @@ export function AssetSearchBar({
   );
 }
 
-/** 素材网格空态：按加载/错误/来源派生提示文案与操作按钮。 */
-export function AssetEmptyState({
-  source,
-  cloudCollection = "library",
-  loading,
-  libraryError,
-  hasProvider,
-  search,
-  uploadGroupName,
-  onClearSearch,
-  onImport,
-}: {
-  readonly source: AssetLibrarySource;
-  readonly cloudCollection?: "library" | "object_storage";
+/** 素材库读取状态与空态操作。 */
+function AssetEmptyState({ loading, libraryError, search, showUpload, uploadGroupName, view,
+  cloudWithoutProvider, defaultsBusy, onCreateDefaults, onClearSearch, onImport }: {
   readonly loading: boolean;
   readonly libraryError: boolean;
-  readonly hasProvider: boolean;
   readonly search: string;
-  /** 当前选中的云端分组名；非 null 时上传会直接归入该分组，空态里点明去向。 */
+  readonly showUpload: boolean;
   readonly uploadGroupName: string | null;
+  readonly view?: AssetLibraryView | undefined;
+  readonly cloudWithoutProvider: boolean;
+  readonly defaultsBusy: boolean;
+  readonly onCreateDefaults?: (() => void) | undefined;
   readonly onClearSearch: () => void;
   readonly onImport: () => void;
 }) {
-  const objectStorage = source === "cloud" && cloudCollection === "object_storage";
-  return (
-    <div className="asset-empty">
-      {loading ? (
-        <Icon name="circle-notch" aria-hidden="true" data-spin="true" size="2xl" />
-      ) : libraryError ? (
-        <Icon name="warning-circle" aria-hidden="true" size="2xl" />
-      ) : (
-        <Icon name="magnifying-glass" aria-hidden="true" size="2xl" />
-      )}
-      <strong>
-        {loading
-          ? source === "local"
-            ? "正在读取本地素材…"
-            : objectStorage
-              ? "正在读取对象存储素材…"
-              : "正在拉取云端素材…"
-          : libraryError
-            ? source === "local"
-              ? "本地素材库不可用"
-              : objectStorage
-                ? "对象存储素材不可用"
-                : "云端素材库不可用"
-            : "没有找到素材"}
-      </strong>
-      <span>
-        {loading
-          ? source === "local"
-            ? "正在读取本机保存的素材记录。"
-            : objectStorage
-              ? "正在读取对象存储中的素材记录。"
-              : "云端素材库正在同步，稍候即可看到最新素材。"
-          : libraryError
-            ? source === "local"
-              ? "无法读取本地素材库，详情见上方错误信息。"
-              : objectStorage
-                ? "无法读取对象存储素材，详情见上方错误信息。"
-                : "云端请求失败（可能是供应商故障或鉴权问题），详情见上方错误信息，稍后可点击「重新拉取」重试。"
-            : source === "cloud" && !objectStorage && isDesktopRuntime() && !hasProvider
-              ? "请先在全局设置中配置并启用供应商连接。"
-              : isDesktopRuntime()
-                ? source === "local"
-                  ? uploadGroupName != null
-                    ? `该分组还没有素材；从此处上传的素材会归入「${uploadGroupName}」。`
-                    : "素材会以 Base64 编码保存在本机，与对象存储独立。"
-                  : objectStorage
-                    ? "这里仅显示保存到对象存储的素材，不会导入云端素材库。"
-                    : uploadGroupName != null
-                      ? `该分组还没有素材；从此处上传的素材会归入「${uploadGroupName}」。`
-                      : "当前供应商令牌下没有素材。云端库按令牌隔离，自动更新或改原配置不会删数据；换令牌或换供应商会看到另一份库，请先核对后再重新上传。"
-                : "试试更短的名称，或切换素材类型。"}
-      </span>
-      {!loading && search ? (
-        <button type="button" onClick={onClearSearch}>
-          <Icon name="x" aria-hidden="true" size="sm" />
-          清除搜索
-        </button>
-      ) : null}
-      {!loading && isDesktopRuntime() && (source === "local" || objectStorage || hasProvider) ? (
-        <button type="button" onClick={onImport}>
-          <Icon name="upload-simple" aria-hidden="true" size="sm" />
-          {source === "local"
-            ? "上传到本地素材库"
-            : objectStorage
-              ? "上传到对象存储"
-              : "上传到云端素材库"}
-        </button>
-      ) : null}
+  if (loading) return <div className="asset-empty" role="status">
+    <Icon name="circle-notch" aria-hidden="true" data-spin="true" size="lg" />
+    <strong>正在读取素材…</strong>
+  </div>;
+  if (libraryError) return null;
+  return <div className="asset-empty">
+    <LibTVMediaIcon name={view ? "page-cross" : "panel-folder-empty"} size={view ? 32 : 28} />
+    <strong>{search ? "没有找到匹配的资产" : view === "uploads" ? "暂无上传的资源" : view === "saved" ? "当前暂无资产" : "暂无资产"}</strong>
+    {cloudWithoutProvider ? <span>请配置供应商连接，或切换到本地素材。</span> : null}
+    {uploadGroupName && !search ? <span>上传至「{uploadGroupName}」</span> : null}
+    <div className="canvas-asset-empty__actions">
+      {search ? <button type="button" onClick={onClearSearch}>清除搜索</button> : <>
+        {onCreateDefaults && <button type="button" data-primary disabled={defaultsBusy} onClick={onCreateDefaults}>
+          {defaultsBusy ? "正在创建…" : "创建默认资产分类"}
+        </button>}
+        {showUpload && <button type="button" onClick={onImport}>{view === "uploads" ? "上传" : "上传资产"}</button>}
+      </>}
     </div>
-  );
+  </div>;
 }
 
 /** 分页控件：有总数时显示「第 x/y 页 · 共 N 个」；云端搜索无过滤总数时只显示当前页。 */
@@ -838,6 +756,15 @@ export function AssetPagination({
  * 事件回调在 WorkspaceApp 侧组装（含刷新/翻页等副作用），这里只做展示与转发。
  */
 export function AssetPanel({
+  active,
+  onCloseDrawer,
+  canvasId,
+  projectOnly,
+  onScopeChange,
+  onOpenHistory,
+  onOpenSharedAssets,
+  onCreateDefaults,
+  defaultsBusy,
   uploadActionLabel,
   onImportLocalAssets,
   isOffline,
@@ -907,7 +834,20 @@ export function AssetPanel({
   canReferenceAsset,
   onPlacePickedAssets = noopAssetPanelAction,
   onClearPickedAssets = noopAssetPanelAction,
+  allVisiblePicked,
+  onToggleVisibleAssets,
+  onDownloadPickedAssets,
+  downloadBusy,
 }: {
+  readonly active: boolean;
+  readonly onCloseDrawer?: (() => void) | undefined;
+  readonly canvasId: string;
+  readonly projectOnly: boolean;
+  readonly onScopeChange: (projectOnly: boolean) => void;
+  readonly onOpenHistory: (id: string) => void;
+  readonly onOpenSharedAssets?: (() => void) | undefined;
+  readonly onCreateDefaults?: (() => void) | undefined;
+  readonly defaultsBusy: boolean;
   /** 上传按钮的 aria/tooltip 文案（按来源区分）。 */
   readonly uploadActionLabel: string;
   readonly onImportLocalAssets: () => void;
@@ -920,7 +860,7 @@ export function AssetPanel({
   readonly onSourceChange: (next: AssetLibrarySource) => void;
   readonly onCloudCollectionChange: (next: "library" | "object_storage") => void;
   readonly providerId: string | null;
-  readonly availableProviders: readonly ProviderConnection[];
+  readonly availableProviders: readonly Pick<ProviderConnection, "id" | "displayName">[];
   readonly onProviderChange: (providerConnectionId: string) => void;
   readonly onOpenRealPersonDialog: () => void;
   /** 当前来源的加载/库错误/上传错误状态。 */
@@ -955,13 +895,13 @@ export function AssetPanel({
   readonly onMovePickedLocalAssets?: (groupId: string | null) => void;
   readonly onDeletePickedLocalAssets?: () => void;
   readonly deletingPickedLocalAssets?: boolean;
-  readonly kind: AssetKind;
+  readonly kind: AssetPanelKind;
   /**
    * Tab 角标计数：浏览器=演示数据计数，本地=分页响应全库计数，
    * 云端=面板打开时扫一次全库的类型计数（null = 尚无计数，不显示角标）。
    */
   readonly getKindCount: (kind: AssetKind) => number | null;
-  readonly onKindChange: (kind: AssetKind) => void;
+  readonly onKindChange: (kind: AssetPanelKind) => void;
   readonly search: string;
   readonly onSearchChange: (value: string) => void;
   readonly searchPending: boolean;
@@ -990,272 +930,329 @@ export function AssetPanel({
   readonly canReferenceAsset?: ((asset: AssetItem) => boolean) | undefined;
   readonly onPlacePickedAssets?: () => void;
   readonly onClearPickedAssets?: () => void;
+  readonly allVisiblePicked: boolean;
+  readonly onToggleVisibleAssets: () => void;
+  readonly onDownloadPickedAssets?: (() => void) | undefined;
+  readonly downloadBusy: boolean;
 }) {
-  // 多选批量删除本地素材：与详情弹窗一致的两段式确认，4 秒内再点才真正删除。
+  const [requestedLibraryView, setLibraryView] = useState<AssetLibraryView | null>(null);
+  const referenceMode = canReferenceAsset != null;
+  const inlineLibrary = !!onCloseDrawer && !referenceMode && isDesktopRuntime();
+  const libraryView = active && inlineLibrary ? requestedLibraryView ?? "history" : requestedLibraryView;
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [popover, setPopover] = useState<"filter" | "views" | null>(null);
+  const [draftGroup, setDraftGroup] = useState<string | null>(null);
   const [confirmingBatchDelete, setConfirmingBatchDelete] = useState(false);
   const batchDeleteArmTimerRef = useRef<number | null>(null);
-  useEffect(() => {
-    return () => {
-      if (batchDeleteArmTimerRef.current != null) {
-        window.clearTimeout(batchDeleteArmTimerRef.current);
-      }
-    };
+  const searchInput = useRef<HTMLInputElement>(null);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const anchor = useRef<HTMLElement | null>(null);
+  const createButtonId = useId();
+  const popupId = useId();
+  const layer = useFloatingLayerAnchor<HTMLDivElement>({
+    open: active && popover != null, anchorRef: anchor, minWidth: 300, maxWidth: 300,
+    maxHeight: 380, gap: 10, preferAbove: false, fitContent: true,
+    align: popover === "views" && libraryView ? "end" : "start",
+  });
+  const desktop = isDesktopRuntime();
+  const canGroup = desktop && (source === "local" || (cloudCollection === "library" && providerId != null));
+  const canUpload = desktop && (source === "local" || cloudCollection === "object_storage" || providerId != null);
+  const onRetry = source === "local" ? onRetryLocal
+    : cloudCollection === "object_storage" ? onRetryObjectStorage : onRetryCloud;
+  const createGroup = source === "local" ? onCreateLocalGroup : onCreateGroup;
+  const selectedGroup = source === "local" ? selectedLocalGroupId : selectedGroupId;
+  useDismissOnOutside(popover != null, layer.ref, anchor, () => setPopover(null), layer.layerId);
+  useEscapeHandler({ canHandle: () => !anchor.current?.closest("[inert]"), handle: () => {
+    setPopover(null);
+    anchor.current?.focus({ preventScroll: true });
+  }, priority: 2 }, active && popover != null);
+
+  useLayoutEffect(() => {
+    if (popover) layer.ref.current?.focus({ preventScroll: true });
+  }, [popover, layer.ref]);
+
+  useEffect(() => () => {
+    if (batchDeleteArmTimerRef.current != null) window.clearTimeout(batchDeleteArmTimerRef.current);
   }, []);
-  const armBatchDelete = () => {
-    if (confirmingBatchDelete) return;
+
+  useEffect(() => {
+    if (active) return;
+    setPopover(null);
+    if (requestedLibraryView == null) return;
+    setLibraryView(null);
+    onScopeChange(true);
+  }, [active, requestedLibraryView, onScopeChange]);
+
+  function changeSearch(open: boolean) {
+    setSearchOpen(open);
+    if (!open) onSearchChange("");
+    window.requestAnimationFrame(() => (open ? searchInput : searchButton).current?.focus({ preventScroll: true }));
+  }
+
+  function selectLibraryView(next: AssetLibraryView) {
+    setPopover(null);
+    setSearchOpen(false);
+    if (search) onSearchChange("");
+    setLibraryView(next);
+    onScopeChange(next !== "saved");
+    onClearPickedAssets();
+  }
+
+  function closeLibrary() {
+    setPopover(null);
+    setLibraryView(null);
+    onScopeChange(true);
+    if (inlineLibrary) onCloseDrawer?.();
+  }
+
+  function deleteSelection() {
+    if (batchDeleteArmTimerRef.current != null) window.clearTimeout(batchDeleteArmTimerRef.current);
+    if (confirmingBatchDelete) {
+      setConfirmingBatchDelete(false);
+      onDeletePickedLocalAssets?.();
+      return;
+    }
     setConfirmingBatchDelete(true);
-    if (batchDeleteArmTimerRef.current != null) {
-      window.clearTimeout(batchDeleteArmTimerRef.current);
+    batchDeleteArmTimerRef.current = window.setTimeout(() => setConfirmingBatchDelete(false), 4_000);
+  }
+
+  function selectGroup(id: string | null) {
+    if (source === "local") onLocalGroupChange(id);
+    else if (providerId != null) onGroupChange(id, providerId);
+  }
+
+  const groupOptions = source === "local" ? localGroups : groups;
+  const groupNames = new Set(groupOptions.map(group => group.name));
+  const tags: readonly { readonly id: string | null; readonly name: string }[] = source === "local"
+    ? [...DEFAULT_CANVAS_ASSET_TAGS.map(name => ({ id: localGroups.find(group => group.name === name)?.id ?? null, name })),
+      ...localGroups.filter(group => !DEFAULT_CANVAS_ASSET_TAGS.some(name => name === group.name))]
+    : groupOptions;
+  const startPopover = (element: HTMLElement, next: "filter" | "views") => {
+    if (popover === next && anchor.current === element) {
+      setPopover(null);
+      return;
     }
-    batchDeleteArmTimerRef.current = window.setTimeout(
-      () => setConfirmingBatchDelete(false),
-      4_000,
-    );
+    anchor.current = element;
+    setDraftGroup(selectedGroup);
+    setPopover(next);
   };
-  const confirmBatchDelete = () => {
-    if (!confirmingBatchDelete) return;
-    if (batchDeleteArmTimerRef.current != null) {
-      window.clearTimeout(batchDeleteArmTimerRef.current);
-    }
+  const closePopover = () => {
+    setPopover(null);
+    anchor.current?.focus({ preventScroll: true });
+  };
+  const changeBatch = () => {
     setConfirmingBatchDelete(false);
-    onDeletePickedLocalAssets?.();
+    onToggleMultiSelect();
   };
-  return (
-    <section
-      id="asset-panel"
-      className="asset-panel"
-      aria-label="素材库"
-    >
-      <AssetPanelHeader
-        uploadActionLabel={uploadActionLabel}
-        multiSelect={multiSelect}
-        onToggleMultiSelect={onToggleMultiSelect}
-        referenceMode={canReferenceAsset != null}
-        onImport={() => {
-          onImportLocalAssets();
-        }}
-      />
-      {isDesktopRuntime() && isOffline && source === "cloud" ? (
-        <AssetOfflineBanner source={source} />
-      ) : null}
-      <AssetOriginSwitcher
-        source={source}
-        cloudCollection={cloudCollection}
-        pullingBucket={pullingBucket}
-        onPullBucket={onPullBucket}
-        assetsLoading={assetsLoading}
-        onSourceChange={onSourceChange}
-      />
-      {source === "cloud" && isDesktopRuntime() ? (
-        <AssetCloudCollectionSwitcher
-          collection={cloudCollection}
-          onChange={onCloudCollectionChange}
-        />
-      ) : null}
-      {source === "cloud" && cloudCollection === "library" ? (
-        <AssetCloudControls
-          providerId={providerId}
-          availableProviders={availableProviders}
-          isOffline={isOffline}
-          onProviderChange={onProviderChange}
-          onOpenRealPersonDialog={onOpenRealPersonDialog}
-        />
-      ) : null}
-      {assetsError ? (
-        <AssetPanelError
-          title={
-            libraryError
-              ? source === "local"
-                ? "本地素材库不可用"
-                : cloudCollection === "object_storage"
-                  ? "对象存储素材不可用"
-                  : "云端素材库不可用"
-              : "素材上传失败"
-          }
-          error={assetsError}
-          actionLabel={
-            libraryError
-              ? source === "local" || cloudCollection === "object_storage"
-                ? "重新读取"
-                : "重新拉取"
-              : undefined
-          }
-          onAction={
-            libraryError &&
-            (source === "local" || cloudCollection === "object_storage" || providerId != null)
-              ? source === "local"
-                ? onRetryLocal
-                : cloudCollection === "object_storage"
-                  ? onRetryObjectStorage
-                  : onRetryCloud
-              : undefined
-          }
-        />
-      ) : null}
-      {uploads.length > 0 ? (
-        <ul className="asset-uploads" aria-label="本地上传进度">
-          {uploads.map((entry) => (
-            <AssetUploadRow
-              key={entry.jobId}
-              entry={entry}
-              onDismiss={() => onDismissUpload(entry.jobId)}
-            />
-          ))}
-        </ul>
-      ) : null}
-      {source === "cloud" &&
-      cloudCollection === "library" &&
-      isDesktopRuntime() &&
-      providerId != null ? (
-        <AssetGroupsPicker
-          groups={groups}
-          selectedGroupId={selectedGroupId}
-          loading={groupsLoading}
-          error={groupsError}
-          providerConnectionId={providerId}
-          onGroupChange={onGroupChange}
-          onCreateGroup={onCreateGroup}
-          onDeleteGroup={onDeleteGroup}
-          onRetry={onRefreshGroups}
-        />
-      ) : null}
-      {source === "local" && isDesktopRuntime() ? (
-        <LocalAssetGroupsPicker
-          groups={localGroups}
-          selectedGroupId={selectedLocalGroupId}
-          loading={localGroupsLoading}
-          error={localGroupsError}
-          onGroupChange={onLocalGroupChange}
-          onCreateGroup={onCreateLocalGroup}
-          onDeleteGroup={onDeleteLocalGroup}
-          onRetry={onRefreshLocalGroups}
-        />
-      ) : null}
-      <AssetKindTabs kind={kind} getKindCount={getKindCount} onKindChange={onKindChange} />
-      <AssetSearchBar
-        kind={kind}
-        source={source}
-        cloudCollection={cloudCollection}
-        providerId={providerId}
-        search={search}
-        searchPending={searchPending}
-        resultSummary={resultSummary}
-        onSearchChange={onSearchChange}
-        onRefreshCloud={cloudCollection === "object_storage" ? onRetryObjectStorage : onRetryCloud}
-      />
-      {multiSelect && !canReferenceAsset ? (
-        <div className="asset-multi-select" role="region" aria-label="多选素材">
-          <span>
-            {pickedCount > 0
-              ? `已选 ${pickedCount} 个，顺序即生成输入顺序`
-              : "按顺序点选素材，再一次放到画布"}
-          </span>
-          {source === "local" && onMovePickedLocalAssets != null ? (
-            <label className="asset-multi-select__move">
-              <span className="sr-only">移动所选素材到分组</span>
-              <select
-                aria-label="移动所选素材到分组"
-                value=""
-                disabled={pickedCount === 0 || deletingPickedLocalAssets}
-                onChange={(event) => {
-                  const value = event.currentTarget.value;
-                  if (!value) return;
-                  // 动作型下拉：触发移动后立即复位占位项，避免停留在刚选的分组名上。
-                  event.currentTarget.value = "";
-                  setConfirmingBatchDelete(false);
-                  onMovePickedLocalAssets(value === LOCAL_ASSET_UNGROUPED_GROUP_ID ? null : value);
-                }}
-              >
-                <option value="">移动到分组…</option>
-                {localGroups.map((group) => (
-                  <option key={group.id} value={group.id}>
-                    {group.name}
-                  </option>
-                ))}
-                <option value={LOCAL_ASSET_UNGROUPED_GROUP_ID}>未分组</option>
-              </select>
-            </label>
-          ) : null}
-          <button
-            type="button"
-            className="is-primary"
-            disabled={pickedCount === 0}
-            onClick={onPlacePickedAssets}
-          >
-            放到画布
-          </button>
-          {source === "local" && onDeletePickedLocalAssets != null ? (
-            <button
-              type="button"
-              className={`asset-multi-select__delete${confirmingBatchDelete ? " is-armed" : ""}`}
-              aria-label={confirmingBatchDelete ? "确认删除所选素材" : "删除所选素材"}
-              disabled={pickedCount === 0 || deletingPickedLocalAssets}
-              onClick={confirmingBatchDelete ? confirmBatchDelete : armBatchDelete}
-            >
-              {confirmingBatchDelete ? "确认删除？" : "删除所选"}
-            </button>
-          ) : null}
-          <button type="button" disabled={pickedCount === 0} onClick={onClearPickedAssets}>
-            清空
-          </button>
-        </div>
-      ) : null}
-      <div id="asset-grid" className="asset-grid" aria-busy={assetsLoading || searchPending}>
-        {visibleAssets.length > 0 ? (
-          <AssetFlow
-            assets={visibleAssets}
-            multiSelect={multiSelect || canReferenceAsset != null}
-            canReferenceAsset={canReferenceAsset}
-            pickOrderByKey={pickOrderByKey}
-            onTogglePick={onTogglePickedAsset}
-            onPreview={onPreviewAsset}
-            onDropToCanvas={onDropAssetToCanvas}
-            onPreviewUnavailable={canReferenceAsset ? undefined : onPreviewUnavailable}
-          />
-        ) : (
-          <AssetEmptyState
-            source={source}
-            cloudCollection={cloudCollection}
-            loading={assetsLoading}
-            libraryError={libraryError}
-            hasProvider={providerId != null}
-            search={search}
-            uploadGroupName={uploadGroupName}
-            onClearSearch={() => {
-              onSearchChange("");
-            }}
-            onImport={() => {
-              onImportLocalAssets();
-            }}
-          />
-        )}
+  const makeOptions = [
+    ...(canGroup ? [{ value: "folder", label: "新建文件夹", icon: <LibTVMediaIcon name="panel-create-folder" size={20} /> }] : []),
+    { value: "upload", label: "上传资产", icon: <LibTVMediaIcon name="panel-create-upload" size={20} />, disabled: !canUpload },
+  ];
+  const toggleViews = (event: MouseEvent<HTMLButtonElement>) => startPopover(event.currentTarget, "views");
+  const toolbar = (wide: boolean) => <div className="canvas-asset-actions" data-wide={wide || undefined}>
+    {wide && libraryView === "uploads" ? <>
+      <button type="button" aria-label="视图管理" data-tooltip="视图管理" aria-expanded={popover === "views"}
+        aria-controls={popover === "views" ? popupId : undefined} onClick={toggleViews}>
+        <LibTVMediaIcon name="panel-view-settings" />
+      </button>
+      <button type="button" className="canvas-asset-actions__primary" disabled={!canUpload} onClick={onImportLocalAssets}>
+        <LibTVMediaIcon name="library-q4-upload" />上传
+      </button>
+    </> : <>
+    <button type="button" ref={(!libraryView || wide) ? searchButton : undefined} aria-label="搜索"
+      data-tooltip="搜索资产" aria-expanded={searchOpen} onClick={() => changeSearch(!searchOpen)}>
+      <LibTVMediaIcon name="icon-search" />
+    </button>
+    {!wide && !referenceMode ? <button type="button" aria-pressed={multiSelect} aria-label="批量操作"
+      data-tooltip="批量操作" onClick={changeBatch}>
+      <LibTVMediaIcon name="panel-batch" />
+    </button> : null}
+    {!wide ? <button type="button" aria-label="筛选" data-tooltip="筛选" aria-expanded={!libraryView && popover != null}
+      aria-controls={!libraryView && popover != null ? popupId : undefined}
+      onClick={event => startPopover(event.currentTarget, referenceMode ? "views" : "filter")}>
+      <LibTVMediaIcon name="list-filter" />
+    </button> : null}
+    <span className="canvas-asset-actions__space" />
+    <CanvasSelect id={wide ? createButtonId : undefined} ariaLabel="创建" title={uploadActionLabel} value=""
+      options={wide ? [...makeOptions, { value: "views", label: "视图管理", icon: <SlidersHorizontal size={15} aria-hidden /> },
+        ...(onOpenSharedAssets ? [{ value: "shared", label: "共享资产" }] : [])] : makeOptions}
+      menuClassName="canvas-panel-menu" menuWidth={140} menuAlign="end" menuGap={8} highlightOnPointerOpen={false}
+      disabled={!canGroup && !canUpload} className="canvas-asset-actions__create"
+      triggerValue={{ label: wide ? "新建" : "", icon: <LibTVMediaIcon name="panel-add" /> }} chevronIcon={false}
+      onChange={value => {
+        if (value === "folder") createGroup();
+        if (value === "upload") onImportLocalAssets();
+        if (value === "shared") onOpenSharedAssets?.();
+        if (value === "views") {
+          const element = document.getElementById(createButtonId);
+          if (element) startPopover(element, "views");
+        }
+      }} />
+    {!wide && !referenceMode && desktop ? <button type="button" aria-label="管理资产"
+      data-tooltip="打开完整资产库" onClick={() => { setSearchOpen(false); selectLibraryView("saved"); }}>
+      <LibTVMediaIcon name="character-asset-import" size={20} />管理
+    </button> : null}
+    </>}
+  </div>;
+
+  const viewOptions = <div className="canvas-asset-library__filters">
+    <AssetOriginSwitcher source={source} cloudCollection={cloudCollection} pullingBucket={pullingBucket}
+      onPullBucket={onPullBucket} assetsLoading={assetsLoading} onSourceChange={onSourceChange} />
+    {source === "cloud" && desktop ? <AssetCloudCollectionSwitcher collection={cloudCollection} onChange={onCloudCollectionChange} /> : null}
+    {source === "cloud" && cloudCollection === "library" ? <AssetCloudControls providerId={providerId}
+      availableProviders={availableProviders} isOffline={isOffline} onProviderChange={onProviderChange}
+      onOpenRealPersonDialog={onOpenRealPersonDialog} /> : null}
+    {source === "cloud" && cloudCollection === "library" && desktop && providerId != null ? (
+      <AssetGroupsPicker groups={groups} selectedGroupId={selectedGroupId} loading={groupsLoading} error={groupsError}
+        providerConnectionId={providerId} onGroupChange={onGroupChange} onCreateGroup={onCreateGroup}
+        onDeleteGroup={onDeleteGroup} onRetry={onRefreshGroups} />
+    ) : null}
+    {source === "local" && desktop ? (
+      <LocalAssetGroupsPicker groups={localGroups} selectedGroupId={selectedLocalGroupId} loading={localGroupsLoading}
+        error={localGroupsError} onGroupChange={onLocalGroupChange} onCreateGroup={onCreateLocalGroup}
+        onDeleteGroup={onDeleteLocalGroup} onRetry={onRefreshLocalGroups} />
+    ) : null}
+    {libraryView !== "uploads" && <AssetKindTabs kind={kind} getKindCount={getKindCount} onKindChange={onKindChange} />}
+    {libraryView && <div className="canvas-asset-library__view-actions">
+      <button type="button" onClick={() => { setPopover(null); changeSearch(true); }}>搜索资产</button>
+      {!referenceMode && <button type="button" aria-pressed={multiSelect} onClick={() => { closePopover(); changeBatch(); }}>批量操作</button>}
+      {onOpenSharedAssets && <button type="button" onClick={() => { setPopover(null); onOpenSharedAssets(); }}>共享资产</button>}
+    </div>}
+  </div>;
+
+  const popoverLabel = popover === "filter" ? "筛选" : "视图管理";
+  const popup = popover != null && anchor.current ? createPortal(
+    <FloatingLayerParentContext.Provider value={layer.layerId}>
+      <div ref={layer.ref} id={popupId} className="canvas-asset-filter-popover" role="dialog"
+        aria-label={popoverLabel} tabIndex={-1}>
+        <header>
+          <strong>{popoverLabel}</strong>
+          {popover === "filter" && <button type="button" data-reset disabled={draftGroup == null}
+            onClick={() => setDraftGroup(null)}><LibTVMediaIcon name="panel-refresh" />重置</button>}
+        </header>
+        {popover === "filter" ? <>
+          <div className="canvas-asset-filter-popover__tags">
+            <span>标签</span>
+            <div role="group" aria-label="标签">
+              {canGroup && <button type="button" className="canvas-asset-filter-popover__add-tag"
+                onClick={() => { closePopover(); createGroup(); }}>
+                <LibTVMediaIcon name="panel-add" />新建标签
+              </button>}
+              {tags.map(tag => <button type="button" key={tag.name} disabled={tag.id == null}
+                aria-pressed={tag.id != null && draftGroup === tag.id}
+                onClick={() => setDraftGroup(draftGroup === tag.id ? null : tag.id)}>{tag.name}</button>)}
+            </div>
+          </div>
+          <footer>
+            <button type="button" onClick={closePopover}>取消</button>
+            <button type="button" data-primary onClick={() => { selectGroup(draftGroup); closePopover(); }}>应用</button>
+          </footer>
+        </> : viewOptions}
       </div>
-      {isDesktopRuntime() &&
-      !assetsLoading &&
-      !libraryError &&
-      (source === "local"
-        ? localTotal > 0 || localPage > 1
-        : visibleAssets.length > 0 || cloudPage > 1) ? (
-        <AssetPagination
-          source={source}
-          localPage={localPage}
-          localTotalPages={localTotalPages}
-          localTotal={localTotal}
-          cloudPage={cloudPage}
-          cloudTotalPages={cloudTotalPages}
-          cloudTotal={cloudTotal}
-          cloudHasMore={cloudHasMore}
-          onLocalPageChange={onLocalPageChange}
-          onCloudPageChange={onCloudPageChange}
-        />
-      ) : null}
-      <p className="asset-panel__hint">
-        {canReferenceAsset
-          ? "点击素材添加到当前节点，再次点击可取消引用。"
-          : multiSelect
-          ? "点选顺序会记在素材上。放到画布后，用右下角框选把它们收成一组，再从组的端口连到生成节点。"
-          : "单击素材查看源媒体与完整信息；拖到画布创建节点，连线后可在提示词中 @ 引用。也可开启多选一次放入。"}
-      </p>
-    </section>
-  );
+    </FloatingLayerParentContext.Provider>,
+    anchor.current.closest(".canvas-asset-library") ?? document.body,
+  ) : null;
+
+  const content = (view?: AssetLibraryView) => <>
+    {searchOpen && (libraryView == null || view != null) && <AssetSearchBar kind={kind} source={source} cloudCollection={cloudCollection}
+      providerId={providerId} search={search} searchPending={searchPending} resultSummary={resultSummary}
+      onSearchChange={onSearchChange} onRefreshCloud={onRetry} inputRef={searchInput} onClose={() => changeSearch(false)} />}
+    {desktop && isOffline && source === "cloud" ? <AssetOfflineBanner source={source} /> : null}
+    {assetsError ? <AssetPanelError
+      title={libraryError ? "读取素材库失败" : "素材操作失败"} error={assetsError}
+      actionLabel={libraryError ? "重新读取" : undefined}
+      onAction={libraryError && (source === "local" || cloudCollection === "object_storage" || providerId != null) ? onRetry : undefined}
+    /> : null}
+    {uploads.length > 0 && <ul className="asset-uploads" aria-label="上传进度">
+      {uploads.map(entry => <AssetUploadRow key={entry.jobId} entry={entry} onDismiss={() => onDismissUpload(entry.jobId)} />)}
+    </ul>}
+    <div id={view ? undefined : "asset-grid"} className="asset-grid" aria-busy={assetsLoading || searchPending}>
+      {visibleAssets.length ? <AssetFlow assets={visibleAssets} multiSelect={multiSelect || referenceMode}
+        canReferenceAsset={canReferenceAsset} pickOrderByKey={pickOrderByKey} onTogglePick={onTogglePickedAsset}
+        onPreview={onPreviewAsset} onDropToCanvas={onDropAssetToCanvas}
+        onPreviewUnavailable={referenceMode ? undefined : onPreviewUnavailable} />
+        : <AssetEmptyState loading={assetsLoading || searchPending} libraryError={libraryError} search={search} view={view}
+          showUpload={canUpload} uploadGroupName={uploadGroupName}
+          cloudWithoutProvider={desktop && source === "cloud" && cloudCollection === "library" && providerId == null}
+          defaultsBusy={defaultsBusy}
+          onCreateDefaults={!view && source === "local" && !DEFAULT_CANVAS_ASSET_TAGS.every(tag => groupNames.has(tag)) && !localGroupsLoading && !localGroupsError
+            ? onCreateDefaults : undefined}
+          onClearSearch={() => onSearchChange("")} onImport={onImportLocalAssets} />}
+    </div>
+    {desktop && !assetsLoading && !libraryError &&
+      (source === "local" ? localTotal > 0 || localPage > 1 : visibleAssets.length > 0 || cloudPage > 1) ? (
+      <AssetPagination source={source} localPage={localPage} localTotalPages={localTotalPages} localTotal={localTotal}
+        cloudPage={cloudPage} cloudTotalPages={cloudTotalPages} cloudTotal={cloudTotal} cloudHasMore={cloudHasMore}
+        onLocalPageChange={onLocalPageChange} onCloudPageChange={onCloudPageChange} />
+    ) : null}
+    {multiSelect && !referenceMode && (libraryView == null || view != null) ? (
+      <div className="canvas-asset-batch" role="region" aria-label="批量操作">
+        <button type="button" aria-label="退出批量操作" data-plain onClick={changeBatch}><X size={14} aria-hidden /></button>
+        <label className="canvas-asset-batch__heading">
+          <input type="checkbox" aria-label="全选" checked={allVisiblePicked}
+            disabled={!visibleAssets.length || assetsLoading} onChange={onToggleVisibleAssets} />
+          <span>已选择 {pickedCount} 项</span>
+        </label>
+        <CanvasSelect ariaLabel="添加到" value="" className="canvas-asset-batch__place"
+          options={[{ value: "canvas", label: "添加到画布", icon: <SquarePlus size={14} aria-hidden /> }]}
+          menuClassName="canvas-panel-menu" menuWidth={140} menuGap={8} preferAbove highlightOnPointerOpen={false}
+          triggerValue={{ label: "", icon: <SquarePlus size={14} aria-hidden /> }}
+          chevronIcon={<LibTVMediaIcon name="panel-caret" size={12} />} disabled={!pickedCount}
+          onChange={() => {
+            onPlacePickedAssets();
+            if (view) closeLibrary();
+          }} />
+        {source === "local" && onMovePickedLocalAssets ? <CanvasSelect ariaLabel="移动到" value={NO_ASSET_DESTINATION}
+          options={[...localGroups.map(group => ({ value: group.id, label: group.name })),
+            { value: LOCAL_ASSET_UNGROUPED_GROUP_ID, label: "未分组" }]}
+          menuClassName="canvas-panel-menu" menuWidth={180} menuGap={4}
+          triggerValue={{ label: "", icon: <FolderInput size={14} aria-hidden /> }} chevronIcon={false}
+          disabled={!pickedCount || deletingPickedLocalAssets} onChange={value => {
+            setConfirmingBatchDelete(false);
+            onMovePickedLocalAssets(value === LOCAL_ASSET_UNGROUPED_GROUP_ID ? null : value);
+          }} /> : null}
+        {onDownloadPickedAssets ? <button type="button" aria-label={downloadBusy ? "下载中" : "下载"} data-tooltip="下载"
+          disabled={!pickedCount || downloadBusy || deletingPickedLocalAssets} onClick={onDownloadPickedAssets}>
+          <Download size={14} aria-hidden />
+        </button> : null}
+        {onDeletePickedLocalAssets && source === "local" ? <button type="button" data-danger
+          aria-label={confirmingBatchDelete ? "确认删除" : "删除"} data-tooltip={confirmingBatchDelete ? "再次点击确认删除" : "删除"}
+          disabled={!pickedCount || deletingPickedLocalAssets || downloadBusy} onClick={deleteSelection}>
+          {confirmingBatchDelete ? "确认" : <Trash2 size={14} aria-hidden />}
+        </button> : null}
+      </div>
+    ) : null}
+    {referenceMode ? <p className="asset-panel__hint">点击素材添加到当前节点，再次点击可取消引用。</p> : null}
+  </>;
+
+  if (!active) return null;
+  return <>
+    {!inlineLibrary ? <section id="asset-panel" className="asset-panel canvas-asset-panel" aria-label="项目素材">
+      {toolbar(false)}
+      {content()}
+    </section> : null}
+    {libraryView ? <CanvasAssetLibraryDialog view={libraryView} projectOnly={projectOnly} source={source} inline={inlineLibrary}
+      onViewChange={selectLibraryView} onScopeChange={onScopeChange} onClose={closeLibrary}
+      onSourceChange={next => { setPopover(null); onSourceChange(next); }}>
+      {libraryView === "history" ? <CanvasAssetHistory canvasId={projectOnly ? canvasId : null} onOpen={id => {
+        closeLibrary();
+        onOpenHistory(id);
+      }} /> : <section className="asset-panel canvas-asset-panel" data-library={libraryView} aria-label="素材库">
+        <div className="canvas-asset-library__toolbar">
+          {libraryView === "uploads" ? <AssetKindTabs kind={kind} getKindCount={getKindCount} onKindChange={onKindChange} />
+            : <div className="canvas-asset-library__tags" role="group" aria-label="资产分类">
+              <button type="button" aria-pressed={selectedGroup == null} onClick={() => selectGroup(null)}>全部</button>
+              {canGroup && tags.map(tag => <button type="button" key={tag.name} disabled={tag.id == null}
+                aria-pressed={tag.id != null && selectedGroup === tag.id} onClick={() => selectGroup(tag.id)}>{tag.name}</button>)}
+              {canGroup && <button type="button" className="canvas-asset-library__tag-add" onClick={createGroup}>
+                <LibTVMediaIcon name="panel-add" />新建标签
+              </button>}
+            </div>}
+          {toolbar(true)}
+        </div>
+        {content(libraryView)}
+      </section>}
+    </CanvasAssetLibraryDialog> : null}
+    {popup}
+  </>;
 }

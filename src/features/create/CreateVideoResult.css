@@ -1,0 +1,40 @@
+.create-video-result-status {
+  display: grid;
+  min-width: 0;
+  align-content: center;
+  justify-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-sm);
+  color: var(--color-create-text-soft);
+  text-align: center;
+}
+
+.create-video-result-status small {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--color-create-text-mute);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.create-video-result-status__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-xs);
+}
+
+.create-video-result-status button {
+  min-height: var(--space-xl);
+  padding-inline: var(--space-xs);
+  border: 0;
+  border-radius: var(--radius-create-control);
+  background: var(--color-create-block);
+  color: var(--color-create-text);
+  font: inherit;
+}
+
+.create-video-result-status button:hover { background: var(--color-create-block-hover); }
+.create-record__cell > .create-video-result-status { position: absolute; inset: 0; }

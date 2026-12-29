@@ -24,7 +24,7 @@ export function CanvasDirectorNode({ nodeKey, selected, running, error, onOpen, 
     const stage = el?.closest(".canvas-stage");
     if (!selected || !el || !stage) return;
     const viewport = el.closest(".react-flow__viewport");
-    const dock = stage.querySelector(".canvas-bottom-dock-row");
+    const dock = stage.querySelector(".canvas-viewport-dock");
     const place = () => {
       const anchor = el.parentElement?.getBoundingClientRect();
       if (!anchor) return;

@@ -1,0 +1,132 @@
+.canvas-license-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  max-height: 100vh;
+  overflow: auto;
+  background: var(--color-surface-1);
+  color: var(--color-ink);
+}
+
+.canvas-license-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 1rem 2rem;
+  padding: 1.5rem;
+  border-bottom: 1px solid var(--color-rule);
+}
+
+.canvas-license-header h1,
+.canvas-license-library h2,
+.canvas-license-library h3,
+.canvas-license-library h4 {
+  margin: 0;
+}
+
+.canvas-license-header p {
+  margin: .4rem 0 0;
+}
+
+.canvas-license-form,
+.canvas-license-preview-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: .5rem;
+}
+
+.canvas-license-form label {
+  display: grid;
+  gap: .35rem;
+}
+
+.canvas-license-shell button,
+.canvas-license-form input {
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-2);
+  color: inherit;
+  min-height: 2.25rem;
+  padding: .35rem .7rem;
+}
+
+.canvas-license-shell button:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+.canvas-license-shell button:focus-visible,
+.canvas-license-form input:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+
+.canvas-license-shell .canvas-license-primary,
+.canvas-license-library button[aria-pressed="true"] {
+  background: var(--color-ink);
+  color: var(--color-surface-1);
+}
+
+.canvas-license-error {
+  flex-basis: 100%;
+  color: var(--color-error);
+}
+
+.canvas-license-library {
+  display: grid;
+  grid-template-columns: minmax(9rem, 15rem) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+
+.canvas-license-library > aside,
+.canvas-license-preview {
+  padding: 1rem;
+  overflow: auto;
+}
+
+.canvas-license-library > aside {
+  border-right: 1px solid var(--color-rule);
+}
+
+.canvas-license-library > aside button {
+  display: block;
+  width: 100%;
+  margin-top: .5rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.canvas-license-preview-heading {
+  justify-content: space-between;
+  margin-bottom: .75rem;
+}
+
+.canvas-license-graph {
+  height: clamp(14rem, 48vh, 36rem);
+  border: 1px solid var(--color-rule);
+}
+
+.canvas-license-graph .react-flow__handle {
+  opacity: 0;
+}
+
+.canvas-license-node {
+  display: grid;
+  justify-items: start;
+  gap: .5rem;
+  padding: .8rem 0;
+}
+
+.canvas-license-node p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.canvas-license-node img,
+.canvas-license-node video {
+  max-width: 100%;
+  max-height: 26rem;
+}

@@ -1,22 +1,22 @@
 /*
- * 生成页的资产库抽屉（对应即梦右侧 320px 的「资产库」面板）。
+ * 生成页的资产库抽屉（对应原站右侧 320px 的「资产库」面板）。
  *
  * 实测规格：宽 320px、底色 #1a1a1a、与页面等高；
  * 顶部是「全部资产」胶囊（高 36px、圆角 8px、底色 rgba(255,255,255,.08)、
  * 13px/22 字重 500、内边距 0 10px）与一枚 36×36 圆角 8px 的关闭按钮；
- * 那枚胶囊在即梦里是**筛选控件**（不是装饰），本项目里对应「分类 = 全部」，
+ * 那枚胶囊在原站里是**筛选控件**（不是装饰），本项目里对应「分类 = 全部」，
  * 点它回到全部素材并把分组复位到「全部分组」；
  * 下面是搜索行（28px 高控件）、分类页签（13px/22、内边距 9.5px 8px、圆角 8px，
  * 选中态白字并带下划线）、来源页签「我的 / 官方」（12px/20、内边距 8px 16px、
  * 圆角 8px、选中态底色 rgba(255,255,255,.08)）；
  * 最后是 4 列 64×64 缩略图网格，缩略图下带素材名。
  *
- * 数据不是即梦的资产服务，而是**本项目的素材库**：本机 Base64 素材库与
+ * 数据不是原站的资产服务，而是**本项目的素材库**：本机 Base64 素材库与
  * 已接入供应商的云端素材库（见 useCreateAssets）。分类页签只留本项目真有的
- * 三种媒体——即梦还有「文档」「主体」，本项目没有对应物，不做点不动的页签。
+ * 三种媒体——原站还有「文档」「主体」，本项目没有对应物，不做点不动的页签。
  *
- * ── 素材卡的更多菜单（即梦资产页实测 2026-10-22）─────────────────────
- * 即梦资产页的素材卡右键弹出的菜单是七项：下载 / 收藏 / 用作参考视频 /
+ * ── 素材卡的更多菜单（原站资产页实测 2026-10-22）─────────────────────
+ * 原站资产页的素材卡右键弹出的菜单是七项：下载 / 收藏 / 用作参考视频 /
  * 创建主体 / 发布 / 删除 / 举报。原作是**右键**触发的，本项目照做：
  * 右键素材卡开菜单，另外在浏览态给每格加一枚 hover 才显形的「⋯」，
  * 免得用户根本不知道可以右键。
@@ -27,6 +27,7 @@ import { CanvasSelect } from "../../components/CanvasSelect";
 import { ErrorAlert } from "../../components/ErrorAlert";
 import { Icon } from "../../components/Icon";
 import { useEscapeHandler } from "../../components/escapeArbiter";
+import { backendErrorMessage } from "../../lib/backend";
 import { toMediaProxyUrl } from "../../lib/mediaProxy";
 import { toast } from "../../lib/toast";
 import type { AssetItem } from "../workspace/workspaceModel";
@@ -39,12 +40,16 @@ import {
 import {
   CREATE_ASSET_CATEGORIES,
   CREATE_ASSET_SOURCES,
+  referenceFromAsset,
   type CreateAssetCategoryId,
   type CreateAssetSource,
 } from "./createPageModel";
+import { downloadCreateAsset, useCreateAssetUpload } from "./createAssetActions";
+import { CreateReferenceImage } from "./CreateReferenceImage";
 import { JimengIcon } from "./JimengIcon";
+import { assetArchiveKey as assetIdentity, toggleArchiveId, updateCreateArchive, useCreateArchive } from "./createArchive";
 import { useCreateFloatingLayerAnchor, useDismissOnOutside } from "./useFloatingLayerAnchor";
-import type { CreateAssetGroup } from "./useCreateAssets";
+import type { CreateAssetGroup, CreateCloudAssetProvider } from "./useCreateAssets";
 import "./CreateAssetDrawer.css";
 
 export interface CreateAssetDrawerProps {
@@ -54,6 +59,9 @@ export interface CreateAssetDrawerProps {
   readonly loading: boolean;
   readonly error: unknown;
   readonly total: number;
+  readonly page: number;
+  readonly hasMore: boolean;
+  readonly onPageChange: (page: number) => void;
   readonly source: CreateAssetSource;
   readonly onSourceChange: (source: CreateAssetSource) => void;
   readonly category: CreateAssetCategoryId;
@@ -65,23 +73,29 @@ export interface CreateAssetDrawerProps {
   readonly onGroupIdChange: (groupId: string | null) => void;
   /** 云端素材库是否有可用的供应商连接。 */
   readonly cloudAvailable: boolean;
+  readonly cloudProvider: CreateCloudAssetProvider | null;
+  readonly cloudProviders: readonly CreateCloudAssetProvider[];
+  readonly onCloudProviderChange: (id: string) => void;
+  readonly onUploadComplete: () => void;
+  readonly onOpenSubjects?: (() => void) | undefined;
+  readonly onCreateSubject?: ((asset: AssetItem) => void) | undefined;
   /** 正在挑参考素材（从浮坞的「参考内容」打开）还是只是浏览。 */
   readonly picking: boolean;
   /** 已选中的素材 ID；只读。 */
   readonly pickedIds: readonly string[];
   readonly onPick: (asset: AssetItem) => void;
   readonly onConfirmPick: () => void;
+  readonly confirmLabel?: string | undefined;
   /**
-   * 把素材直接作为参考素材送进浮坞（即梦资产卡菜单里的「用作参考视频/图」）。
-   *
-   * 本项目真能做的只有这一项：下载、收藏、创建主体、发布、删除、举报
-   * 都没有后端能力，按项目约定保留入口并明确说明。
+   * 把素材直接作为参考素材送进浮坞（原站资产卡菜单里的「用作参考视频/图」）。
    */
   readonly onUseAsReference?: ((asset: AssetItem) => void) | undefined;
 }
 
 /** 素材缩略图地址：云端走媒体代理续签，本机素材保持原生协议地址。 */
 function thumbSrc(asset: AssetItem): string | null {
+  if (asset.kind === "audio") return null;
+  if (asset.kind === "video") return asset.coverUrl ? toMediaProxyUrl(asset.coverUrl) : null;
   if (!asset.previewUrl) return null;
   return toMediaProxyUrl(asset.previewUrl, { assetId: asset.id });
 }
@@ -135,9 +149,9 @@ function moveDragGhost(ghost: HTMLElement, clientX: number, clientY: number): vo
 }
 
 /**
- * 素材卡的更多菜单（即梦资产页实测 2026-10-22）。
+ * 素材卡的更多菜单（原站资产页实测 2026-10-22）。
  *
- * 七项，顺序与即梦一致：下载 / 收藏 / 用作参考视频 / 创建主体 / 发布 / 删除 / 举报。
+ * 七项，顺序与原站一致：下载 / 收藏 / 用作参考视频 / 创建主体 / 发布 / 删除 / 举报。
  * 菜单项 36px 高、内边距 9px 12px、圆角 8px，左侧一枚 1em 图标，文字 13px/24。
  *
  * 本项目只有「用作参考视频/图」是真的能做的，其余六项按项目约定保留入口，
@@ -149,13 +163,20 @@ function AssetMenu({
   anchorRef,
   onClose,
   onUseAsReference,
+  onCreateSubject,
+  canRemove,
 }: {
   readonly asset: AssetItem;
   readonly open: boolean;
   readonly anchorRef: React.RefObject<HTMLElement | null>;
   readonly onClose: () => void;
   readonly onUseAsReference?: ((asset: AssetItem) => void) | undefined;
+  readonly onCreateSubject?: ((asset: AssetItem) => void) | undefined;
+  readonly canRemove: boolean;
 }) {
+  const { archive } = useCreateArchive();
+  const identity = assetIdentity(asset);
+  const favorite = archive.favoriteAssets.includes(identity);
   const { ref: menuRef, layerId } = useCreateFloatingLayerAnchor<HTMLDivElement>({
     open,
     anchorRef,
@@ -195,7 +216,7 @@ function AssetMenu({
         className="create-assets-menu__item"
         onClick={() => {
           onClose();
-          toast("下载后端暂未接入。");
+          void downloadCreateAsset(asset).catch(error => toast.error("无法下载素材", { description: backendErrorMessage(error) }));
         }}
       >
         <JimengIcon name="recordDownload" />
@@ -206,11 +227,13 @@ function AssetMenu({
         className="create-assets-menu__item"
         onClick={() => {
           onClose();
-          toast("收藏后端暂未接入。");
+          void updateCreateArchive(previous => ({
+            ...previous, favoriteAssets: toggleArchiveId(previous.favoriteAssets, identity),
+          })).catch(() => undefined);
         }}
       >
         <JimengIcon name="recordFavorite" />
-        <span className="create-assets-menu__label">收藏</span>
+        <span className="create-assets-menu__label">{favorite ? "取消收藏" : "收藏"}</span>
       </button>
       <button
         type="button"
@@ -231,9 +254,10 @@ function AssetMenu({
       <button
         type="button"
         className="create-assets-menu__item"
+        disabled={!onCreateSubject || asset.kind !== "image"}
         onClick={() => {
           onClose();
-          toast("主体体系后端暂未接入。");
+          onCreateSubject?.(asset);
         }}
       >
         <JimengIcon name="assetCreateSubject" />
@@ -242,10 +266,8 @@ function AssetMenu({
       <button
         type="button"
         className="create-assets-menu__item"
-        onClick={() => {
-          onClose();
-          toast("发布后端暂未接入。");
-        }}
+        disabled
+        data-tooltip="需要社区服务"
       >
         <JimengIcon name="assetPublish" />
         <span className="create-assets-menu__label">发布</span>
@@ -253,9 +275,12 @@ function AssetMenu({
       <button
         type="button"
         className="create-assets-menu__item"
+        disabled={!canRemove}
         onClick={() => {
           onClose();
-          toast("删除后端暂未接入。");
+          void updateCreateArchive(previous => previous.removedAssets.includes(identity) ? previous : ({
+            ...previous, removedAssets: [...previous.removedAssets, identity],
+          })).catch(() => undefined);
         }}
       >
         <JimengIcon name="assetTrash" />
@@ -264,10 +289,8 @@ function AssetMenu({
       <button
         type="button"
         className="create-assets-menu__item"
-        onClick={() => {
-          onClose();
-          toast("举报后端暂未接入。");
-        }}
+        disabled
+        data-tooltip="需要社区服务"
       >
         <JimengIcon name="assetReport" />
         <span className="create-assets-menu__label">举报</span>
@@ -286,6 +309,8 @@ function AssetTile({
   onMenuToggle,
   onMenuClose,
   onUseAsReference,
+  onCreateSubject,
+  canRemove,
   onPointerDown,
 }: {
   readonly asset: AssetItem;
@@ -297,6 +322,8 @@ function AssetTile({
   readonly onMenuToggle: (asset: AssetItem) => void;
   readonly onMenuClose: () => void;
   readonly onUseAsReference?: ((asset: AssetItem) => void) | undefined;
+  readonly onCreateSubject?: ((asset: AssetItem) => void) | undefined;
+  readonly canRemove: boolean;
   /** 按下：交给抽屉统一处理拖拽手势（一页 60 张卡不各挂一套监听）。 */
   readonly onPointerDown: (
     asset: AssetItem,
@@ -309,7 +336,7 @@ function AssetTile({
     <div
       className="create-assets__tile-wrap"
       onContextMenu={(event) => {
-        /* 即梦资产页的素材菜单是右键触发的，这里照做。 */
+        /* 原站资产页的素材菜单是右键触发的，这里照做。 */
         event.preventDefault();
         onMenuToggle(asset);
       }}
@@ -324,10 +351,10 @@ function AssetTile({
         title={asset.name}
       >
         <span className="create-assets__thumb">
-          {src ? (
+          {asset.kind === "image" ? <CreateReferenceImage reference={referenceFromAsset(asset)} /> : src ? (
             <img src={src} alt="" loading="lazy" draggable={false} />
           ) : (
-            <Icon name="image-square" size="sm" aria-hidden="true" />
+            <Icon name={asset.kind === "video" ? "video-camera" : "music-notes"} size="sm" aria-hidden="true" />
           )}
           {order !== null ? <span className="create-assets__order">{order}</span> : null}
         </span>
@@ -354,6 +381,8 @@ function AssetTile({
           anchorRef={triggerRef}
           onClose={onMenuClose}
           onUseAsReference={onUseAsReference}
+          onCreateSubject={onCreateSubject}
+          canRemove={canRemove}
         />
       ) : null}
     </div>
@@ -367,6 +396,9 @@ export function CreateAssetDrawer({
   loading,
   error,
   total,
+  page,
+  hasMore,
+  onPageChange,
   source,
   onSourceChange,
   category,
@@ -377,12 +409,36 @@ export function CreateAssetDrawer({
   groupId,
   onGroupIdChange,
   cloudAvailable,
+  cloudProvider,
+  cloudProviders,
+  onCloudProviderChange,
+  onUploadComplete,
+  onOpenSubjects,
+  onCreateSubject,
   picking,
   pickedIds,
   onPick,
   onConfirmPick,
+  confirmLabel = "添加为参考",
   onUseAsReference,
 }: CreateAssetDrawerProps) {
+  const { archive, error: archiveError } = useCreateArchive();
+  const [libraryView, setLibraryView] = useState<"all" | "favorite" | "removed">("all");
+  const view = picking ? "all" : libraryView;
+  const listedAssets = assets.filter(asset => {
+    const id = assetIdentity(asset);
+    const removed = archive.removedAssets.includes(id);
+    return view === "removed" ? removed : !removed && (view === "all" || archive.favoriteAssets.includes(id));
+  });
+  const { uploadState, importLocalFiles, uploadCloudFile } = useCreateAssetUpload();
+  function uploadAssets() {
+    if (source === "local") {
+      void importLocalFiles(category, groupId, onUploadComplete);
+    } else if (cloudProvider) {
+      void uploadCloudFile(cloudProvider.id, category, groupId, onUploadComplete);
+    }
+  }
+
   const orderById = useMemo(() => {
     const map = new Map<string, number>();
     pickedIds.forEach((id, index) => map.set(id, index + 1));
@@ -390,8 +446,8 @@ export function CreateAssetDrawer({
   }, [pickedIds]);
 
   const groupOptions = useMemo(
-    () => [{ id: null, name: "全部分组", count: null }, ...groups],
-    [groups],
+    () => [{ id: null, name: source === "cloud" ? "供应商默认范围" : "全部分组", count: null }, ...groups],
+    [groups, source],
   );
 
   /*
@@ -568,7 +624,7 @@ export function CreateAssetDrawer({
       <div className="create-assets__header">
         <div className="create-assets__tabs">
           {/*
-           * 即梦这枚「全部资产」是一枚**筛选控件**，不是装饰。
+           * 原站这枚「全部资产」是一枚**筛选控件**，不是装饰。
            * 本项目里它对应「分类 = 全部」：点它回到全部素材，分组也一并回到
            * 「全部分组」——否则会停在某个分组上，用户看着像「点了没反应」。
            * 外观见 CreateAssetDrawer.css。
@@ -588,6 +644,15 @@ export function CreateAssetDrawer({
             全部资产
           </button>
         </div>
+        <button
+          type="button"
+          className="create-assets__upload"
+          disabled={uploadState?.busy || (source === "cloud" && cloudProvider === null)}
+          onClick={uploadAssets}
+        >
+          <Icon name="plus" size="sm" aria-hidden="true" />
+          {source === "local" ? "导入素材" : "上传素材"}
+        </button>
         <button
           type="button"
           className="create-assets__close"
@@ -653,29 +718,51 @@ export function CreateAssetDrawer({
               title={disabled ? "没有可用于云端素材库的供应商连接" : undefined}
               onClick={() => onSourceChange(item.id)}
             >
-              {item.label}
+              {item.id === "cloud" ? "云端" : item.label}
             </button>
           );
         })}
       </div>
 
+      {!picking && <div className="create-assets__sources" role="group" aria-label="资产管理">
+        <button type="button" className="create-assets__source" aria-pressed={view === "favorite"}
+          onClick={() => setLibraryView(view === "favorite" ? "all" : "favorite")}>收藏</button>
+        <button type="button" className="create-assets__source" aria-pressed={view === "removed"}
+          onClick={() => setLibraryView(view === "removed" ? "all" : "removed")}>已移除</button>
+        {onOpenSubjects && <button type="button" className="create-assets__source" onClick={onOpenSubjects}>主体</button>}
+      </div>}
+
+      {source === "cloud" && cloudProvider ? <div className="create-assets__search-row">
+        <CanvasSelect className="create-assets__group" ariaLabel="云端素材库连接"
+          value={cloudProvider.id} options={cloudProviders.map(provider => ({ value: provider.id, label: provider.displayName }))}
+          onChange={onCloudProviderChange} />
+      </div> : null}
+      {uploadState ? (
+        <p className="create-assets__upload-status" role={uploadState.error ? "alert" : "status"}>{uploadState.message}</p>
+      ) : null}
+
       <div className="create-assets__body">
-        {error ? (
+        {archiveError != null && <ErrorAlert error={archiveError} label="无法读写本机素材状态" />}
+        {error != null ? (
           <ErrorAlert error={error} hint="检查素材库连接后重试，或切换到另一来源。" />
-        ) : null}
-        {loading ? (
+        ) : loading ? (
           <div className="create-assets__grid" aria-hidden="true">
             {Array.from({ length: 12 }, (_, index) => (
               <div key={index} className="create-assets__tile create-assets__tile--skeleton" />
             ))}
           </div>
-        ) : assets.length === 0 ? (
+        ) : listedAssets.length === 0 ? (
           <div className="create-assets__empty">暂无相关资产</div>
+        ) : view === "removed" ? (
+          <div className="create-assets__sources">{listedAssets.map(asset => <button type="button" key={assetIdentity(asset)}
+            className="create-assets__source" onClick={() => void updateCreateArchive(previous => ({
+              ...previous, removedAssets: previous.removedAssets.filter(id => id !== assetIdentity(asset)),
+            })).catch(() => undefined)}>恢复 {asset.name}</button>)}</div>
         ) : (
           <div className="create-assets__grid">
-            {assets.map((asset) => (
+            {listedAssets.map((asset) => (
               <AssetTile
-                key={asset.id}
+                key={assetIdentity(asset)}
                 asset={asset}
                 order={orderById.get(asset.id) ?? null}
                 menuOpen={menu?.asset.id === asset.id}
@@ -684,14 +771,24 @@ export function CreateAssetDrawer({
                 onMenuToggle={toggleMenu}
                 onMenuClose={closeMenu}
                 onUseAsReference={onUseAsReference}
+                onCreateSubject={picking ? undefined : onCreateSubject}
+                canRemove={!picking}
                 onPointerDown={onTilePointerDown}
               />
             ))}
           </div>
         )}
-        {!loading && assets.length > 0 ? (
-          <div className="create-assets__count">共 {total} 个素材</div>
+        {!loading && listedAssets.length > 0 ? (
+          <div className="create-assets__count">{source === "local" && view === "all"
+            ? `共 ${total} 个素材` : `本页 ${listedAssets.length} 个素材`}</div>
         ) : null}
+        {(page > 1 || hasMore) && <div className="create-assets__sources" aria-label="素材分页">
+          <button type="button" className="create-assets__source" disabled={page === 1}
+            onClick={() => onPageChange(page - 1)}>上一页</button>
+          <span className="create-assets__count">第 {page} 页</span>
+          <button type="button" className="create-assets__source" disabled={!hasMore}
+            onClick={() => onPageChange(page + 1)}>下一页</button>
+        </div>}
       </div>
 
       {picking ? (
@@ -703,7 +800,7 @@ export function CreateAssetDrawer({
             disabled={pickedIds.length === 0}
             onClick={onConfirmPick}
           >
-            添加为参考
+            {confirmLabel}
           </button>
         </div>
       ) : null}

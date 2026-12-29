@@ -3,13 +3,13 @@ import { mkdir, remove, writeFile } from "@tauri-apps/plugin-fs";
 import { localBase64AssetClient } from "../../lib/backend";
 import type { DirectorMediaCapture } from "./CanvasDirectorEditor";
 
-export async function importDirectorMedia(media: readonly DirectorMediaCapture[], signal: AbortSignal) {
+export async function importCanvasMediaCaptures(media: readonly DirectorMediaCapture[], signal: AbortSignal) {
   const directory = await join(await appDataDir(), "canvas-derived-images");
   await mkdir(directory, { recursive: true });
   const records = [];
   for (const capture of media) {
     signal.throwIfAborted();
-    if (!capture.blob.size) throw new Error("导演台导出的文件为空。");
+    if (!capture.blob.size) throw new Error("导入的媒体文件为空。");
     const extension = capture.kind === "image" ? ".png" : ".webm";
     const path = await join(directory, crypto.randomUUID() + extension);
     try {

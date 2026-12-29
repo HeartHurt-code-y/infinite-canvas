@@ -35,6 +35,8 @@ export interface CreateModelSelectProps {
    */
   readonly model: CreateModelOption | null;
   readonly onModelChange: (model: CreateModelOption) => void;
+  /** Require an explicit platform choice when the saved binding is unavailable. */
+  readonly fallbackToFirstPlatform?: boolean;
   /** 平台下拉的浮层宽度。 */
   readonly platformPopoverWidth?: number;
   /** 模型下拉的浮层宽度。 */
@@ -51,6 +53,7 @@ export function CreateModelSelect({
   models,
   model,
   onModelChange,
+  fallbackToFirstPlatform = true,
   platformPopoverWidth = 240,
   modelPopoverWidth = 320,
   platformClassName,
@@ -65,8 +68,8 @@ export function CreateModelSelect({
       const matched = groups.find((group) => group.id === platformId);
       if (matched) return matched;
     }
-    return groups[0] ?? null;
-  }, [groups, model?.providerConnectionId]);
+    return fallbackToFirstPlatform ? groups[0] ?? null : null;
+  }, [groups, model?.providerConnectionId, fallbackToFirstPlatform]);
 
   const platformOptions = useMemo(
     () =>
@@ -113,7 +116,7 @@ export function CreateModelSelect({
       <CreateSelect
         ariaLabel="平台"
         title="平台"
-        value={activeGroup?.id ?? null}
+        value={activeGroup?.id ?? ""}
         options={platformOptions}
         popoverWidth={platformPopoverWidth}
         /* 陈旧 id（平台已从目录里消失）时显示占位文案，不显示裸 id。 */

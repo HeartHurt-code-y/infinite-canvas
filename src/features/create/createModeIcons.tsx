@@ -1,20 +1,20 @@
 /*
  * 创作类型的图标集。
  *
- * 这些路径来自即梦创作页「创作类型」下拉的选项图标（24×24 viewBox，
- * 实测自线上计算样式与 DOM）。选型逻辑与即梦一致：每个创作类型配一枚
+ * 这些路径来自原站创作页「创作类型」下拉的选项图标（24×24 viewBox，
+ * 实测自线上计算样式与 DOM）。选型逻辑与原站一致：每个创作类型配一枚
  * 专属图标，而不是所有类型共用一个通用图标——下拉里全是同一个符号时，
  * 用户只能靠文字区分。
  *
  * 本项目自己的 `src/components/Icon.tsx` 是全局图标层（Phosphor 单一来源）。
- * 这里刻意另起一份：即梦的图标是 24 格、异形路径，与 Phosphor 的 256 格
+ * 这里刻意另起一份：原站的图标是 24 格、异形路径，与 Phosphor 的 256 格
  * 描边风格混排会出现粗细不一致。创作台只需要四枚固定图标，单独成文件
  * 比往全局图标层塞例外更干净。要换成项目自有图标，删掉这里的路径、
  * 改用 `<Icon name="…" />` 即可。
  */
 import { Icon } from "../../components/Icon";
 
-/** 即梦的 24 格路径，`fill="currentColor"`，因此颜色随文字色走。 */
+/** 原站的 24 格路径，`fill="currentColor"`，因此颜色随文字色走。 */
 const MODE_PATHS: Readonly<Record<string, readonly string[]>> = {
   /*
    * 以下四枚取自 Agent 模式（`?type=agentic`）「创作类型」下拉的实测 DOM，
@@ -47,7 +47,7 @@ const MODE_PATHS: Readonly<Record<string, readonly string[]>> = {
 /**
  * 创作类型 id → 路径键。
  *
- * 即梦把「音频生成」也放进同一个下拉，而路径集合里那枚键叫 `audio`；
+ * 原站把「音频生成」也放进同一个下拉，而路径集合里那枚键叫 `audio`；
  * 本项目的创作类型 id 叫 `speech`（对应后端的 speech_generation）。
  * 这里做一层别名，避免为了对齐 id 去复制一份路径。
  */
@@ -66,13 +66,13 @@ export interface CreateModeIconProps {
 /**
  * 创作类型图标。
  *
- * 即梦的图标是「实心填充 + currentColor」，因此颜色完全跟随所在文字色
+ * 原站的图标是「实心填充 + currentColor」，因此颜色完全跟随所在文字色
  * （创作类型是品牌蓝，模型名是白色）。这里保持同样语义。
  */
 export function CreateModeIcon({ mode, size = 16, className }: CreateModeIconProps) {
   const paths = MODE_PATHS[MODE_ALIAS[mode] ?? mode];
   if (!paths) {
-    // 文本生成等没有即梦对应图标的类型，退回项目自有图标层。
+    // 文本生成等没有原站对应图标的类型，退回项目自有图标层。
     return (
       <Icon
         name="text-aa"

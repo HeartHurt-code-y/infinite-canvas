@@ -1,7 +1,7 @@
 /*
  * 记录流里的两块浮层：「详细信息」参数清单与「更多操作」菜单。
  *
- * 外观沿用创作台浮层的统一口径（即梦 `lv-select-popup` 实测 2026-10-22）：
+ * 外观沿用创作台浮层的统一口径（原站 `lv-select-popup` 实测 2026-10-22）：
  * 底色 --color-create-popover、圆角 --radius-create-popup、描边 --border-create-popup、
  * 投影 --shadow-create-popup。
  *
@@ -12,13 +12,13 @@
  */
 
 /*
- * 记录卡格子上的悬浮工具组（即梦活体实测 2026-10-22）。
+ * 记录卡格子上的悬浮工具组（原站活体实测 2026-10-22）。
  *
- * 即梦在格子右上角浮一组「下载 / 查看更多 / 收藏」，三者共用一块**面板底**：
+ * 原站在格子右上角浮一组「下载 / 查看更多 / 收藏」，三者共用一块**面板底**：
  *   · 底色 var(--onmedia-panel) = rgba(24,25,29,.9)；
  *   · 0.5px 描边 var(--stroke-tertiary) = rgba(204,221,255,.08)；
  *   · 圆角 8px、内边距 2px、按钮间隙 2px；
- *   · 按钮 28×28（6px 内边距 + 16px 图标），图标是即梦原生 path。
+ *   · 按钮 28×28（6px 内边距 + 16px 图标），图标是原站原生 path。
  * 整组默认不显形，hover 格子才淡入。
  */
 .create-record__cell-tools {
@@ -38,11 +38,12 @@
 }
 
 /*
- * 两组工具挂在**每个格子**上（即梦就是这样：hover 哪格就在哪格上，
+ * 两组工具挂在**每个格子**上（原站就是这样：hover 哪格就在哪格上，
  * 一条 4 图记录里只有被 hover 的那一格浮出工具组）。
  */
 .create-record__cell:hover .create-record__cell-tools,
-.create-record__cell:focus-within .create-record__cell-tools {
+.create-record__cell:focus-within .create-record__cell-tools,
+.create-record__cell-tools[data-open="true"] {
   opacity: 1;
 }
 
@@ -63,12 +64,14 @@
   background: rgb(255 255 255 / 0.06);
 }
 
+.create-record__cell-tool[aria-pressed="true"] { color: var(--color-create-tools-accent); }
+
 .create-record__cell-tool:disabled {
   color: rgb(255 255 255 / 0.2);
   cursor: not-allowed;
 }
 
-/* 工具组里的「查看更多」沿用卡片那枚按钮，但要收成即梦的 28×28 透明底。 */
+/* 工具组里的「查看更多」沿用卡片那枚按钮，但要收成原站的 28×28 透明底。 */
 .create-record__cell-tools .create-record__action--icon {
   display: grid;
   place-items: center;
@@ -87,9 +90,9 @@
 }
 
 /*
- * 视频格底部的编辑工具组（即梦 `.button-group-bottom-PCvgPa`）。
+ * 视频格底部的编辑工具组（原站 `.button-group-bottom-PCvgPa`）。
  *
- * 即梦这一组是 9 枚 28×28 按钮、16px 图标、间隙 2px，贴在格子**右下** 8px 处，
+ * 原站这一组是 9 枚 28×28 按钮、16px 图标、间隙 2px，贴在格子**右下** 8px 处，
  * 与面板底同款：底色 rgba(24,25,29,.9)、0.5px 描边 rgba(204,221,255,.08)、
  * 圆角 8px、内边距 2px。
  */
@@ -114,8 +117,40 @@
   opacity: 1;
 }
 
+.create-record__cell-video-tools[data-image="true"] {
+  inset-inline: var(--space-xs) auto;
+  max-inline-size: calc(100% - 2 * var(--space-xs));
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+
+.create-record__cell:hover .create-record__cell-video-tools[data-image="true"],
+.create-record__cell:focus-within .create-record__cell-video-tools[data-image="true"],
+.create-record__cell-video-tools[data-open="true"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.create-record__cell-tool.create-record__image-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  width: auto;
+  padding-inline: var(--space-3xs);
+  font-size: var(--create-text-xs);
+  white-space: nowrap;
+}
+
+.create-record__image-more svg {
+  width: var(--icon-2xs);
+}
+
+.create-record__image-more[aria-expanded="true"] {
+  background: var(--color-create-block-hover);
+}
+
 /*
- * 视频格的播放条（即梦 `.controls-wXY0PO`）。
+ * 视频格的播放条（原站 `.controls-wXY0PO`）。
  *
  * 实测：48px 高贴在格子底部；左侧是播放/暂停按钮（命中区 32×32、图标 16×16）
  * 与 `00:00 │ 00:05`（Montserrat 500 13px/22px，当前行白色、总时长 55% 白，
@@ -197,7 +232,7 @@
 /*
  * 时间之间的分隔符。
  *
- * 即梦用的是一枚 **0.5px × 10px 的竖线，但整体 rotate(15deg)**
+ * 原站用的是一枚 **0.5px × 10px 的竖线，但整体 rotate(15deg)**
  * （`.divider-hGUDCo { min-width:.5px; height:10px; margin:0 4px;
  *   transform:rotate(15deg) }`），所以它渲染出来是一条**斜杠**。
  * 照抄成纯竖线就会和原站差一个角度。
@@ -216,7 +251,7 @@
   gap: 8px;
 }
 
-/* 进度条：2px 轨道，命中区 14px（即梦 `.progress-wrapper`）。 */
+/* 进度条：2px 轨道，命中区 14px（原站 `.progress-wrapper`）。 */
 .create-record__player-timeline {
   position: absolute;
   left: 0;
@@ -237,7 +272,7 @@
   transition: height 0.1s linear;
 }
 
-/* hover 时轨道变 4px（即梦 `.progress-wrapper:hover .bg`）。 */
+/* hover 时轨道变 4px（原站 `.progress-wrapper:hover .bg`）。 */
 .create-record__player-timeline:hover .create-record__player-track {
   height: 4px;
 }
@@ -252,7 +287,7 @@
 }
 
 /*
- * 进度条上的滑块圆点（即梦 `.handler-Ak87bX:after`）。
+ * 进度条上的滑块圆点（原站 `.handler-Ak87bX:after`）。
  * 默认不可见，hover 进度条才浮出来：8px 白圆点、投影 0 6px 16px rgba(4,4,4,.06)。
  */
 .create-record__player-handler {
@@ -412,7 +447,7 @@
 }
 
 /*
- * 菜单里的分隔线（即梦 `.operation-menu-divider-QRo0ov`），
+ * 菜单里的分隔线（原站 `.operation-menu-divider-QRo0ov`），
  * 用在「创建主体」与「发布」之间。
  */
 .create-record-menu__divider {
@@ -421,16 +456,7 @@
   background: var(--color-create-stroke-soft);
 }
 
-/* 「多角度」那枚 New 角标（即梦给新功能打的标）。 */
-.create-record-menu__item-new {
-  flex: 0 0 auto;
-  padding: 0 4px;
-  border-radius: 4px;
-  background: #2b6cf6;
-  color: #fff;
-  font-size: 10px;
-  line-height: 16px;
-}
+/* 「多角度」那枚 New 角标（原站给新功能打的标）。 */
 
 .create-record-menu__item-hint {
   flex: 0 0 auto;
@@ -442,8 +468,8 @@
 /* ── 产物预览层里的重命名 ─────────────────────────────────────────── */
 
 /*
- * 即梦的记录菜单里没有「重命名」，重命名发生在产物详情层，
- * 所以入口放在预览层右上角（对应即梦详情浮层右上角那组操作按钮）。
+ * 原站的记录菜单里没有「重命名」，重命名发生在产物详情层，
+ * 所以入口放在预览层右上角（对应原站详情浮层右上角那组操作按钮）。
  */
 .create-preview__actions {
   position: absolute;
@@ -528,3 +554,187 @@
   color: var(--color-create-text-ghost);
   cursor: not-allowed;
 }
+.create-record__audio {
+  grid-column: 1 / -1;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, var(--size-create-audio-cover)) minmax(0, 1fr) var(--size-create-audio-play);
+  align-items: center;
+  gap: var(--space-md);
+  width: min(100%, var(--size-create-audio-card));
+  min-height: var(--size-create-audio-cover);
+  padding-inline-end: var(--space-xl);
+  overflow: hidden;
+  border-radius: var(--radius-2xs);
+  background: var(--color-create-audio-card);
+}
+.create-record__audio[data-music="true"] { background: var(--color-create-music-card); }
+.create-record__cell.create-record__skeleton--audio {
+  grid-column: 1 / -1;
+  width: min(100%, var(--size-create-audio-card));
+  height: var(--size-create-audio-cover);
+  aspect-ratio: auto;
+}
+.create-record__audio button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+  color: var(--color-create-text);
+  background: transparent;
+}
+.create-record__audio button:hover { background: var(--color-create-block-hover); }
+.create-record__audio .create-record__audio-cover {
+  align-self: stretch;
+  color: var(--color-create-text-soft);
+  background: var(--color-create-audio-cover);
+}
+.create-record__audio[data-music="true"] .create-record__audio-cover { background: var(--color-create-music-cover); }
+.create-record__audio-cover span {
+  display: grid;
+  place-items: center;
+  width: 72%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--color-create-audio-disc);
+}
+.create-record__audio-main { display: grid; min-width: 0; gap: var(--space-md); }
+.create-record__audio-main strong { font-weight: 600; }
+.create-record__audio-timing {
+  display: grid;
+  gap: var(--space-2xs);
+  color: var(--color-create-text-soft);
+  font-size: var(--create-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.create-record__audio-timing input { width: 100%; margin: 0; accent-color: var(--color-create-text); }
+.create-record__audio .create-record__audio-play {
+  height: var(--size-create-audio-play);
+  border-radius: var(--radius-create-pill);
+  background: var(--color-create-block);
+}
+.create-record__audio-actions {
+  position: absolute;
+  inset: var(--space-2xs) var(--space-2xs) auto auto;
+  display: flex;
+  gap: var(--space-3xs);
+  opacity: 0;
+}
+.create-record__audio:is(:hover, :focus-within) .create-record__audio-actions { opacity: 1; }
+.create-record__audio-actions button { width: var(--size-create-audio-action); height: var(--size-create-audio-action); border-radius: var(--radius-create-control); }
+.create-record__audio-actions button:disabled { opacity: 0.4; cursor: default; }
+
+.create-record__media[data-show-full-frame="true"] .create-record__cell--video video { object-fit: contain; }
+.create-records__archive {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2xs);
+  max-width: var(--size-create-composer-max, 56rem);
+  margin: var(--space-md) auto;
+  color: var(--color-create-text-soft);
+}
+
+.create-records__archive > div {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  max-width: 100%;
+}
+
+.create-records__archive span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.create-records__archive button {
+  padding: var(--space-3xs) var(--space-xs);
+  border: 1px solid var(--color-create-stroke);
+  border-radius: var(--radius-create-control);
+  background: var(--color-create-block);
+  color: var(--color-create-text);
+  white-space: nowrap;
+}
+.create-records[data-agent="true"] {
+  width: min(calc(100% - 32px), var(--size-create-dock));
+  max-width: none;
+  padding-inline: 0;
+}
+
+.create-records[data-agent="true"] .create-records__title { padding: 21px 0 0; margin-bottom: 27px; font-weight: 500; }
+.create-agent-turn { display: grid; gap: 36px; margin-bottom: 26px; color: var(--color-create-text); font: 400 14px/24px var(--font-jimeng); }
+.create-agent-turn__user {
+  justify-self: end;
+  width: fit-content;
+  max-width: min(100%, 760px);
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: #252525;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.create-agent-turn__user small { display: block; color: var(--color-create-text-mute); }
+.create-agent-turn__reply { min-width: 0; overflow-wrap: anywhere; }
+.create-agent-turn__reply .markdown-view > :first-child { margin-top: 0; }
+.create-agent-turn__reply .markdown-view > :last-child { margin-bottom: 0; }
+.create-agent-turn__reply > .create-record { margin: 12px 0; }
+.create-record__route {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 1px 0 6px;
+  color: var(--color-create-text-soft);
+  font-size: var(--create-text-sm);
+  overflow-wrap: anywhere;
+}
+.create-record__route svg { flex: none; }
+.create-agent-turn__suggestions { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; }
+.create-agent-turn__suggestions button, .create-agent-turn__more {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-create-text-mute);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.create-agent-turn__suggestions button:hover { color: var(--color-create-text); }
+.create-agent-turn__suggestions button span { margin-left: 5px; }
+.create-agent-turn__actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: 20px; }
+.create-agent-turn__actions .create-record__action { min-height: 32px; height: 32px; padding: 0 10px; }
+.create-agent-turn__more { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 8px; text-align: center; }
+.create-agent-turn__more:hover, .create-agent-turn__more[aria-expanded="true"] { background: var(--color-create-block); color: var(--color-create-text); }
+
+.create-agent-activity {
+  margin: 0 0 12px;
+  color: var(--color-create-text-ghost);
+  font: 400 14px/22px var(--font-jimeng);
+}
+.create-agent-activity summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  min-height: 24px;
+  list-style: none;
+  cursor: pointer;
+}
+.create-agent-activity summary::-webkit-details-marker { display: none; }
+.create-agent-activity summary:hover { color: var(--color-create-text); }
+.create-agent-activity details[open] > summary > svg:last-child,
+.create-agent-activity[open] > summary > svg:last-child { rotate: 180deg; }
+.create-agent-activity__timeline { display: grid; gap: 12px; margin-top: 10px; }
+.create-agent-activity__timeline > p { display: flex; align-items: center; gap: 8px; margin: 0; }
+.create-agent-activity__detail {
+  box-sizing: border-box;
+  max-width: 780px;
+  margin: 6px 0 0 24px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-create-stroke-soft);
+  border-radius: 8px;
+  background: var(--color-create-block);
+  overflow-wrap: anywhere;
+}
+.create-agent-activity__detail p { margin: 6px 0 0; }

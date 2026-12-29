@@ -35,12 +35,15 @@ function usePresetDismiss(open: boolean, anchor: RefObject<HTMLElement | null>, 
   }, open);
 }
 
-export function CanvasImagePresetMenu({ config, active, getCapabilities, triggerRef, onChange }: {
+export function CanvasImagePresetMenu({ config, active, getCapabilities, triggerRef, onChange, onStoryboardSelect, optimizerLabel, onOptimizePrompt }: {
   readonly config: ImageNodeConfig;
   readonly active: boolean;
   readonly getCapabilities: () => readonly ModelParameterCapability[];
   readonly triggerRef: RefObject<HTMLButtonElement | null>;
   readonly onChange: (config: ImageNodeConfig) => void;
+  readonly onStoryboardSelect: (scene: string) => void;
+  readonly optimizerLabel: string;
+  readonly onOptimizePrompt: () => void;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -61,7 +64,7 @@ export function CanvasImagePresetMenu({ config, active, getCapabilities, trigger
     if (event.key === "Tab") {
       close(); triggerRef.current?.focus({ preventScroll: true }); event.stopPropagation(); return;
     }
-    const buttons = [...(layer.ref.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? [])];
+    const buttons = [...(layer.ref.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"],[role="menuitem"]') ?? [])];
     const index = buttons.findIndex(button => button === document.activeElement);
     let next: HTMLButtonElement | undefined;
     if (event.key === "ArrowDown") next = buttons[(index + 1) % buttons.length];
@@ -89,23 +92,38 @@ export function CanvasImagePresetMenu({ config, active, getCapabilities, trigger
     <button ref={triggerRef} type="button" aria-label="图片预设" aria-haspopup="menu" aria-expanded={visible} aria-controls={visible ? id : undefined}
       data-tooltip={current ? `图片预设：${canvasImagePresetLabel(current, config.imagePreset?.options)}` : "图片预设"} data-selected={Boolean(config.imagePreset) || undefined}
       onClick={() => setOpen(value => !value)}>
-      <LibTVMediaIcon name="preset-n" size={16} /><i className="canvas-image-preset-new-dot" aria-hidden="true" />
+      <LibTVMediaIcon name="preset-n" size={16} />
     </button>
     {visible ? createPortal(<div ref={layer.ref} id={id} className="canvas-image-preset-menu nodrag nopan" role="menu" aria-label="图片预设"
       onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()} onKeyDown={keydown}>
       {([0, 1] as const).map(column => <div className="canvas-image-preset-menu__column" key={column}>
+        {column === 1 && <section role="group" aria-labelledby={`${id}-prompt-tools`}>
+          <h3 id={`${id}-prompt-tools`}>提示词</h3>
+          <button type="button" role="menuitem" onClick={() => {
+            close();
+            triggerRef.current?.focus({ preventScroll: true });
+            onOptimizePrompt();
+          }}>
+            <span className="canvas-image-preset-menu__icon"><LibTVMediaIcon name="prompt-optimize" size={20} /></span>
+            <span>{optimizerLabel}</span>
+          </button>
+        </section>}
         {CANVAS_IMAGE_PRESET_GROUPS.filter(group => group.column === column).map(group => <section key={group.id} role="group" aria-labelledby={`${id}-${group.id}`}>
           <h3 id={`${id}-${group.id}`}>{group.label}</h3>
           {group.presets.map(preset => <button type="button" key={preset.scene} role="menuitemradio" aria-checked={config.imagePreset?.scene === preset.scene}
             data-tooltip={preset.description} onClick={() => {
+              close();
+              triggerRef.current?.focus({ preventScroll: true });
+              if (group.id === "storyboard") {
+                onStoryboardSelect(preset.scene);
+                return;
+              }
               const selected = selectCanvasImagePreset(preset, getCapabilities(), config.parameterValues,
                 `${config.modelSelection.providerId}:${config.modelSelection.modelDefinitionId}`, config.imagePreset);
               onChange({ ...config, imagePreset: selected.selection, parameterValues: selected.parameterValues, imageMode: "auto", panoramaEnabled: false });
-              close(); triggerRef.current?.focus({ preventScroll: true });
             }}>
-            <span className="canvas-image-preset-menu__icon"><LibTVMediaIcon name={preset.icon} size={20} />{preset.newFeature ? <i className="canvas-image-preset-new-dot" aria-hidden="true" /> : null}</span>
+            <span className="canvas-image-preset-menu__icon"><LibTVMediaIcon name={preset.icon} size={20} /></span>
             <span>{canvasImagePresetLabel(preset, config.imagePreset?.scene === preset.scene ? config.imagePreset.options : undefined)}</span>
-            {preset.newFeature ? <span className="sr-only">新功能</span> : null}
           </button>)}
         </section>)}
       </div>)}
@@ -127,9 +145,11 @@ export function CanvasImagePresetBadge({ config, active, onChange, onReopen, onC
   const [open, setOpen] = useState(false);
   const [previewFailed, setPreviewFailed] = useState(false);
   const switchPanel = Boolean(preset?.options.length && preset.options.every(option => option.control === "switch"));
+  const portraitPanel = preset?.scene === "portrait_texture_adjustment";
   const visible = open && active && Boolean(preset?.options.length);
   const close = useCallback(() => setOpen(false), []);
-  const layer = useFloatingLayerAnchor<HTMLDivElement>({ open: visible, anchorRef: trigger, minWidth: switchPanel ? 220 : 282, maxHeight: 560, preferAbove: switchPanel, gap: 4, followAnchor: true });
+  const layer = useFloatingLayerAnchor<HTMLDivElement>({ open: visible, anchorRef: trigger, minWidth: switchPanel ? 220 : portraitPanel ? 292 : 282,
+    maxHeight: 560, preferAbove: switchPanel || portraitPanel, fitContent: portraitPanel, gap: 4, followAnchor: true });
   usePresetDismiss(visible, trigger, layer.ref, close);
   useEffect(() => { if (!active || !preset?.options.length) setOpen(false); }, [active, preset]);
   useEffect(() => { setOpen(false); setPreviewFailed(false); }, [preset?.scene]);

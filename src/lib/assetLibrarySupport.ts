@@ -7,8 +7,59 @@
 //! 「云端素材库不可用」。所以在进入素材库的任何供应商选项之前，先按上游主机
 //! 把它们过滤掉。
 
-import type { ProviderConnection } from "./backend";
+import { useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  isDesktopRuntime, listAssetLibraryAccounts, subscribeProviderCatalogChanged,
+  type AssetLibraryAccount, type ProviderConnection,
+} from "./backend";
 import { adapterSupportsAssetLibrary } from "./providerAdapters";
+
+const ASSET_LIBRARY_ACCOUNTS_KEY = ["asset-library-accounts"] as const;
+const ASSET_ACCOUNT_PREFIX = "asset-account:";
+
+export function dedicatedAssetLibraryAccountId(providerId: string): string {
+  return `${ASSET_ACCOUNT_PREFIX}library:${providerId}`;
+}
+
+export function assetAccountProviderId(id: string): string {
+  if (!id.startsWith(ASSET_ACCOUNT_PREFIX)) return id;
+  const boundary = id.indexOf(":", ASSET_ACCOUNT_PREFIX.length);
+  return boundary < 0 ? id : id.slice(boundary + 1);
+}
+
+export function useAssetLibraryAccounts(active: boolean) {
+  const queryClient = useQueryClient();
+  const enabled = active && isDesktopRuntime();
+  useEffect(() => {
+    if (!enabled) return;
+    return subscribeProviderCatalogChanged(() => {
+      void queryClient.invalidateQueries({ queryKey: ASSET_LIBRARY_ACCOUNTS_KEY });
+    });
+  }, [enabled, queryClient]);
+  return useQuery({
+    queryKey: ASSET_LIBRARY_ACCOUNTS_KEY,
+    queryFn: listAssetLibraryAccounts,
+    enabled,
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
+export function qualifyAssetLibraryAccount(account: AssetLibraryAccount) {
+  return { ...account, displayName: `${account.providerDisplayName} · ${account.label}` };
+}
+
+export function resolveAssetLibraryAccount<Account extends AssetLibraryAccount>(
+  accounts: readonly Account[], rememberedId: string | null,
+): Account | null {
+  if (rememberedId?.startsWith(ASSET_ACCOUNT_PREFIX)) {
+    return accounts.find(account => account.id === rememberedId) ?? null;
+  }
+  return accounts.find(account => account.providerConnectionId === rememberedId)
+    ?? accounts.reduce<Account | null>((latest, account) =>
+      latest == null || account.providerUpdatedAt > latest.providerUpdatedAt ? account : latest, null);
+}
 
 /**
  * 没有云端素材库的上游主机（小写、不含端口）。判定按主机而不是连接 ID：
@@ -44,27 +95,6 @@ export function assetLibraryProviders(
   providers: readonly ProviderConnection[],
 ): ProviderConnection[] {
   return providers.filter(providerSupportsAssetLibrary);
-}
-
-/**
- * 选定当前素材库供应商：已记住的连接优先，绝不被「最近保存」的另一条连接抢走。
- * 云端素材按供应商+令牌隔离，猜错连接会显示成空库，看起来像被清空。
- */
-export function resolveActiveAssetLibraryProvider(
-  available: readonly ProviderConnection[],
-  persistedId: string | null,
-): ProviderConnection | null {
-  if (available.length === 0) return null;
-  const remembered = persistedId?.trim()
-    ? available.find((provider) => provider.id === persistedId)
-    : undefined;
-  if (remembered) return remembered;
-  if (available.length === 1) return available[0] ?? null;
-  return available.reduce<ProviderConnection | null>(
-    (latest, provider) =>
-      latest == null || provider.updatedAt > latest.updatedAt ? provider : latest,
-    null,
-  );
 }
 
 /**

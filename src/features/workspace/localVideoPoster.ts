@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-import { isDesktopRuntime, mediaClient, toMediaSrc, type MediaThumbnail } from "../../lib/backend";
+import { isDesktopRuntime, mediaClient, toMediaSrc, type MediaThumbnail, type VideoPosterPreset } from "../../lib/backend";
 
 interface PosterResult {
   readonly sourcePath: string;
   /** 请求发出时的内容指纹：同路径被改写后，迟到的旧封面不能盖到新内容上。 */
   readonly fingerprint: string;
+  readonly preset: VideoPosterPreset | undefined;
   readonly thumbnail: MediaThumbnail | null;
 }
 
@@ -69,12 +70,12 @@ export function useMediaFileFingerprint(
 // 键里必须带内容指纹：同一路径被改写后不能复用上一次的在途请求（那返回的是旧画面的封面）。
 const pendingPosters = new Map<string, Promise<MediaThumbnail | null>>();
 
-function requestPoster(sourcePath: string, fingerprint: string): Promise<MediaThumbnail | null> {
-  const key = `${sourcePath}#${fingerprint}`;
+function requestPoster(sourcePath: string, fingerprint: string, preset: VideoPosterPreset | undefined): Promise<MediaThumbnail | null> {
+  const key = `${sourcePath}#${fingerprint}#${preset ?? ""}`;
   const pending = pendingPosters.get(key);
   if (pending != null) return pending;
   const request = mediaClient
-    .createThumbnail(sourcePath, 512)
+    .createThumbnail(sourcePath, preset === "shortDrama" ? 1280 : 512, preset)
     .finally(() => pendingPosters.delete(key));
   pendingPosters.set(key, request);
   return request;
@@ -84,6 +85,7 @@ function requestPoster(sourcePath: string, fingerprint: string): Promise<MediaTh
 export function useLocalVideoPoster(
   sourcePath: string | null,
   visible = true,
+  preset?: VideoPosterPreset,
 ): {
   readonly src: string | null;
   readonly width: number | null;
@@ -103,21 +105,21 @@ export function useLocalVideoPoster(
   useEffect(() => {
     if (!enabled || sourcePath == null || fingerprint == null) return;
     let current = true;
-    void requestPoster(sourcePath, fingerprint)
+    void requestPoster(sourcePath, fingerprint, preset)
       .then((thumbnail) => {
-        if (current) setResult({ sourcePath, fingerprint, thumbnail });
+        if (current) setResult({ sourcePath, fingerprint, preset, thumbnail });
       })
       .catch(() => {
-        if (current) setResult({ sourcePath, fingerprint, thumbnail: null });
+        if (current) setResult({ sourcePath, fingerprint, preset, thumbnail: null });
       });
     return () => {
       current = false;
     };
-  }, [enabled, sourcePath, fingerprint]);
+  }, [enabled, sourcePath, fingerprint, preset]);
 
   // 封面身份绑定原文件**与它的内容**：换源或改写后的迟到请求不能把旧画面写到新产物上。
   const matched =
-    result != null && result.sourcePath === sourcePath && result.fingerprint === fingerprint
+    result != null && result.sourcePath === sourcePath && result.fingerprint === fingerprint && result.preset === preset
       ? result
       : null;
   const thumbnail = matched?.thumbnail ?? null;

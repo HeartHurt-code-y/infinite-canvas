@@ -1,18 +1,22 @@
-import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { ChevronDown, LoaderCircle, MousePointer2, Sparkles, X } from "lucide-react";
 import { useEscapeHandler } from "../../components/escapeArbiter";
 import { placeFloatingLayer } from "../../components/floatingLayer";
-import { backendErrorMessage, promptNodeClient, type MediaReferenceTarget, type ProviderCatalogEntry } from "../../lib/backend";
-import { imageMarkDescription, imageMarkRecognitionPrompt, parseImageMarkSuggestions, type ImageMark } from "../../lib/imageMarks";
+import { backendErrorMessage, type MediaReferenceTarget, type ProviderCatalogEntry } from "../../lib/backend";
+import { imageMarkDescription, type ImageMark } from "../../lib/imageMarks";
 import type { PromptContentEditorSession, PromptContentModule } from "../../lib/promptContent";
 import { sameMediaReferenceTarget } from "../../lib/promptReferenceTarget";
 import { toast } from "../../lib/toast";
+import { prepareCanvasMediaSource } from "../../lib/videoLocalEdit";
 import type { CanvasNodeEntry, CanvasStore } from "../canvas/canvasStore";
+import { ELEMENT_CORNERS, ELEMENT_CORNER_LABELS, resizeElementRect, type ElementCorner, type ElementRect } from "./imageElementEdit";
 import { imageNodePreview } from "./imageNodeResults";
+import { recognizeImagePoint } from "./imagePointRecognition";
 import { assetNodeReferenceTarget, outputNodeReferenceTarget, type NodeModelSelection } from "./workspaceModel";
 import "./CanvasImageMarking.css";
+import "./canvasElementHandles.css";
 
 interface MarkEditor {
   readonly targetKey: string;
@@ -98,13 +102,73 @@ function SuggestionMenu({ mark, anchor, onSelect, onClose }: {
   </div>, document.body);
 }
 
-function ImageMarkOverlay({ viewport, store, mark, pending, onMenu, onDelete }: {
+const ARROW_OFFSETS = {
+  ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+} as const;
+
+function offsetCorner(box: ElementRect, corner: ElementCorner, dx: number, dy: number, image: ImageRect) {
+  return resizeElementRect(box, {
+    x: box.x + (corner.endsWith("e") ? box.width : 0) + dx / image.width,
+    y: box.y + (corner.startsWith("s") ? box.height : 0) + dy / image.height,
+  }, corner, image);
+}
+
+function ImageMarkSelection({ box, image, approximate, onResize }: {
+  readonly box: ElementRect;
+  readonly image: ImageRect;
+  readonly approximate: boolean;
+  readonly onResize: ((box: ElementRect) => void) | undefined;
+}) {
+  const drag = useRef<{ pointerId: number; x: number; y: number; box: ElementRect; image: ImageRect; corner: ElementCorner } | null>(null);
+  const [preview, setPreview] = useState<ElementRect | null>(null);
+  const shown = preview ?? box;
+  const finish = (event: ReactPointerEvent, commit: boolean) => {
+    const active = drag.current;
+    if (active?.pointerId !== event.pointerId) return;
+    drag.current = null;
+    setPreview(null);
+    const dx = event.clientX - active.x, dy = event.clientY - active.y;
+    if (commit && Math.hypot(dx, dy) >= 1) onResize?.(offsetCorner(active.box, active.corner, dx, dy, active.image));
+  };
+  return <div className="canvas-image-mark-overlay__box" style={{ left: `${shown.x * 100}%`, top: `${shown.y * 100}%`,
+    width: `${shown.width * 100}%`, height: `${shown.height * 100}%`, borderStyle: approximate && !preview ? "dashed" : undefined }}
+    onPointerMove={event => {
+      const active = drag.current;
+      if (active?.pointerId === event.pointerId) setPreview(offsetCorner(active.box, active.corner,
+        event.clientX - active.x, event.clientY - active.y, active.image));
+    }}
+    onPointerUp={event => finish(event, true)} onPointerCancel={event => finish(event, false)}
+    onLostPointerCapture={event => finish(event, false)}>
+    {onResize ? ELEMENT_CORNERS.map(corner => <button key={corner} type="button"
+      className={`canvas-element-handle handle-${corner}`} aria-label={`调整选区${ELEMENT_CORNER_LABELS[corner]}角`}
+      data-tooltip="拖动或按方向键调整，按住 Shift 可加快"
+      onPointerDown={event => {
+        if (event.button !== 0 || drag.current) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.currentTarget.focus({ preventScroll: true });
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, box, image, corner };
+      }}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229 || drag.current || !Object.hasOwn(ARROW_OFFSETS, event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const [x, y] = ARROW_OFFSETS[event.key as keyof typeof ARROW_OFFSETS];
+        const step = event.shiftKey ? 10 : 1;
+        onResize(offsetCorner(box, corner, x * step, y * step, image));
+      }}><span /></button>) : null}
+  </div>;
+}
+
+function ImageMarkOverlay({ viewport, store, mark, pending, onMenu, onDelete, onResize }: {
   readonly viewport: RefObject<HTMLDivElement | null>;
   readonly store: CanvasStore;
   readonly mark?: ImageMark;
   readonly pending?: PendingPoint;
   readonly onMenu: (mark: ImageMark, anchor: HTMLElement) => void;
   readonly onDelete: (mark: ImageMark) => void;
+  readonly onResize?: ((mark: ImageMark, box: ElementRect) => void) | undefined;
 }) {
   const [rect, setRect] = useState<ImageRect | null>(null);
   const sourceKey = mark?.sourceKey ?? pending!.source.key;
@@ -124,10 +188,12 @@ function ImageMarkOverlay({ viewport, store, mark, pending, onMenu, onDelete }: 
   const point = mark?.point ?? pending!.point;
   const suggestion = mark && (mark.suggestions[mark.selectedIndex] ?? mark.suggestions[0]);
   return createPortal(<div className="canvas-image-mark-overlay" style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}>
-    {suggestion ? <div className="canvas-image-mark-overlay__box" style={{ left: `${suggestion.bbox.x * 100}%`, top: `${suggestion.bbox.y * 100}%`, width: `${suggestion.bbox.width * 100}%`, height: `${suggestion.bbox.height * 100}%` }} /> : null}
+    {mark && suggestion ? <ImageMarkSelection key={mark.selectedIndex} box={suggestion.bbox} image={rect}
+      approximate={suggestion.approximate === true} onResize={onResize && (box => onResize(mark, box))} /> : null}
     <div className={`canvas-image-mark-overlay__label${pending ? " is-loading" : ""}`} style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }}>
       {pending ? <span role="status"><LoaderCircle size={14} className="spin-icon" />分析中...</span> : mark ? <>
         <button type="button" aria-label={`局部元素：${suggestion?.label}`} aria-haspopup={mark.suggestions.length > 1 ? "menu" : undefined}
+          data-tooltip={suggestion?.approximate ? onResize ? "选区根据点击位置估算，可拖动四角调整。" : "选区根据点击位置估算，可重新点选。" : undefined}
           onClick={event => { if (mark.suggestions.length > 1) onMenu(mark, event.currentTarget); }}><Sparkles size={14} /><span>{suggestion?.label}</span>{mark.suggestions.length > 1 ? <ChevronDown size={14} /> : null}</button>
         <button type="button" className="canvas-image-mark-overlay__delete" aria-label={`删除标记：${suggestion?.label}`} data-tooltip="删除标记" onClick={() => onDelete(mark)}><X size={12} /></button>
       </> : null}
@@ -153,7 +219,8 @@ export function useCanvasImageMarking({ store, viewport, editorKey, canvasId, pr
   const operation = useRef(0);
   const [menu, setMenu] = useState<{ id: string; anchor: HTMLElement } | null>(null);
   const entry = useStore(store, state => editorKey ? state.nodesById[editorKey] : undefined);
-  const modelSelection = entry?.type === "gen" && entry.data.kind === "image" ? entry.data.config.markModelSelection ?? defaultModel : defaultModel;
+  const modelSelection = entry?.type === "gen" && (entry.data.kind === "image" || entry.data.kind === "video")
+    ? entry.data.config.markModelSelection ?? defaultModel : defaultModel;
   // read() builds a presentation document. Subscribe to a stable scalar instead
   // of returning a fresh document object on each React snapshot read.
   const referencedMarkIds = useSyncExternalStore(
@@ -162,7 +229,7 @@ export function useCanvasImageMarking({ store, viewport, editorKey, canvasId, pr
   );
   const marks = useMemo(() => {
     const referenced = new Set(referencedMarkIds.split("\0"));
-    return entry?.type === "gen" && entry.data.kind === "image"
+    return entry?.type === "gen" && (entry.data.kind === "image" || entry.data.kind === "video")
       ? (entry.data.config.imageMarks ?? EMPTY_MARKS).filter(mark => referenced.has(mark.id)) : EMPTY_MARKS;
   }, [entry, referencedMarkIds]);
   const register = useCallback((value: MarkEditor | null) => { editor.current = value; }, []);
@@ -203,8 +270,11 @@ export function useCanvasImageMarking({ store, viewport, editorKey, canvasId, pr
 
   const patchMarks = useCallback((update: (marks: readonly ImageMark[]) => readonly ImageMark[]) => {
     if (!editorKey) return;
-    store.getState().patchNode("gen", editorKey, node => node.kind === "image"
-      ? { ...node, config: { ...node.config, imageMarks: update(node.config.imageMarks ?? EMPTY_MARKS) } } : node);
+    store.getState().patchNode("gen", editorKey, node => {
+      if (node.kind === "image") return { ...node, config: { ...node.config, imageMarks: update(node.config.imageMarks ?? EMPTY_MARKS) } };
+      if (node.kind === "video") return { ...node, config: { ...node.config, imageMarks: update(node.config.imageMarks ?? EMPTY_MARKS) } };
+      return node;
+    });
   }, [editorKey, store]);
   const remove = useCallback((mark: ImageMark) => {
     const session = editor.current?.sessionRef.current;
@@ -213,15 +283,20 @@ export function useCanvasImageMarking({ store, viewport, editorKey, canvasId, pr
     patchMarks(marks => marks.filter(item => item.id !== mark.id));
     setMenu(null);
   }, [patchMarks]);
-  const selectSuggestion = (mark: ImageMark, index: number) => {
+  const updateMark = (updated: ImageMark) => {
     const session = editor.current?.sessionRef.current;
-    if (!session || session.isComposing() || !mark.suggestions[index]) return;
-    const updated = { ...mark, selectedIndex: index };
+    const selection = updated.suggestions[updated.selectedIndex];
+    if (!session || session.isComposing() || !selection) return;
     const snapshot = session.snapshot();
-    session.restore({ ...snapshot, items: snapshot.items.map(item => item.kind === "mark_reference" && item.markId === mark.id
-      ? { ...item, labelSnapshot: updated.suggestions[index]!.label, descriptionSnapshot: imageMarkDescription(updated) } : item) });
-    patchMarks(marks => marks.map(item => item.id === mark.id ? updated : item));
+    session.restore({ ...snapshot, items: snapshot.items.map(item => item.kind === "mark_reference" && item.markId === updated.id
+      ? { ...item, labelSnapshot: selection.label, descriptionSnapshot: imageMarkDescription(updated) } : item) });
+    patchMarks(marks => marks.map(item => item.id === updated.id ? updated : item));
     setMenu(null);
+  };
+  const resizeMark = (mark: ImageMark, bbox: ElementRect) => {
+    const selectedIndex = mark.suggestions[mark.selectedIndex] ? mark.selectedIndex : 0;
+    updateMark({ ...mark, selectedIndex, suggestions: mark.suggestions.map((suggestion, index) =>
+      index === selectedIndex ? { ...suggestion, bbox, approximate: false } : suggestion) });
   };
 
   useEffect(() => {
@@ -230,7 +305,7 @@ export function useCanvasImageMarking({ store, viewport, editorKey, canvasId, pr
     const chipClick = (event: MouseEvent) => {
       const element = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-mark-id]") : null;
       const mark = element && marks.find(mark => mark.id === element.dataset["markId"]);
-      if (!element || !mark) return;
+      if (!element || !mark || mark.suggestions.length < 2) return;
       event.preventDefault();
       event.stopPropagation();
       setMenu({ id: mark.id, anchor: element });
@@ -239,7 +314,7 @@ export function useCanvasImageMarking({ store, viewport, editorKey, canvasId, pr
       if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || !["Enter", " "].includes(event.key)) return;
       const element = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-mark-id]") : null;
       const mark = element && marks.find(mark => mark.id === element.dataset["markId"]);
-      if (!element || !mark) return;
+      if (!element || !mark || mark.suggestions.length < 2) return;
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) setMenu({ id: mark.id, anchor: element });
@@ -265,7 +340,7 @@ export function useCanvasImageMarking({ store, viewport, editorKey, canvasId, pr
       const available = providerCatalog.filter(entry => entry.provider.enabled).flatMap(entry => entry.models
         .filter(model => model.operations.includes("text_generation")).map(model => ({ providerId: entry.provider.id, modelId: model.definitionId })));
       const selected = available.find(model => model.providerId === modelSelection.providerId && model.modelId === modelSelection.modelDefinitionId);
-      if (!selected) { toast.error("请在图片节点的高级设置中选择可理解图片的元素识别模型。"); return; }
+      if (!selected) { toast.error("请在当前节点的高级设置中选择可理解图片的元素识别模型。"); return; }
       const currentEditor = editor.current;
       const append = !insertAtCursor.current;
       const token = ++operation.current;
@@ -273,24 +348,31 @@ export function useCanvasImageMarking({ store, viewport, editorKey, canvasId, pr
       const id = `image-mark-${crypto.randomUUID()}`;
       setPending({ id, source, point });
       try {
-        const result = await promptNodeClient.run({ canvasId, sourceNodeId: `${targetKey}:image-mark`,
+        const isCurrent = () => {
+          const session = currentEditor.sessionRef.current;
+          if (token !== operation.current || editor.current !== currentEditor || !session || session.isComposing()) return false;
+          const liveSource = imageSource(store.getState().nodesById[source.key]);
+          if (!liveSource || !sameMediaReferenceTarget(liveSource.target, source.target)) throw new Error("原图片已更换，请重新标记。");
+          return true;
+        };
+        const original = await prepareCanvasMediaSource(source.target);
+        const suggestions = await recognizeImagePoint({ path: original.path, target: source.target }, point, {
+          canvasId, sourceNodeId: `${targetKey}:image-mark`,
           providerConnectionId: selected.providerId, modelDefinitionId: selected.modelId,
-          mode: "video_prompt", generalText: true, task: "generate", userPrompt: imageMarkRecognitionPrompt(point),
-          visionImages: [{ target: source.target, displayName: source.name }] });
-        if (token !== operation.current || editor.current !== currentEditor) return;
-        const liveSource = imageSource(store.getState().nodesById[source.key]);
-        if (!liveSource || !sameMediaReferenceTarget(liveSource.target, source.target)) throw new Error("原图片已更换，请重新标记。");
-        const suggestions = parseImageMarkSuggestions(result.rawModelOutput || result.optimizedPrompt, point);
+        }, isCurrent).finally(original.release);
+        if (suggestions == null || !isCurrent()) return;
+        const [first] = suggestions;
+        if (!first) throw new Error("识别模型没有返回可用的局部元素，请重新点选。");
         if (source.key !== targetKey) {
           const connection = store.getState().connect(source.key, targetKey);
           if (connection.status === "rejected") throw new Error("这张图片暂时不能连接到当前节点，请换一张图片。");
         }
         const mark: ImageMark = { id, sourceKey: source.key, sourceName: source.name, sourceTarget: source.target, point, suggestions, selectedIndex: 0 };
-        currentEditor.sessionRef.current?.insertMarkReference({ markId: id, label: suggestions[0]!.label, description: imageMarkDescription(mark), color: "#ffffff", append, padded: true });
+        currentEditor.sessionRef.current?.insertMarkReference({ markId: id, label: first.label, description: imageMarkDescription(mark), color: "#ffffff", append, padded: true });
         insertAtCursor.current = false;
         patchMarks(marks => [...marks, mark]);
       } catch (error) {
-        if (token === operation.current) toast.error("未识别出任何内容，请重新尝试。", { description: backendErrorMessage(error), duration: 8000 });
+        if (token === operation.current) toast.error("元素标记失败", { description: backendErrorMessage(error), duration: 8000 });
       } finally { if (token === operation.current) { busy.current = false; setPending(null); } }
     };
     const down = (event: PointerEvent) => {
@@ -328,10 +410,11 @@ export function useCanvasImageMarking({ store, viewport, editorKey, canvasId, pr
 
   const context = useMemo(() => ({ targetKey, register, start, stop }), [targetKey, register, start, stop]);
   const menuMark = marks.find(mark => mark.id === menu?.id);
+  const resize = entry?.type === "gen" && entry.data.kind === "image" ? resizeMark : undefined;
   const overlays = <>
-    {targetKey ? marks.map(mark => <ImageMarkOverlay key={mark.id} viewport={viewport} store={store} mark={mark} onMenu={openMenu} onDelete={remove} />) : null}
+    {targetKey ? marks.map(mark => <ImageMarkOverlay key={mark.id} viewport={viewport} store={store} mark={mark} onMenu={openMenu} onDelete={remove} onResize={resize} />) : null}
     {targetKey && pending ? <ImageMarkOverlay key={pending.id} viewport={viewport} store={store} pending={pending} onMenu={openMenu} onDelete={remove} /> : null}
-    {menu && menuMark ? <SuggestionMenu mark={menuMark} anchor={menu.anchor} onSelect={index => selectSuggestion(menuMark, index)} onClose={closeMenu} /> : null}
+    {menu && menuMark ? <SuggestionMenu mark={menuMark} anchor={menu.anchor} onSelect={index => updateMark({ ...menuMark, selectedIndex: index })} onClose={closeMenu} /> : null}
   </>;
   return { context, targetKey, stop, overlays };
 }

@@ -1,21 +1,28 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ClipEdit, ClipTimelineSettings } from "../../lib/videoClipEditing";
-import { prepareVideoEditSource } from "../../lib/videoLocalEdit";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
+import { Maximize, Pause, Play } from "lucide-react";
+import type { ClipAudio, ClipEdit, ClipTimelineSettings, ClipVisual } from "../../lib/videoClipEditing";
+import { clipAudioDuration } from "../../lib/videoClipEditing";
+import { prepareCanvasMediaSource, prepareVideoEditSource } from "../../lib/videoLocalEdit";
 import type { VideoClipParams } from "./videoClipModes";
 import { clipTimelineLayout } from "./clipTimelineLayout";
 import { ClipTextOverlay } from "./ClipTextOverlay";
 import { loadClipFont } from "../../lib/clipTypography";
 
-const timeLabel = (seconds: number) => `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(2).padStart(5, "0")}`;
+const timeLabel = (seconds: number) => {
+  const whole = Math.floor(seconds + 1e-6);
+  return `${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}`;
+};
 type Layout = ReturnType<typeof clipTimelineLayout>[number];
 
-function VideoLayer({ item, position, playing, active, opacity, gain, muted, onReady, onError }: {
+function VideoLayer({ item, position, playing, active, opacity, gain, muted, onReady, onError, previewKey, framing }: {
   item: Layout; position: number; playing: boolean; active: boolean; opacity: number; gain: number; muted: boolean;
   onReady: (key: string, ready: boolean) => void; onError: (error: unknown) => void;
+  previewKey?: string; framing?: CSSProperties;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [src, setSrc] = useState("");
-  const key = JSON.stringify([item.index, item.clip.target]);
+  const key = previewKey ?? JSON.stringify([item.index, item.clip.target]);
   useEffect(() => {
     let disposed = false;
     let release: (() => Promise<void>) | undefined;
@@ -33,20 +40,71 @@ function VideoLayer({ item, position, playing, active, opacity, gain, muted, onR
     if (!playing || Math.abs(video.currentTime - desired) > 0.22) video.currentTime = desired;
     video.volume = Math.max(0, Math.min(1, item.clip.volume * gain));
     video.muted = muted;
-    if (playing && active) { if (video.paused) void video.play().catch(onError); }
+    if (playing && active) { if (video.paused) void video.play().catch(error => {
+      if (!(error instanceof DOMException && error.name === "AbortError")) onError(error);
+    }); }
     else video.pause();
   }, [src, position, playing, active, item, gain, muted, onError]);
   return src ? <video ref={ref} src={src} preload="auto" playsInline aria-hidden="true"
-    style={{ opacity: active ? opacity : 0 }}
+    style={{ ...framing, opacity: active ? opacity : 0 }}
     onLoadedMetadata={() => { if (ref.current) ref.current.currentTime = item.clip.start; }}
     onCanPlay={() => onReady(key, true)} onWaiting={() => onReady(key, false)}
     onError={() => onError(new Error(`无法预览“${item.clip.name}”，请检查原文件。`))} /> : null;
 }
 
+function visualPlacement(track: ClipVisual, aspect: number): CSSProperties {
+  if (track.mode === "b_roll") return { objectFit: "cover" };
+  const horizontal = 2.5 * Math.min(1, 1 / aspect) + "%";
+  const vertical = 2.5 * Math.min(1, aspect) + "%";
+  return { inset: "auto", width: track.scale * 100 + "%", height: track.scale * 100 + "%",
+    ...(track.corner.endsWith("left") ? { left: horizontal } : { right: horizontal }),
+    ...(track.corner.startsWith("top") ? { top: vertical } : { bottom: vertical }),
+    objectFit: "contain", background: "black" };
+}
+
+function AudioLayer({ track, position, playing, onError }: { track: ClipAudio; position: number; playing: boolean; onError: (error: unknown) => void }) {
+  const ref = useRef<HTMLAudioElement>(null);
+  const [src, setSrc] = useState("");
+  const targetKey = JSON.stringify(track.target);
+  useEffect(() => {
+    let disposed = false;
+    let release: (() => Promise<void>) | undefined;
+    setSrc("");
+    void prepareCanvasMediaSource(track.target).then(source => {
+      if (disposed) { void source.release(); return; }
+      release = source.release; setSrc(source.src);
+    }).catch(error => { if (!disposed) onError(error); });
+    return () => { disposed = true; if (release) void release(); };
+  }, [targetKey, onError]);
+  useEffect(() => {
+    const audio = ref.current;
+    if (!audio || !src || !Number.isFinite(audio.duration)) return;
+    const elapsed = position - track.offset;
+    const duration = clipAudioDuration(track);
+    const speed = track.speed ?? 1;
+    if (elapsed < 0 || elapsed >= duration || !playing) audio.pause();
+    const time = Math.max(track.start, Math.min(track.end, track.start + elapsed * speed));
+    audio.playbackRate = speed;
+    if (Math.abs(audio.currentTime - time) > (playing ? 0.12 : 0.01)) audio.currentTime = time;
+    const fade = track.fade ? Math.min(0.3, duration / 2) : 0;
+    const fadeIn = Math.min(track.fadeIn ?? fade, duration);
+    const fadeOut = Math.min(track.fadeOut ?? fade, duration);
+    const gain = Math.max(0, Math.min(1, fadeIn ? elapsed / fadeIn : 1)) *
+      Math.max(0, Math.min(1, fadeOut ? (duration - elapsed) / fadeOut : 1));
+    audio.muted = track.muted ?? false;
+    audio.volume = Math.max(0, Math.min(1, track.volume * gain));
+    if (playing && elapsed >= 0 && elapsed < duration && audio.paused) {
+      void audio.play().catch(error => { if (error instanceof DOMException && error.name === "AbortError") return; onError(error); });
+    }
+  }, [src, position, playing, track, onError]);
+  return src ? <audio ref={ref} src={src} preload="auto" onError={() => onError(new Error(`无法预览音频“${track.name}”。`))} /> : null;
+}
+
 /** One project clock drives both sides of a transition, captions, seeking and source previews. */
-export function ClipTimelinePlayer({ clips, settings, params, seek, onPosition, onError }: {
+export function ClipTimelinePlayer({ clips, settings, params, seek, transport, showVideo, showAudio, onPosition, onError }: {
   clips: readonly ClipEdit[]; settings: ClipTimelineSettings; params: VideoClipParams;
   seek: { readonly index: number; readonly nonce: number; readonly time?: number };
+  transport: HTMLDivElement | null; showVideo: boolean; showAudio: boolean;
   onPosition: (index: number, sourceSeconds: number, timelineSeconds: number) => void;
   onError: (error: unknown) => void;
 }) {
@@ -56,13 +114,24 @@ export function ClipTimelinePlayer({ clips, settings, params, seek, onPosition, 
   const [playing, setPlaying] = useState(false);
   const [ready, setReady] = useState<ReadonlySet<string>>(new Set());
   const [fontsReady, setFontsReady] = useState(false);
+  const previewRef = useRef<HTMLElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const [stageHeight, setStageHeight] = useState(350);
+  const [available, setAvailable] = useState({ width: 0, height: 0 });
   const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   useEffect(() => {
-    const stage = stageRef.current; if (!stage) return;
-    const observer = new ResizeObserver(entries => setStageHeight(entries[0]?.contentRect.height ?? 350));
-    observer.observe(stage); return () => observer.disconnect();
+    const stage = stageRef.current;
+    const preview = previewRef.current;
+    if (!stage || !preview) return;
+    const observer = new ResizeObserver(entries => {
+      for (const { target, contentRect } of entries) {
+        if (target === stage) setStageHeight(contentRect.height);
+        else setAvailable({ width: contentRect.width, height: contentRect.height });
+      }
+    });
+    observer.observe(preview);
+    observer.observe(stage);
+    return () => observer.disconnect();
   }, []);
   const callbackRef = useRef({ onError, onPosition });
   useEffect(() => { callbackRef.current = { onError, onPosition }; }, [onError, onPosition]);
@@ -84,7 +153,10 @@ export function ClipTimelinePlayer({ clips, settings, params, seek, onPosition, 
   const current = visible[0] ?? layout[0];
   const upcoming = current ? layout[current.index + (visible.length > 1 ? 2 : 1)] : undefined;
   const layers = upcoming && upcoming.start - now < 1 ? [...visible, upcoming] : visible;
-  const buffered = visible.length > 0 && visible.every(item => ready.has(JSON.stringify([item.index, item.clip.target])));
+  const visuals = showVideo ? (settings.visuals ?? []).filter(track => track.offset - now < 1 &&
+    track.offset + track.end - track.start > now) : [];
+  const buffered = visible.length > 0 && visible.every(item => ready.has(JSON.stringify([item.index, item.clip.target]))) &&
+    visuals.every(track => track.offset > now || ready.has(track.id));
   const tick = playing && buffered && fontsReady;
   useEffect(() => {
     if (!tick) return;
@@ -103,14 +175,15 @@ export function ClipTimelinePlayer({ clips, settings, params, seek, onPosition, 
   }, [current?.index, now]);
   const ratio = params.aspectRatio.split(":").map(Number);
   const aspect = (ratio[0] ?? 16) / (ratio[1] ?? 9);
+  const previewWidth = Math.floor(Math.min(available.width, available.height * aspect));
   const shortSide = Number(params.resolution.replace("P", ""));
   const outputHeight = aspect >= 1 ? shortSide : Math.round(shortSide / aspect / 2) * 2;
   const pixelRatio = stageHeight / outputHeight;
   const transition = visible.length === 2 ? visible[0]?.clip.transition : null;
   const phase = visible.length === 2 ? (now - visible[1]!.start) / visible[0]!.overlap : 0;
   const captions = settings.subtitles === "hidden" ? [] : visible.filter(item => item.clip.caption.trim()).map(item => item.clip.caption);
-  return <section className="clip-timeline__project-preview" aria-label="整片预览">
-    <div ref={stageRef} className="clip-timeline__stage" style={{ aspectRatio: aspect, maxWidth: `${350 * aspect}px`, background: transition?.kind === "white" ? "white" : "black" }}>
+  return <section ref={previewRef} className="clip-timeline__project-preview" aria-label="整片预览">
+    <div ref={stageRef} className="clip-timeline__stage" style={{ width: previewWidth, height: Math.floor(previewWidth / aspect), background: transition?.kind === "white" ? "white" : "black" }}>
       {layers.map(item => {
         const isIncoming = visible.length === 2 && visible[1]?.index === item.index;
         const isOutgoing = visible.length === 2 && visible[0]?.index === item.index;
@@ -126,17 +199,24 @@ export function ClipTimelinePlayer({ clips, settings, params, seek, onPosition, 
           opacity *= factor; gain *= factor;
         }
         return <VideoLayer key={JSON.stringify([item.index, item.clip.target])} item={item} position={now} playing={tick}
-          active={visible.includes(item)} opacity={opacity} gain={gain} muted={settings.muted} onReady={prepared} onError={report} />;
+          active={visible.includes(item)} opacity={showVideo ? opacity : 0} gain={gain} muted={settings.muted} onReady={prepared} onError={report} />;
       })}
+      {visuals.map((track, index) => <VideoLayer key={track.id} previewKey={track.id} framing={visualPlacement(track, aspect)}
+        item={{ index: -index - 1, start: track.offset, end: track.offset + track.end - track.start, overlap: 0,
+          clip: { target: track.target, name: track.name, start: track.start, end: track.end, volume: 0, fade: false, caption: "" } }}
+        position={now} playing={tick} active={track.offset <= now} opacity={1} gain={0} muted
+        onReady={prepared} onError={report} />)}
+      {showAudio && !settings.audioMuted ? settings.audio.filter(track => track.offset - now < 1 && track.offset + clipAudioDuration(track) > now - 0.25)
+        .map(track => <AudioLayer key={track.id} track={track} position={now} playing={tick} onError={report} />) : null}
       {settings.overlays.filter(item => now >= item.start && now < item.end && (item.kind === "text" || settings.subtitles !== "hidden")).map(item => <ClipTextOverlay key={item.id} overlay={item} seconds={now} width={pixelRatio} height={pixelRatio} reducedMotion={reducedMotion} onError={report} />)}
       {captions.length > 0 ? <span className="clip-timeline__overlay" style={{ left: "50%", top: "88%", fontSize: "4.5cqh", color: "white" }}>{captions.join("\n")}</span> : null}
     </div>
-    <div className="clip-timeline__transport">
-      <button type="button" aria-label={playing ? "暂停整片预览" : "播放整片预览"} disabled={!clips.length || !fontsReady} onClick={() => { if (position >= total) setPosition(0); setPlaying(value => !value); }}>{playing ? "暂停" : "播放整片"}</button>
-      <output aria-live="off">{timeLabel(position)} / {timeLabel(total)}</output>
-      <button type="button" onClick={() => { void stageRef.current?.requestFullscreen().catch(report); }}>全屏预览</button>
-    </div>
-    <input type="range" aria-label="整片播放位置" min={0} max={Math.max(total, 0.001)} step={0.01} value={Math.min(position, total)} onChange={event => setPosition(event.target.valueAsNumber)} />
+    {transport ? createPortal(<>
+      <output>{timeLabel(position)}</output>
+      <button type="button" className="clip-timeline__play" aria-label={playing ? "暂停整片预览" : "播放整片预览"} disabled={!clips.length || !fontsReady} onClick={() => { if (position >= total) setPosition(0); setPlaying(value => !value); }}>{playing ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" />}</button>
+      <output>{timeLabel(total)}</output>
+      <button type="button" aria-label="全屏预览" title="全屏预览" onClick={() => { void stageRef.current?.requestFullscreen().catch(report); }}><Maximize size={14} /></button>
+    </>, transport) : null}
     {settings.overlays.some(item => item.animation && item.animation.type !== "none") ? <label className="clip-timeline__check"><input type="checkbox" checked={reducedMotion} onChange={event => setReducedMotion(event.target.checked)} />减少预览动效（导出保留动画）</label> : null}
     {playing && !buffered ? <p role="status">正在准备下一段预览…</p> : null}
     {!fontsReady ? <p role="status">正在准备预览字体…</p> : null}

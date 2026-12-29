@@ -4,22 +4,32 @@ import { useEscapeHandler } from "../../components/escapeArbiter";
 import "./CanvasChromeOverlays.css";
 import { Icon } from "../../components/Icon";
 import { useFloatingLayerAnchor, useDismissOnOutside } from "../create/useFloatingLayerAnchor";
+import { FloatingLayerParentContext } from "../create/floatingLayerFamily";
 import "./CanvasNodeActionsMenu.css";
 
 /** 节点操作统一收进按需展开的浮层，避免按钮压在图片和标题上。 */
-export function CanvasNodeActionsMenu({ label, children, icon, tooltip = "更多操作", preferAbove = false, triggerClassName }: {
+export function CanvasNodeActionsMenu({
+  label, children, icon, tooltip = "更多操作", preferAbove = false, triggerClassName, menuClassName, menuWidth, menuAlign,
+  menuMaxHeight = 320,
+}: {
   readonly label: string;
   readonly children: ReactNode;
   readonly icon?: ReactNode;
   readonly tooltip?: string;
   readonly preferAbove?: boolean;
   readonly triggerClassName?: string;
+  readonly menuClassName?: string;
+  readonly menuWidth?: number;
+  readonly menuAlign?: "start" | "end";
+  readonly menuMaxHeight?: number;
 }) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
   const { ref: layerRef, layerId } = useFloatingLayerAnchor<HTMLDivElement>({
-    open, anchorRef, minWidth: 196, maxHeight: 320, preferAbove,
+    open, anchorRef, minWidth: menuWidth ?? 196, maxWidth: menuWidth, maxHeight: menuMaxHeight, preferAbove,
+    ...(menuAlign ? { align: menuAlign, gap: 4, fitContent: true } : {}),
+    ...(menuClassName ? { sideMenuParent: ".canvas-node-actions__menu", followAnchor: true } : {}),
   });
   const close = useCallback(() => setOpen(false), []);
   useDismissOnOutside(open, layerRef, anchorRef, close, layerId);
@@ -36,7 +46,7 @@ export function CanvasNodeActionsMenu({ label, children, icon, tooltip = "更多
       {icon ?? <Icon name="dots-three-vertical" size="sm" aria-hidden="true" />}
     </button>
     {open ? createPortal(<div ref={layerRef} id={menuId} role="dialog" aria-label={label}
-      className="canvas-context-menu canvas-node-actions__menu nodrag nopan nowheel"
+      className={`canvas-context-menu canvas-node-actions__menu nodrag nopan nowheel${menuClassName ? " " + menuClassName : ""}`}
       onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}
       onClick={event => {
         event.stopPropagation();
@@ -56,7 +66,7 @@ export function CanvasNodeActionsMenu({ label, children, icon, tooltip = "更多
           : event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : null;
         if (next != null) { event.preventDefault(); event.stopPropagation(); buttons[next]?.focus(); }
       }}>
-      {children}
+      <FloatingLayerParentContext.Provider value={layerId}>{children}</FloatingLayerParentContext.Provider>
     </div>, document.body) : null}
   </>;
 }

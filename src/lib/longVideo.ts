@@ -215,7 +215,7 @@ export function resolveLongVideoSettings(
   const selected = { ...DEFAULT_LONG_VIDEO, ...settings };
   if (selected.plannerProviderId && selected.plannerModelId) return selected;
   for (const entry of catalog) {
-    const model = entry.provider.enabled
+    const model = entry.provider.enabled && !entry.provider.paused
       ? entry.models.find((item) => item.operations.includes("text_generation"))
       : undefined;
     if (model)

@@ -1,0 +1,39 @@
+.canvas-retake-preview { position: relative; width: 100%; height: 100%; display: grid; place-items: center; background: #000; overflow: hidden; }
+.canvas-retake-preview video { width: 100%; height: 100%; object-fit: contain; }
+.canvas-retake-source-label { position: absolute; z-index: 2; top: 12px; left: 12px; max-width: calc(100% - 24px); display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 4px; color: #fff; background: rgb(0 0 0 / 55%); font-size: 12px; pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.video-node-editor:has(.canvas-retake-layout) { background: transparent; border: 0; box-shadow: none; overflow: visible; }
+.video-node-editor:has(.canvas-retake-layout) .video-node-editor__heading { top: 80px; }
+.canvas-retake-layout { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
+.canvas-retake-layout > .video-node-editor__form { background: var(--canvas-controls-bg); border: 1px solid var(--canvas-controls-border); border-radius: 12px; }
+.canvas-retake-layout .canvas-gen-node__prompt-input,
+.canvas-retake-layout .prompt-mention,
+.canvas-retake-layout .prompt-mention__surface,
+.canvas-retake-layout .prompt-mention__field { width: 100%; min-width: 0; box-sizing: border-box; }
+.canvas-retake-timeline { display: flex; align-items: center; flex: 0 0 56px; box-sizing: border-box; height: 56px; width: 100%; padding: 4px 20px 4px 4px; gap: 16px; border-radius: 12px; background: var(--canvas-controls-bg); color: var(--canvas-controls-text); box-shadow: var(--shadow-ll-float); }
+.canvas-retake-track { position: relative; min-width: 0; flex: 1; height: 48px; overflow: hidden; border-radius: 8px; background: #000; touch-action: none; }
+.canvas-retake-thumbs { position: absolute; inset: 0; display: flex; overflow: hidden; border-radius: inherit; }
+.canvas-retake-thumbs img { width: 8.3333%; min-width: 0; height: 48px; object-fit: cover; pointer-events: none; }
+.canvas-retake-gap { position: absolute; top: 0; bottom: 0; z-index: 1; display: grid; place-items: center; background: rgb(0 0 0 / 50%); overflow: hidden; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.canvas-retake-range { --retake-range-color: #3b82f6; position: absolute; z-index: 2; inset-block: 0; border: 2px solid var(--retake-range-color); border-radius: 8px; box-sizing: border-box; container-type: inline-size; }
+.canvas-retake-range-duration { position: absolute; z-index: 2; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 4px 8px; border-radius: 6px; background: rgb(0 0 0 / 88%); color: #fff; font-size: 12px; line-height: 18px; white-space: nowrap; pointer-events: none; }
+.canvas-retake-range-select { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; cursor: pointer; }
+.canvas-retake-range-delete { position: absolute; z-index: 4; top: 50%; left: min(calc(50% + 26px), calc(100% - 30px)); display: none; place-items: center; transform: translateY(-50%); width: 20px; height: 20px; padding: 0; color: #fff; background: rgb(0 0 0 / 88%); border: 0; border-radius: 4px; cursor: pointer; }
+.canvas-retake-range:hover .canvas-retake-range-delete:not(:disabled), .canvas-retake-range:focus-within .canvas-retake-range-delete:not(:disabled) { display: grid; }
+.canvas-retake-handle { position: absolute; inset-block: -2px; z-index: 3; display: grid; place-items: center; width: 12px; padding: 0; border: 0; background: var(--retake-range-color); cursor: ew-resize; touch-action: none; }
+.canvas-retake-handle.is-start { left: -2px; border-radius: 8px 0 0 8px; }
+.canvas-retake-handle.is-end { right: -2px; border-radius: 0 8px 8px 0; }
+.canvas-retake-handle i { width: 1px; height: 15px; border-radius: 1px; background: rgb(255 255 255 / 90%); }
+.canvas-retake-playhead { position: absolute; inset-block: 0; z-index: 10; width: 14px; padding: 0; border: 0; background: transparent; transform: translateX(-50%); touch-action: none; cursor: ew-resize; }
+.canvas-retake-playhead::after { content: ""; position: absolute; top: 2px; bottom: 2px; left: 6px; width: 2px; border-radius: 2px; background: #fff; box-shadow: 0 1px 3px #0008; pointer-events: none; }
+.canvas-retake-count { flex: none; font-size: 12px; line-height: 18px; color: var(--canvas-controls-text-muted); white-space: nowrap; }
+.canvas-retake-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--canvas-controls-bg); color: var(--canvas-controls-text-muted); font-size: 12px; }
+.canvas-retake-status button { padding: 4px 8px; border: 1px solid var(--canvas-controls-border); border-radius: 6px; background: transparent; color: var(--canvas-controls-text); }
+.mention-chip.mention-chip--retake-range { padding-inline: 8px; margin-inline: 4px; border-color: var(--canvas-controls-border); background: rgb(255 255 255 / 15%); border-radius: 8px; color: var(--canvas-controls-text); }
+.mention-chip--retake-range svg { flex: none; opacity: .6; }
+.mention-chip--retake-range::before { display: none; }
+.canvas-retake-timeline :is(button, [tabindex]):focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+@container (width < 62px) {
+  .canvas-retake-range-duration { visibility: hidden; }
+  .canvas-retake-range-delete { left: 50%; transform: translate(-50%, -50%); }
+}
+@media (prefers-reduced-motion: reduce) { .canvas-retake-layout * { transition: none; } }

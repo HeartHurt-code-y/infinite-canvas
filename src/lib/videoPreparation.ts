@@ -23,9 +23,10 @@ const sourceSchema = v.variant("kind", [
   }),
   v.object({ kind: v.literal("local_file"), path: text, ...sourceBase }),
 ]);
-const operationSchema = v.picklist(["extract_audio", "silent_video", "clip_video"]);
-const cropSchema = v.object({ x: positive, y: positive, width: positive, height: positive });
-const formatSchema = v.picklist(["wav", "original"]);
+const operationSchema = v.picklist(["extract_audio", "silent_video", "clip_video", "interpolate_video", "erase_subtitle_region", "white_model_reference"]);
+const cropSchema = v.object({ x: positive, y: positive, width: positive, height: positive, pixelAligned: v.optional(v.boolean()) });
+const resizeSchema = v.object({ width: index, height: index });
+const formatSchema = v.picklist(["wav", "original", "speech_wav"]);
 const probeSchema = v.object({
   durationSeconds: v.pipe(positive, v.minValue(Number.EPSILON)),
   width: index,
@@ -61,6 +62,7 @@ const jobSchema = v.object({
   endSeconds: positive,
   audioStreamIndex: v.nullish(index),
   format: formatSchema,
+  crop: v.nullish(cropSchema),
   status: v.picklist(["preparing", "processing", "paused", "completed", "failed", "cancelled"]),
   progress: v.nullish(v.pipe(positive, v.maxValue(100))),
   output: v.nullish(outputSchema),
@@ -87,6 +89,9 @@ export interface StartVideoPreparationCommand {
   /** Bind the request to the exact source measured by probe, never a preview lease. */
   readonly sourceIdentity: string;
   readonly crop?: VideoPreparationCrop;
+  readonly resize?: { readonly width: number; readonly height: number };
+  readonly targetFps?: number;
+  readonly eraseRegion?: VideoPreparationCrop;
 }
 
 const commandSchema = v.object({
@@ -99,6 +104,9 @@ const commandSchema = v.object({
   format: v.optional(formatSchema),
   sourceIdentity: text,
   crop: v.optional(cropSchema),
+  resize: v.optional(resizeSchema),
+  targetFps: v.optional(index),
+  eraseRegion: v.optional(cropSchema),
 });
 
 function requireDesktop() {

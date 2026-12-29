@@ -1,7 +1,7 @@
 /*
- * 创作台样式：整页外壳的即梦式视觉 + 底部参数工具条。
+ * 创作台样式：整页外壳的原站式视觉 + 底部参数工具条。
  *
- * 数值全部来自即梦 AI 创作页 2026-10-21 的实测计算样式与 CSS 分包，
+ * 数值全部来自原站 AI 创作页 2026-10-21 的实测计算样式与 CSS 分包，
  * 并且全部走 tokens.css 的 `--color-create-*` / `--size-create-*` /
  * `--create-text-*` 令牌组——本文件不新增颜色、圆角、间距或动效字面值。
  *
@@ -11,9 +11,9 @@
  *   资产库抽屉 320px / #1a1a1a / 等高
  */
 /*
- * 创作台样式：整页外壳的即梦式视觉。
+ * 创作台样式：整页外壳的原站式视觉。
  *
- * 数值全部来自即梦 AI 创作页 2026-10-21 的实测计算样式与 CSS 分包，
+ * 数值全部来自原站 AI 创作页 2026-10-21 的实测计算样式与 CSS 分包，
  * 并且全部走 tokens.css 的 `--color-create-*` / `--size-create-*` 令牌组——
  * 本文件不新增颜色、圆角、间距或动效字面值。
  *
@@ -23,24 +23,42 @@
  *   资产库抽屉 320px / #1a1a1a / 等高
  */
 
+@font-face {
+  font-family: "Jimeng Studio Heading";
+  src: url("./assets/fzyashjw-demibold.woff") format("woff");
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Jimeng Studio Heading";
+  src: url("./assets/fzyashjw-regular.woff") format("woff");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
 /* ── 页面骨架 ───────────────────────────────────────────────────────── */
 
 .create-surface {
+  --create-heading-font: "Jimeng Studio Heading", var(--font-jimeng);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
   height: 100%;
   min-height: 0;
   /*
    * 顶栏的定位上下文。
-   * 顶栏挂在整页上（即梦实测 `top-actions-host` 绝对定位在整页容器里），
+   * 顶栏挂在整页上（原站实测 `top-actions-host` 绝对定位在整页容器里），
    * 资产库抽屉开合时主区变窄但顶栏不动——所以定位基准必须是整页，
    * 不能是 `.create-main`。
    */
   position: relative;
-  background: var(--color-create-canvas);
+  background: var(--color-create-tools-background);
   color: var(--color-create-text);
   /*
-   * 即梦的字体栈：正文 CapCut Sans（字节自研）+ 中文系统字体回退。
+   * 原站的字体栈：正文 CapCut Sans（字节自研）+ 中文系统字体回退。
    * 用通用无衬线会一眼看出不是原站（字面宽度与灰度都不同）。
    */
   font-family: var(--font-jimeng);
@@ -55,6 +73,10 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+}
+
+.create-main__workspace {
+  display: contents;
 }
 
 /* 内容列：记录流滚动，浮坞 sticky 在底部。 */
@@ -89,7 +111,6 @@
   padding: 14px 12px 12px;
   overflow: hidden;
   background: var(--color-create-sidebar);
-  border-right: 1px solid var(--color-create-edge);
   transition: width var(--dur-short) var(--ease-out);
 }
 
@@ -101,7 +122,7 @@
 .create-sidebar[data-collapsed="true"] .create-sidebar__nav-label,
 .create-sidebar[data-collapsed="true"] .create-sidebar__section,
 .create-sidebar[data-collapsed="true"] .create-sidebar__sub-action,
-.create-sidebar[data-collapsed="true"] .create-sidebar__conversation-name {
+.create-sidebar[data-collapsed="true"] .create-sidebar__conversations {
   display: none;
 }
 
@@ -121,7 +142,7 @@
 .create-sidebar__brand {
   display: flex;
   align-items: center;
-  gap: var(--space-2xs);
+  gap: 8px;
   padding: 0;
   background: none;
   border: none;
@@ -130,18 +151,20 @@
 }
 
 .create-sidebar__logo {
-  display: grid;
-  place-items: center;
+  display: block;
   width: 2.5rem;
   height: 2.5rem;
-  border-radius: var(--radius-create-control);
-  background: var(--color-create-block);
+  object-fit: contain;
+}
+
+.create-sidebar__logo {
+  clip-path: inset(1% round 28%);
 }
 
 .create-sidebar__wordmark {
-  font-size: var(--text-lg);
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  display: block;
+  font: 600 16px/1.2 var(--create-heading-font);
+  white-space: nowrap;
 }
 
 .create-sidebar__toggle {
@@ -165,13 +188,16 @@
 .create-sidebar__content {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2xs);
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding-right: var(--space-xs);
+  padding-right: 0;
   scrollbar-width: none;
+}
+
+.create-sidebar__content > * {
+  flex-shrink: 0;
 }
 
 .create-sidebar__content::-webkit-scrollbar {
@@ -181,14 +207,14 @@
 .create-sidebar__nav {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3xs);
+  gap: var(--space-2xs);
 }
 
 .create-sidebar__nav-item {
   display: flex;
   align-items: center;
   gap: var(--space-xs);
-  height: 2.25rem;
+  height: var(--size-create-sidebar-nav-item);
   padding: 0 var(--space-xs);
   background: none;
   border: none;
@@ -201,7 +227,12 @@
   cursor: pointer;
 }
 
-.create-sidebar__nav-item:hover {
+.create-sidebar__nav-item .create-sidebar__nav-icon {
+  flex: none; width: var(--size-create-sidebar-icon); height: var(--size-create-sidebar-icon);
+  margin-inline: var(--space-3xs);
+}
+
+.create-sidebar__nav-item:is(:hover, [aria-current="page"]) {
   background: var(--color-create-block);
 }
 
@@ -214,23 +245,42 @@
   background: none;
 }
 
-/*
- * 当前项（创作）不加底色。
- *
- * 即梦的主导航项底色一律透明：当前分区是靠「对话」区里那一项的高亮来表达的，
- * 导航本身不做选中态。这里保留 aria-current="page" 给读屏软件，
- * 视觉上跟即梦一致。
- */
-
 .create-sidebar__projects {
   display: flex;
   flex-direction: column;
   gap: var(--space-3xs);
-  margin-top: var(--space-md);
+  margin-top: var(--space-sm);
 }
 
+.create-sidebar__projects + .create-sidebar__projects {
+  margin-top: var(--space-xs);
+}
+
+.create-sidebar[data-collapsed="true"] .create-sidebar__projects {
+  display: none;
+}
+
+.create-sidebar__section-row {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-2xs);
+  height: var(--size-create-sidebar-section); padding-inline-end: var(--space-2xs);
+}
+.create-sidebar__section-actions {
+  display: flex; align-items: center; gap: var(--space-2xs); opacity: 0; pointer-events: none;
+}
+.create-sidebar__section-row:is(:hover, :focus-within) .create-sidebar__section-actions { opacity: 1; pointer-events: auto; }
+@media (hover: none) {
+  .create-sidebar__section-actions { opacity: 1; pointer-events: auto; }
+}
+.create-sidebar__section-actions button {
+  display: inline-grid; place-items: center; min-width: var(--size-create-sidebar-action);
+  height: var(--size-create-sidebar-action); padding: 0 var(--space-2xs); border: 0; border-radius: var(--radius-xs);
+  background: transparent; color: var(--color-create-text-soft); font: inherit; line-height: 1; cursor: pointer;
+}
+.create-sidebar__section-actions button:enabled:hover { background: var(--color-create-block); color: var(--color-create-text); }
+.create-sidebar__section-actions button:disabled { opacity: .42; cursor: default; }
+
 .create-sidebar__section {
-  padding: var(--space-xs) var(--space-xs) 5px;
+  flex: 1 1 auto; height: 100%; padding: 0 var(--space-xs);
   background: none;
   border: none;
   border-radius: var(--radius-sm);
@@ -262,22 +312,99 @@
   color: var(--color-create-text);
 }
 
+.create-sidebar__conversations,
+.create-sidebar__conversation-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3xs);
+  min-width: 0;
+}
+
+.create-sidebar__conversation-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  border-radius: var(--radius-create-control);
+}
+
 .create-sidebar__conversation {
   display: flex;
   align-items: center;
-  gap: var(--space-2xs);
-  height: 2.5rem;
-  padding: 0 var(--space-2xs);
+  gap: var(--space-xs);
+  height: var(--size-create-sidebar-nav-item);
+  padding: 0 var(--space-xs);
   border-radius: var(--radius-create-control);
-  background: var(--color-create-block);
+  min-width: 0;
+  background: transparent;
+  border: none;
   color: var(--color-create-text);
   font-size: var(--create-text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.create-sidebar__conversation[aria-current],
+.create-sidebar__conversation:hover,
+.create-sidebar__conversation-row[data-active="true"] {
+  background: var(--color-create-block);
+}
+
+.create-sidebar__conversation-more,
+.create-sidebar__conversation-actions button {
+  min-height: 1.75rem;
+  padding: 0 var(--space-2xs);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-create-text-soft);
+  cursor: pointer;
+}
+
+.create-sidebar__conversation-more:hover,
+.create-sidebar__conversation-actions button:hover {
+  background: var(--color-create-block-hover);
+  color: var(--color-create-text);
+}
+
+.create-sidebar__conversation-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3xs);
+  font-size: var(--create-text-sm);
+}
+
+.create-sidebar__conversation-actions > .create-sidebar__conversation-name { flex: 1; min-width: 0; }
+.create-sidebar__conversation-actions > button { flex: none; white-space: nowrap; }
+.create-sidebar__conversation-restore {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  width: 100%;
+  padding-inline: 8px 2px;
+}
+
+.create-sidebar__conversation-pin {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--color-create-text-mute);
+}
+
+.create-sidebar__conversation-entry input {
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-2xs);
+  border: 1px solid var(--color-create-edge);
+  border-radius: var(--radius-xs);
+  background: var(--color-create-block);
+  color: var(--color-create-text);
+  font: inherit;
 }
 
 .create-sidebar__conversation-thumb {
   display: grid;
   place-items: center;
   width: 1.75rem;
+  flex-shrink: 0;
   height: 1.75rem;
   border-radius: var(--radius-xs);
   background: var(--color-create-block-hover);
@@ -295,14 +422,14 @@
 /*
  * 顶栏。
  *
- * 挂在整页上（即梦实测 `top-actions-host` 是 `position: absolute; right: 20px`
+ * 挂在整页上（原站实测 `top-actions-host` 是 `position: absolute; right: 20px`
  * 的整页级容器，z=100）。资产库抽屉开合时主区会变窄
- * （即梦实测：主区 1707 → 1147.3），但**顶栏不动**——
+ * （原站实测：主区 1707 → 1147.3），但**顶栏不动**——
  * 它锚在整页右缘，不在内容列里。
  *
  * 本项目的抽屉是页面第三列，占整页右缘 320px。顶栏若仍贴整页右缘，
  * 就会压在抽屉上方；所以抽屉打开时让开一段，抽屉收起时贴回整页右缘。
- * 「顶栏位置不随主区宽度变化」这个语义与即梦一致。
+ * 「顶栏位置不随主区宽度变化」这个语义与原站一致。
  */
 .create-topbar {
   position: absolute;
@@ -320,105 +447,40 @@
   right: calc(20px + var(--size-create-drawer));
 }
 
-/*
- * 图标组：搜索 / 筛选 / 资产库三颗按钮同处一个带描边的圆角容器里。
- *
- * 即梦把三颗按钮装进一个 36px 高、圆角 8、底 rgba(18,18,18,.6)、
- * 1px 描边 rgba(255,255,255,.08) 的胶囊里（用户截图里红框标的就是它）。
- * 分成三颗独立按钮会丢掉这一层「一组」的观感。
- *
- * 实测（2026-10-22）：容器底 rgba(18,18,18,.6)、内边距 4px 6px 4px 4px、
- * gap 2px，并且带 `backdrop-filter: blur(20px)`——即梦这层胶囊是半透明
- * 毛玻璃，底下的内容会透出来并被糊掉。
- */
 .create-topbar__group {
   display: flex;
   align-items: center;
   gap: var(--space-3xs);
-  height: 2.25rem;
-  padding: var(--space-2xs) 6px var(--space-2xs) var(--space-2xs);
+  min-height: 2.25rem;
+  padding: var(--space-3xs) var(--space-2xs);
   border: 1px solid var(--color-create-stroke);
   border-radius: var(--radius-create-control);
   background: rgb(18 18 18 / 0.6);
   backdrop-filter: blur(20px);
 }
 
-/*
- * 搜索盒。
- *
- * 实测即梦（`container-hIYST1` + `collapsed-pFleT7` / `expanded-cF4Rao`）：
- *   - 收起态：容器 28×28，input 宽 **4px**（被容器裁掉，只露出放大镜图标）；
- *   - 展开态：容器 254×28，input 宽 226px；
- *   - 容器宽度过渡 `width .2s cubic-bezier(.4,0,.2,1)`；
- *   - input 常驻 DOM，展开/收起不重建节点。
- * 容器从右往左生长（靠右对齐），所以展开时整组跟着左移，
- * 后面的分隔线与筛选钮重新排布，而不是被盖住。
- */
 .create-topbar__search-box {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  width: 1.75rem;
-  height: 1.75rem;
-  overflow: hidden;
-  transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.create-topbar__search-box[data-open="true"] {
-  width: 15.875rem;
-}
-
-.create-topbar__search-icon {
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  width: 1.75rem;
-  height: 1.75rem;
-  color: var(--color-create-text-mute);
-  cursor: pointer;
+  gap: var(--space-3xs);
 }
 
 .create-topbar__search-box input {
-  /*
-   * 收起态固定 4px（`flex-basis` 而非 `width`：容器 `justify-content: flex-end`
-   * 把它压到最小，被 `overflow: hidden` 裁掉，只露出放大镜）。
-   */
-  flex: 0 0 4px;
-  width: 4px;
+  width: min(14rem, 33vw);
   min-width: 0;
-  height: 100%;
-  padding: 0;
+  height: 1.875rem;
+  padding: 0 var(--space-2xs);
   background: none;
   border: none;
-  outline: none;
+  border-radius: var(--radius-xs);
   color: var(--color-create-text);
   font-family: inherit;
   font-size: var(--create-text-sm);
 }
 
-/*
- * 焦点环。
- *
- * 这里把 `outline: none` 写掉了输入框自己的焦点指示，而全局的
- * `App.css` 里的 `input:focus-visible` 因为**源序更早**被压不住（`outline: none`
- * 来自后加载的 features/create 样式表）→ 顶栏搜索框**完全没有焦点指示**，
- * 键盘用户不知道自己在哪。
- * 所以在这里显式补一道焦点环。
- */
 .create-topbar__search-box input:focus-visible {
   outline: var(--rule-active) solid var(--color-focus);
   outline-offset: calc(-1 * var(--rule-active));
-}
-
-/*
- * 展开态把输入框放开，占满容器里图标之外的空间
- * （即梦实测：容器 254 − 图标 28 = 226）。
- */
-.create-topbar__search-box[data-open="true"] input {
-  flex: 1 1 auto;
-  width: auto;
-  padding: 0 0 0 var(--space-2xs);
-  cursor: text;
 }
 
 .create-topbar__search-box input::placeholder {
@@ -426,12 +488,12 @@
 }
 
 /*
- * 竖分隔线：即梦在「搜索 | 筛选 | 资产库」之间各放一道
+ * 竖分隔线：原站在「搜索 | 筛选 | 资产库」之间各放一道
  * 0.7×12 的短线（`.separator-mrCJU8`），把三颗按钮分成两段。
  */
 .create-topbar__separator {
   flex: 0 0 auto;
-  width: 0.7px;
+  width: 1px;
   height: 0.75rem;
   background: var(--color-create-divider);
 }
@@ -439,12 +501,13 @@
 .create-topbar__icon-button {
   display: grid;
   place-items: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  padding: 6px;
+  flex: none;
+  width: 1.875rem;
+  height: 1.875rem;
+  padding: 0;
   background: none;
   border: none;
-  border-radius: var(--radius-create-pill);
+  border-radius: var(--radius-xs);
   color: var(--color-create-text-soft);
   cursor: pointer;
 }
@@ -452,10 +515,6 @@
 .create-topbar__icon-button:hover {
   background: var(--color-create-block);
   color: var(--color-create-text);
-}
-
-.create-topbar__icon-button--search {
-  border-radius: var(--radius-create-control);
 }
 
 .create-topbar__icon-button[data-active="true"] {
@@ -472,7 +531,7 @@
  * 原先这里有一份 `.create-topbar__filter-menu` / `.create-topbar__filter-item`
  * （内联绝对定位、右对齐、三项），现在浮层改成走共享的
  * `useCreateFloatingLayerAnchor` + portal 到 body，左对齐触发器、缝隙 12px，
- * 区块按即梦的「日期 / 创作 / 分类 / 编辑 + 清空全部」重建。
+ * 区块按原站的「日期 / 创作 / 分类 / 编辑 + 清空全部」重建。
  * 这两条规则留着就是死样式，删掉。
  */
 
@@ -553,7 +612,7 @@
 }
 
 /*
- * 提示词区（即梦 `.prompt-suffix-labels-j3vb4p`）。
+ * 提示词区（原站 `.prompt-suffix-labels-j3vb4p`）。
  *
  * 默认只显示 **2 行**（48px），溢出时鼠标悬停展开成一块可滚动浮层：
  * 底色 #262626、圆角 8px、投影 `0 4px 12px #0000000f, 0 2px 6px #00000005`、
@@ -583,7 +642,7 @@
   scrollbar-width: auto;
 }
 
-/* 即梦的滚动条：16px 宽，滑块 6px 描边 + 17px 圆角。 */
+/* 原站的滚动条：16px 宽，滑块 6px 描边 + 17px 圆角。 */
 .create-record__labels[data-hovered="true"] .create-record__prompt-panel::-webkit-scrollbar {
   width: 16px;
 }
@@ -595,7 +654,7 @@
 }
 
 /*
- * 「使用提示词」按钮（即梦 `.use-text-VBsrOt` + `.absolute-position-WbEPuP`）。
+ * 「使用提示词」按钮（原站 `.use-text-VBsrOt` + `.absolute-position-WbEPuP`）。
  *
  * 绝对定位在展开层的右下角：文字 rgba(255,255,255,.6)、14px/24px，
  * 前面一枚 16×16 的图标。点它把这段提示词填进浮坞输入框。
@@ -746,7 +805,7 @@
 /*
  * 视频格。
  *
- * 即梦的**单条**视频占满整块媒体（`.video-card-xSqsby { width:100% }`，
+ * 原站的**单条**视频占满整块媒体（`.video-card-xSqsby { width:100% }`，
  * 活体实测 504px = 内容列宽），多条时才并排。所以只有一条时给 100%。
  */
 .create-record__cell--video {
@@ -856,7 +915,7 @@
   bottom: 0;
   z-index: var(--z-sticky);
   width: 100%;
-  /* 即梦的字体栈（浮坞要能独立渲染也保持原站字形）。 */
+  /* 原站的字体栈（浮坞要能独立渲染也保持原站字形）。 */
   font-family: var(--font-jimeng);
   max-width: var(--size-create-dock);
   margin: 0 auto;
@@ -1021,7 +1080,7 @@
 }
 
 /*
- * 聚焦时不画焦点框（即梦实测：提示词框聚焦后仍是无边框的）。
+ * 聚焦时不画焦点框（原站实测：提示词框聚焦后仍是无边框的）。
  *
  * 上面那条 `outline: none` 会被 `src/styles/studio-shell.css` 里的全局
  * `textarea:focus-visible` 盖掉——两者优先级相同（都是「一个类 + 一个元素」），
@@ -1080,7 +1139,7 @@
 /*
  * 抽屉是页面网格里的第三列（不是浮层）。
  *
- * 即梦的资产库面板就是 flex 兄弟节点：抽屉打开时内容列会变窄，
+ * 原站的资产库面板就是 flex 兄弟节点：抽屉打开时内容列会变窄，
  * 底部的提交钮不会被压在抽屉底下。用 position:fixed 的浮层做，
  * 浮坞右端会被挡住——这是「面板开着就发不了」的直接原因。
  */
@@ -1091,6 +1150,8 @@
   flex-direction: column;
   width: var(--size-create-drawer);
   height: 100%;
+  min-height: 0;
+  overflow: hidden;
   background: var(--color-create-drawer);
   border-left: 1px solid var(--color-create-edge);
   animation: create-drawer-in var(--dur-short) var(--ease-out);
@@ -1103,6 +1164,11 @@
  */
 .create-assets[hidden] {
   display: none;
+}
+
+/* 固定操作区占用自身高度，剩余空间交给素材列表滚动。 */
+.create-assets > :not(.create-assets__body) {
+  flex: none;
 }
 
 @keyframes create-drawer-in {
@@ -1498,7 +1564,7 @@
   background: var(--color-create-block-hover);
 }
 
-/* 设置入口：即梦那一版没有这一颗按钮，本项目必须有——
+/* 设置入口：原站那一版没有这一颗按钮，本项目必须有——
  * 模型列表为空时用户无处可去，入口不能藏。 */
 .create-settings {
   position: absolute;
@@ -1566,9 +1632,9 @@
 }
 
 /*
- * 边缘渐隐（即梦 `.content-pSzNV3` 的 mask 口径）。
+ * 边缘渐隐（原站 `.content-pSzNV3` 的 mask 口径）。
  *
- * 即梦按「还能往哪边滚」给滚动区挂类，再用 mask-image 做渐隐：
+ * 原站按「还能往哪边滚」给滚动区挂类，再用 mask-image 做渐隐：
  *   · 只有左侧可滚：linear-gradient(90deg, transparent, #000 32px)
  *   · 只有右侧可滚：linear-gradient(270deg, transparent, #000 32px)
  *   · 两边都可滚：linear-gradient(90deg, transparent 32px,
@@ -1638,7 +1704,7 @@
 /*
  * 工具条按钮的字体：Montserrat 打头。
  *
- * 即梦实测 `.toolbar-button-J5Ou4K` 的 font-family 是
+ * 原站实测 `.toolbar-button-J5Ou4K` 的 font-family 是
  * `Montserrat, "CapCut Sans", "PingFang SC", …`——拉丁数字与字母用
  * Montserrat，字面宽度更匀，和原站截图里的观感一致。
  */
@@ -1665,9 +1731,9 @@
 }
 
 /*
- * 参数放不下时的滚动浮层与按钮（即梦 `.scroll-button-container`）。
+ * 参数放不下时的滚动浮层与按钮（原站 `.scroll-button-container`）。
  *
- * 即梦实测（CSS 分包 `css/async/420`）：
+ * 原站实测（CSS 分包 `css/async/420`）：
  *   .scroll-button-container { display:flex; align-items:center; height:100%;
  *                             position:absolute; top:0; width:64px; z-index:9 }
  *   .scroll-button-container .scroll-button { opacity:0 }
@@ -1741,7 +1807,7 @@
   color: var(--color-text-2);
   font: inherit;
   /*
-   * 即梦的下拉（`lv-select`）用的是 **Montserrat 打头**的字体栈
+   * 原站的下拉（`lv-select`）用的是 **Montserrat 打头**的字体栈
    * （实测：Montserrat, "CapCut Sans", "PingFang SC, …），
    * 且字号是 **14px**（创作类型按钮 117 宽、技能 60 宽，字号都是 14px）；
    * 普通按钮（`lv-btn`，如「自动」）才是 12px。
@@ -1775,7 +1841,7 @@
   background: transparent;
 }
 
-/* 创作类型是这一排里唯一带品牌色的项（对应即梦的 #009EFA）。 */
+/* 创作类型是这一排里唯一带品牌色的项（对应原站的 #009EFA）。 */
 .create-select--primary {
   color: var(--color-brand-accent);
   font-weight: 450;
@@ -1796,7 +1862,7 @@
   flex-shrink: 0;
   color: currentColor;
   /*
-   * 即梦的创作类型图标实测渲染 **16×16**（svg 属性写 1em，但实际盒子 16）。
+   * 原站的创作类型图标实测渲染 **16×16**（svg 属性写 1em，但实际盒子 16）。
    * 写死 16 别跟着字号缩——否则比原站大一档。
    */
   width: 1rem;
@@ -1828,11 +1894,11 @@
    不能留在工具条里——工具条是横向滚动容器（overflow-x: auto），
    浮层朝上弹出时会被祖先裁掉，用户看到的就是「点了没反应」。
 
-   外观对齐即梦的 `lv-select-popup`（实测 2026-10-22）：
+   外观对齐原站的 `lv-select-popup`（实测 2026-10-22）：
    内边距 4px 0 4px 4px、圆角 12、底 #262626、
    描边 0.67px rgba(204,221,255,.08)、投影 rgba(0,0,0,.24) 0 8px 56px。 */
 /*
- * 浮层统一挂即梦的字体栈。
+ * 浮层统一挂原站的字体栈。
  *
  * 这些浮层都 portal 到 `document.body`，**不在** `.create-surface` 里面，
  * 继承不到整页的字体——不单独写就会回落到全局的 `--font-body`
@@ -1849,7 +1915,7 @@
   font-family: var(--font-jimeng);
   /*
    * 浮层打开时会把焦点收进来（键盘用户要能直接用上下键走条目），
-   * 浏览器会因此在浮层上画一圈白色 focus 描边——即梦没有这圈白边。
+   * 浏览器会因此在浮层上画一圈白色 focus 描边——原站没有这圈白边。
    */
   outline: none;
 }
@@ -1859,7 +1925,7 @@
   display: flex;
   flex-direction: column;
   /*
-   * 即梦源码 `.lv-select-popup{box-sizing:border-box}`：宽度是**含内边距与
+   * 原站源码 `.lv-select-popup{box-sizing:border-box}`：宽度是**含内边距与
    * 描边**的整宽（创作类型浮层实测 200）。不写这一条就是 content-box，
    * 200 会变成 206（200 + 4px 左内边距 + 2px 描边）。
    */
@@ -1876,7 +1942,7 @@
 }
 
 /*
- * 宽版浮层（即梦的**模型**下拉）。
+ * 宽版浮层（原站的**模型**下拉）。
  *
  * 源码：`.trigger-wc2vGe.lv-trigger .lv-select-popup{border-radius:16px}` +
  * `.trigger-wc2vGe.lv-trigger .lv-select-popup .lv-select-option{border-radius:12px}`，
@@ -1892,7 +1958,7 @@
 }
 
 /*
- * 下拉选项（即梦 `.lv-select-option` / `.select-option-label-content`）。
+ * 下拉选项（原站 `.lv-select-option` / `.select-option-label-content`）。
  *
  * 源码口径（chunk `420.00b933f54c.css` + `dreamina-commerce-1`）：
  *   .lv-select-option { border-radius:6px; font-size:var(--lvv-size-body-2);
@@ -1922,7 +1988,7 @@
   font: inherit;
   font-size: var(--create-text-md);
   /*
-   * 行高按即梦的 `line-height:36px` 写死（px，不是倍数）——
+   * 行高按原站的 `line-height:36px` 写死（px，不是倍数）——
    * 写成倍数会随字号变成 33.4px，行高就对不上原站了。
    */
   line-height: 36px;
@@ -1936,7 +2002,7 @@
 /*
  * 首项没有上边距。
  *
- * 即梦源码：`.lv-select-option-wrapper:not(:first-child){margin-top:4px}`。
+ * 原站源码：`.lv-select-option-wrapper:not(:first-child){margin-top:4px}`。
  *
  * 注意本项目的浮层里**标题是第一个子节点**，选项从第二个子节点开始。
  * 这里不能用 `:first-of-type`：选项元素曾是 `<button>`、标题是 `<div>`，
@@ -1951,7 +2017,7 @@
 /*
  * 选项里的标签文字。
  *
- * 即梦源码：`.select-option-label-text{ font-size:13px; overflow:hidden;
+ * 原站源码：`.select-option-label-text{ font-size:13px; overflow:hidden;
  * text-overflow:ellipsis; white-space:nowrap }`——标签过长时省略，
  * 不换行（换行会把 36px 的行高顶开）。
  */
@@ -1994,7 +2060,7 @@
 }
 
 /* 选项的副标题：比名称暗一档，说明这个条目是什么来路。
-   实测即梦：12/20、色 rgba(255,255,255,.35)。
+   实测原站：12/20、色 rgba(255,255,255,.35)。
    模型项已经不用这一行了（平台被拆成独立下拉），现在是平台下拉在用：
    「海外平台 · 18 个模型」。 */
 .create-select__option-description {
@@ -2033,10 +2099,10 @@
 }
 
 /*
- * 按钮里的分段与分隔点（即梦 `.button-text-qv39K4` + `.divider-OobeV4`）。
+ * 按钮里的分段与分隔点（原站 `.button-text-qv39K4` + `.divider-OobeV4`）。
  *
  * 实测：参数按钮内部是「智能比例」+ 3×3 圆点 + 「2K」，
- * 圆点底 rgba(255,255,255,.2)、左右各 6px（即梦实测 `.divider-OobeV4`
+ * 圆点底 rgba(255,255,255,.2)、左右各 6px（原站实测 `.divider-OobeV4`
  * 的 rect 是 3×3、background rgba(255,255,255,0.2)、margin 0 6px）。
  */
 .create-param-button__part {
@@ -2061,54 +2127,11 @@
 }
 
 /*
- * 即梦给「AI 能力」挂的那枚蓝色 ✦（截图里是「智能比例 · 2K ✦」）。
+ * 原站给「AI 能力」挂的那枚蓝色 ✦（截图里是「智能比例 · 2K ✦」）。
  *
  * 12×12，紧跟参数摘要末尾。
  */
-.create-param-button__ai {
-  flex: 0 0 auto;
-  width: 12px;
-  height: 12px;
-  margin-left: 4px;
-  color: #2b6cf6;
-}
 
-/*
- * 提交键左边的消耗位（即梦 `.credit-price-display`）。
- *
- * 实测：图标 16×16（蓝色四角星）+ 文字 12px/12px Montserrat 500、
- * 色 rgba(255,255,255,.6)，整块 flex、gap 4。
- */
-.create-toolbar__cost {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  height: 32px;
-  padding: 0;
-  border: none;
-  background: none;
-  color: rgb(255 255 255 / 0.6);
-  font-family: var(--font-jimeng-montserrat);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 12px;
-  cursor: pointer;
-}
-
-.create-toolbar__cost:hover {
-  color: rgb(255 255 255 / 0.85);
-}
-
-.create-toolbar__cost-icon {
-  flex: 0 0 auto;
-  width: 16px;
-  height: 16px;
-  color: #2b6cf6;
-}
-
-.create-toolbar__cost-value {
-  white-space: nowrap;
-}
 
 .create-param-button:hover {
   background: var(--color-dock-tile);
@@ -2116,7 +2139,7 @@
 }
 
 /*
- * 工具条里的纯图标钮（即梦 `.toolbar-button-J5Ou4K` 的 icon-only 形态）。
+ * 工具条里的纯图标钮（原站 `.toolbar-button-J5Ou4K` 的 icon-only 形态）。
  *
  * 实测：普通浮坞的「文字效果增强」「@主体」都是 32×32 的方钮，
  * 位于参数滚动区（`.content-pSzNV3`）内，不在右侧动作区。
@@ -2255,7 +2278,7 @@
 /*
  * 「生成数量」的数字磁贴。
  *
- * 即梦实测（图片生成档）：数量浮层 320×97 / 圆角 16 / 内边距 16，
+ * 原站实测（图片生成档）：数量浮层 320×97 / 圆角 16 / 内边距 16，
  * 里面是一排 `radiogroup`（287×40），8 个磁贴每个 34×36、间距 1px，
  * **没有分组标题**（标题只在比例/分辨率那类分组里）。
  */

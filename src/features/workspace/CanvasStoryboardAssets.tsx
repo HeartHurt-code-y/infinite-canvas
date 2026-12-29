@@ -1,10 +1,8 @@
-import { useEffect, useId, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { useShallow } from "zustand/react/shallow";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { useEscapeHandler } from "../../components/escapeArbiter";
 import { backendErrorMessage } from "../../lib/backend";
 import { toMediaProxyUrl } from "../../lib/mediaProxy";
-import { canvasReadModelOfState, useCanvas, useCanvasStore, type CanvasReadModel } from "../canvas/canvasStore";
-import { exportArtifactDeliveryToDesktop } from "./artifactDelivery";
+import { canArchiveStoryboardAsset, exportArtifactDeliveryToDesktop, exportStoryboardAssets } from "./artifactDelivery";
 import { CanvasFeatureAssetPicker, type ListFeatureAssets } from "./CanvasFeatureAssetPicker";
 import { CanvasChromeIcon } from "./CanvasChromeIcons";
 import type { CanvasFeatureTarget } from "./canvasFeatureCatalog";
@@ -138,10 +136,10 @@ function assetPreferences(key: string): AssetPreferences {
 
 const moduleDrag = "application/x-canvas-storyboard-module";
 
-export function CanvasStoryboardAssets({ canvasId, project, listAssets, hasCloud, getTargets, onImport, onCreate, onChooseFile, onPlace,
-  onReference, onLocate, onScript, onFilm, onEditFilm }: {
+export function CanvasStoryboardAssets({ canvasId, assets, listAssets, hasCloud, getTargets, onImport, onCreate, onChooseFile, onPlace, onOpenSharedAssets,
+  onReference, onLocate, onScript, onFilm, onEditFilm, onDetailChange }: {
   readonly canvasId: string;
-  readonly project: (state: CanvasReadModel) => readonly StoryboardAsset[];
+  readonly assets: readonly StoryboardAsset[];
   readonly listAssets: ListFeatureAssets;
   readonly hasCloud: boolean;
   readonly getTargets: (kind: AssetItem["kind"]) => readonly CanvasFeatureTarget[];
@@ -149,16 +147,14 @@ export function CanvasStoryboardAssets({ canvasId, project, listAssets, hasCloud
   readonly onCreate: (kind: AssetItem["kind"]) => void;
   readonly onChooseFile: (kind: AssetItem["kind"], path: string | null, signal: AbortSignal) => Promise<AssetItem | null>;
   readonly onPlace: (asset: AssetItem) => void;
-  readonly onReference: (asset: StoryboardAsset) => void;
+  readonly onOpenSharedAssets?: (() => void) | undefined;
+  readonly onReference: (assets: readonly StoryboardAsset[]) => void;
   readonly onLocate: (key: string) => void;
   readonly onScript: (sourceKey?: string) => void;
   readonly onFilm: (sources: readonly StoryboardFilmSource[]) => Promise<void>;
   readonly onEditFilm: (key: string) => void;
+  readonly onDetailChange: (open: boolean) => void;
 }) {
-  // Subscribe to the creative graph, independently of changes to viewport and selection.
-  const { nodes, groups } = useCanvas(useShallow(state => ({ nodes: state.nodes, groups: state.groups })));
-  const store = useCanvasStore();
-  const assets = useMemo(() => project(canvasReadModelOfState(store.getState())), [project, store, nodes, groups]);
   const key = "canvas-storyboard-assets:v1:" + canvasId;
   const [prefs, setPrefs] = useState(() => assetPreferences(key));
   const [searching, setSearching] = useState(false);
@@ -167,7 +163,7 @@ export function CanvasStoryboardAssets({ canvasId, project, listAssets, hasCloud
   const [picker, setPicker] = useState<AssetItem["kind"] | null>(null);
   const [filters, setFilters] = useState<Partial<Record<StoryboardAssetKind, string>>>({});
   const [nav, setNav] = useState<{ keys: readonly (string | null)[]; index: number }>({ keys: [null], index: 0 });
-  const [selection, setSelection] = useState<"export" | "film" | null>(null);
+  const [selection, setSelection] = useState<"batch" | "film" | null>(null);
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   const [working, setWorking] = useState(false);
   const [issue, setIssue] = useState("");
@@ -176,9 +172,15 @@ export function CanvasStoryboardAssets({ canvasId, project, listAssets, hasCloud
   const modules = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const current = assets.find(asset => asset.key === nav.keys[nav.index]);
+  const detailOpen = Boolean(current && !picker);
+  useLayoutEffect(() => {
+    onDetailChange(detailOpen);
+    return () => onDetailChange(false);
+  }, [detailOpen, onDetailChange]);
   const query = search.trim().toLocaleLowerCase();
   const visibleKinds = prefs.order.filter(kind => assets.some(asset => asset.kind === kind));
-  const chosen = assets.flatMap(asset => asset.delivery && picked.has(asset.key) ? [asset.delivery] : []);
+  const chosenAssets = assets.filter(asset => picked.has(asset.key));
+  const exportable = chosenAssets.filter(canArchiveStoryboardAsset);
   const currentFilmSource = current ? storyboardFilmSource(current) : null;
   const chosenClips = selection === "film" ? [...picked].flatMap(key => {
     const asset = assets.find(item => item.key === key);
@@ -186,6 +188,17 @@ export function CanvasStoryboardAssets({ canvasId, project, listAssets, hasCloud
     return source ? [source] : [];
   }) : [];
   const hasVideo = assets.some(asset => storyboardFilmSource(asset));
+  const filterMatches = (asset: StoryboardAsset) => {
+    if (!asset.label.toLocaleLowerCase().includes(query)) return false;
+    if (selection === "film") return asset.kind === "video";
+    const filter = filters[asset.kind] ?? "all";
+    if (filter === "all") return true;
+    if (asset.kind === "image") return (prefs.categories[asset.key] ?? asset.category ?? "other") === filter;
+    if (asset.kind === "video") return (asset.finalFilm ? "film" : "clip") === filter;
+    return (asset.script ? "script" : "text") === filter;
+  };
+  const selectable = selection === "batch" ? assets.filter(filterMatches) : [];
+  const allSelected = selectable.length > 0 && selectable.every(asset => picked.has(asset.key));
 
   useEffect(() => {
     try { localStorage.setItem(key, JSON.stringify(prefs)); } catch { /* Keep the current view usable. */ }
@@ -229,8 +242,8 @@ export function CanvasStoryboardAssets({ canvasId, project, listAssets, hasCloud
     visit(null);
     setPicked(new Set());
     setSelection(mode);
-    if (mode === "film") setPrefs(previous => ({ ...previous,
-      collapsed: previous.collapsed.filter(kind => kind !== "video"),
+    if (mode) setPrefs(previous => ({ ...previous,
+      collapsed: mode === "film" ? previous.collapsed.filter(kind => kind !== "video") : [],
     }));
   }
 
@@ -270,8 +283,10 @@ export function CanvasStoryboardAssets({ canvasId, project, listAssets, hasCloud
     const order = selection === "film" ? new Map(chosenClips.map((clip, index) => [clip.key, index + 1])) : null;
     return <div className={"storyboard-assets__grid storyboard-assets__grid--" + kind}>
       {items.map(asset => <button key={asset.key} type="button" className="storyboard-assets__tile"
-        data-tooltip={asset.label} aria-pressed={selection ? picked.has(asset.key) : undefined}
-        disabled={working || (selection === "export" && !asset.delivery) || (selection === "film" && !storyboardFilmSource(asset))}
+        data-tooltip={asset.label}
+        aria-label={order?.has(asset.key) ? `${asset.label} · 第 ${order.get(asset.key)} 段` : asset.label}
+        aria-pressed={selection ? picked.has(asset.key) : undefined}
+        disabled={working || (selection === "film" && !storyboardFilmSource(asset))}
         draggable={!selection}
         onDragStart={event => {
           event.dataTransfer.setData(STORYBOARD_ASSET_DRAG_TYPE, asset.key);
@@ -308,6 +323,8 @@ export function CanvasStoryboardAssets({ canvasId, project, listAssets, hasCloud
         if (searching) setSearch("");
       }} />
       <AssetIconButton label="添加素材" icon="plus-s" pressed={menu === "add"} onClick={() => setMenu(menu === "add" ? null : "add")} />
+      {assets.length ? <AssetIconButton label="批量操作" icon="icon-list-bullets" pressed={selection === "batch"}
+        disabled={working} onClick={() => selectMode(selection === "batch" ? null : "batch")} /> : null}
       <AssetIconButton label="项目素材设置" icon="list-filter" pressed={menu === "options"}
         onClick={() => setMenu(menu === "options" ? null : "options")} />
     </header>
@@ -322,6 +339,9 @@ export function CanvasStoryboardAssets({ canvasId, project, listAssets, hasCloud
         <button type="button" disabled={working} onClick={() => { setMenu(null); void run(onImport); }}>
           <LibTVMediaIcon name="upload" size={16} />上传素材
         </button>
+        {onOpenSharedAssets ? <button type="button" disabled={working} onClick={() => { setMenu(null); onOpenSharedAssets(); }}>
+          <LibTVMediaIcon name="icon-image-filled" size={16} />共享资产
+        </button> : null}
         {(["image", "video", "audio"] as const).map(kind => (
           <button type="button" key={kind} onClick={() => { setMenu(null); setPicker(kind); }}>
             <LibTVMediaIcon name={kind === "video" ? "menu-q4-video" : kinds[kind].icon} size={16} />从素材库选{kinds[kind].name}
@@ -339,9 +359,6 @@ export function CanvasStoryboardAssets({ canvasId, project, listAssets, hasCloud
       </> : <>
         <button type="button" disabled={!hasVideo || working} onClick={() => selectMode(selection === "film" ? null : "film")}>
           <LibTVMediaIcon name="icon-storyboard-gen" size={16} />{selection === "film" ? "退出选片" : "选片制作成片"}
-        </button>
-        <button type="button" disabled={working} onClick={() => selectMode(selection === "export" ? null : "export")}>
-          <LibTVMediaIcon name="download" size={16} />{selection === "export" ? "退出批量导出" : "批量导出"}
         </button>
         <button type="button" onClick={() => {
           setPrefs(previous => ({ ...previous, collapsed: previous.collapsed.length ? [] : [...visibleKinds] }));
@@ -368,7 +385,7 @@ export function CanvasStoryboardAssets({ canvasId, project, listAssets, hasCloud
           <StoryboardMedia asset={current} detail />
         </div>
         <div className="storyboard-assets__actions">
-          <button type="button" onClick={() => onReference(current)}>添加到对话</button>
+          <button type="button" onClick={() => onReference([current])}>添加到对话</button>
           <button type="button" onClick={() => onLocate(current.key)}>定位画布</button>
           {current.script ? <button type="button" disabled={working || (!current.text?.trim() && current.shots == null)}
             onClick={() => void run(async () => onScript(current.key))}>
@@ -399,13 +416,7 @@ export function CanvasStoryboardAssets({ canvasId, project, listAssets, hasCloud
         const all = assets.filter(asset => asset.kind === kind);
         const activeFilter = selection === "film" ? "all" : filters[kind] ?? "all";
         const options = selection === "film" ? [] : kind === "image" ? imageFilters : kind === "video" ? videoFilters : kind === "text" ? textFilters : [];
-        const items = all.filter(asset => {
-          if (!asset.label.toLocaleLowerCase().includes(query)) return false;
-          if (activeFilter === "all") return true;
-          if (kind === "image") return (prefs.categories[asset.key] ?? asset.category ?? "other") === activeFilter;
-          if (kind === "video") return (asset.finalFilm ? "film" : "clip") === activeFilter;
-          return (asset.script ? "script" : "text") === activeFilter;
-        });
+        const items = all.filter(filterMatches);
         const collapsed = prefs.collapsed.includes(kind);
         const next = selection === "film" ? undefined : visibleKinds[index + 1];
         const totalWeight = next ? moduleWeight(kind) + moduleWeight(next) : 0;
@@ -460,15 +471,31 @@ export function CanvasStoryboardAssets({ canvasId, project, listAssets, hasCloud
       }) : <p className="storyboard-assets__empty">当前画布暂无素材</p>}
     </div>}
     {selection && !picker && !current ? <footer className="storyboard-assets__export">
-      <span>{selection === "film" ? `已选 ${chosenClips.length} 段，按点选顺序排列` : `已选 ${chosen.length} 项`}</span>
+      <span>{selection === "film" ? `已选 ${chosenClips.length} 段，按点选顺序排列` : `已选 ${chosenAssets.length} 项`}</span>
+      {selection === "batch" ? <button type="button" disabled={!selectable.length || working} onClick={() => setPicked(previous => {
+        const next = new Set(previous);
+        for (const asset of selectable) {
+          if (allSelected) next.delete(asset.key);
+          else next.add(asset.key);
+        }
+        return next;
+      })}>{allSelected ? "取消全选" : "全选当前筛选"}</button> : null}
       <button type="button" disabled={working} onClick={() => selectMode(null)}>取消</button>
       {selection === "film" ? <button type="button" disabled={!chosenClips.length || chosenClips.length > 60 || working}
         onClick={() => void run(async () => { await onFilm(chosenClips); selectMode(null); })}>
         <LibTVMediaIcon name="icon-storyboard-gen" size={15} />{working ? "正在读取…" : "打开剪辑时间轴"}
-      </button> : <button type="button" disabled={!chosen.length || working} onClick={() => void run(async () => {
-        const saved = await exportArtifactDeliveryToDesktop(chosen);
-        if (saved) { selectMode(null); setIssue("已导出到 " + saved); }
-      })}><CanvasChromeIcon name="download" size={15} />导出</button>}
+      </button> : <>
+        <button type="button" disabled={!chosenAssets.length || working} onClick={() => {
+          onReference(chosenAssets);
+          selectMode(null);
+        }}>添加到对话</button>
+        <button type="button" disabled={!exportable.length || working} onClick={() => void run(async () => {
+          if (await exportStoryboardAssets(exportable)) {
+            selectMode(null);
+            setIssue(`已导出 ${exportable.length} 项素材。`);
+          }
+        })}><CanvasChromeIcon name="download" size={15} />导出 {exportable.length} 项</button>
+      </>}
     </footer> : null}
   </aside>;
 }

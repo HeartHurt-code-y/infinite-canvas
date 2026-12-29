@@ -1,7 +1,7 @@
 /*
  * Agent 模式（`?type=agentic`）的数据模型。
  *
- * 逆向来源：即梦 `https://jimeng.jianying.com/ai-tool/generate?workspace=0&type=agentic`
+ * 逆向来源：原站 `https://jimeng.jianying.com/ai-tool/generate?workspace=0&type=agentic`
  * （web_version=7.5.0 / da_version=3.3.30），2026-10-22 实测。
  * 证据分级：实测 = 当场观察到；静态 = 页面下发的配置接口返回；推断 = 由实测推导。
  *
@@ -18,179 +18,32 @@
  * 尺寸令牌的那个取值函数（`readCreateSizeTokenPx`）——它读的是样式表里的
  * 声明值，不改任何状态。
  */
+import * as v from "valibot";
 import type { CreateModeId } from "./createModel";
 
 /* ── 创作类型 ───────────────────────────────────────────────────────── */
 
-/**
- * 标准浮坞的「创作类型」下拉里，「Agent 模式」这一项的取值。
- *
- * 它不是一个生成操作（没有对应的 backend operation），只是切浮坞形态，
- * 所以用一个不会与 CreateModeId 撞车的哨兵值。
- */
-export const AGENT_MODE_ENTRY_VALUE = "__agent__";
-
-/**
- * 创作类型（Agent 模式下的「创作类型」下拉）。
- *
- * 实测：即梦这一档共 7 项，顺序为
- *   Agent 模式 / 图片生成 / 视频生成 / 音乐生成 / 音频生成 / 数字人 / 动作模仿
- *
- * 取值与即梦的 option value 对齐（静态逆向：`js/async/6856.ecad50324b.js`
- * 的 mode 表：agentic / image / video / music / audio / digitalHuman /
- * actionCopy），这样以后接后端时不用再做一次映射。
- *
- * `implemented` 标记本项目后端是否已有对应能力。前端一律照做，
- * 未实现的那几项点了会给出明确说明，而不是静默失败。
- */
 export type AgentCreationModeId =
-  "agentic" | "image" | "video" | "music" | "audio" | "digitalHuman" | "actionCopy";
+  "agentic" | "image" | "video" | "text" | "music" | "audio" | "digitalHuman" | "actionCopy";
 
-export interface AgentCreationModeDescriptor {
-  readonly id: AgentCreationModeId;
-  readonly label: string;
-  /**
-   * 图标键，对应 `createModeIcons.tsx` 的路径表。
-   *
-   * 七枚图标全部取自即梦下拉的实测 DOM（24 格实心路径），因此这一档
-   * 与普通创作页共用同一套图标，只是多了 Agent / 音乐 / 数字人 / 动作模仿四枚。
-   */
-  readonly icon: string;
-  /** 后端是否已实现。false = 前端占位，提交会拦下并说明。 */
-  readonly implemented: boolean;
-  /**
-   * 未实现时给用户的一句话说明（实测即梦把这些类型也列出来，只是后端另有体系）。
-   *
-   * 这句话有两处出口，都必须出现：
-   *   - 下拉里那一项的第二行（`agentModePendingNote`）：点之前就能读到；
-   *   - 用户点了之后的那条提示（`agentModePendingNotice`）：讲清退路。
-   * 所以它只写「退到哪里去提交」，不重复类型名与通用标记。
-   */
-  readonly hint?: string;
-}
+export const AGENT_CREATION_MODES = [
+  { id: "agentic", label: "Agent 模式", icon: "agentic" },
+  { id: "image", label: "图片生成", icon: "image" },
+  { id: "video", label: "视频生成", icon: "video" },
+  { id: "music", label: "音乐生成", icon: "music" },
+  { id: "audio", label: "音频生成", icon: "speech" },
+  { id: "digitalHuman", label: "数字人", icon: "digitalHuman" },
+  { id: "actionCopy", label: "动作模仿", icon: "motion" },
+  { id: "text", label: "文本生成", icon: "text" },
+] as const satisfies readonly { readonly id: AgentCreationModeId; readonly label: string; readonly icon: string }[];
 
-export const AGENT_CREATION_MODES: readonly AgentCreationModeDescriptor[] = [
-  {
-    id: "agentic",
-    label: "Agent 模式",
-    icon: "agentic",
-    implemented: true,
-  },
-  {
-    id: "image",
-    label: "图片生成",
-    icon: "image",
-    implemented: true,
-  },
-  {
-    id: "video",
-    label: "视频生成",
-    icon: "video",
-    implemented: true,
-  },
-  {
-    id: "music",
-    label: "音乐生成",
-    icon: "music",
-    implemented: false,
-    hint: "按「文本生成」提交占位。",
-  },
-  {
-    id: "audio",
-    label: "音频生成",
-    icon: "speech",
-    implemented: true,
-  },
-  {
-    id: "digitalHuman",
-    label: "数字人",
-    icon: "digitalHuman",
-    implemented: false,
-    hint: "按「图片生成」提交占位。",
-  },
-  {
-    id: "actionCopy",
-    label: "动作模仿",
-    icon: "motion",
-    implemented: false,
-    hint: "按「视频生成」提交占位。",
-  },
-];
-
-const MODE_FALLBACK: AgentCreationModeDescriptor = {
-  id: "agentic",
-  label: "Agent 模式",
-  icon: "agentic",
-  implemented: true,
-};
-
-export function agentCreationModeById(id: AgentCreationModeId): AgentCreationModeDescriptor {
-  return AGENT_CREATION_MODES.find((mode) => mode.id === id) ?? MODE_FALLBACK;
-}
-
-/**
- * 创作类型未接入后端时，下拉里那一项的第二行说明。
- *
- * AGENTS.md「Agent 模式约定」：后端没接入的创作类型不许藏起来，也不许让
- * 用户点了才发现报错。所以下拉里就把两件事一起写出来——通用标记「后端暂未
- * 接入」+ 这一项的具体原因（退到哪条能力上提交），点之前就能读到。
- *
- * 已接入的类型返回 null（那一项没有第二行）。
- */
-export function agentModePendingNote(mode: AgentCreationModeId): string | null {
-  const descriptor = agentCreationModeById(mode);
-  if (descriptor.implemented || descriptor.hint == null) return null;
-  return `${AGENT_COPY.modePendingBadge} · ${descriptor.hint}`;
-}
-
-/**
- * 下拉里那一项的**通用标记**（第二行只放这句）。
- *
- * 即梦的创作类型浮层宽度是**固定 200px**（源码 `autoAlignPopupWidth:false` +
- * `.lv-select-popup{width:200px}`），第二行放完整的「通用标记 + 具体原因」
- * 会被截断——说明被截断就等于没写。所以下拉里只放短标记，
- * 具体原因放到选项的 tooltip（即梦对不可用项就是这么处理的：
- * `extra.tooltipProps.content`）与点击后的提示里。
- */
-export function agentModePendingBadge(mode: AgentCreationModeId): string | null {
-  const descriptor = agentCreationModeById(mode);
-  if (descriptor.implemented) return null;
-  return AGENT_COPY.modePendingBadge;
-}
-
-/**
- * 创作类型未接入后端时，用户点了要弹的那句说明。
- *
- * 与 `agentModePendingNote` 的分工：下拉里给的是「这一项什么原因」，
- * 这里给的是「点了会发生什么」——`AGENT_COPY.modePending` 讲状态，
- * `hint` 讲退路。已接入的类型返回 null（不弹）。
- */
-export function agentModePendingNotice(mode: AgentCreationModeId): string | null {
-  const descriptor = agentCreationModeById(mode);
-  if (descriptor.implemented || descriptor.hint == null) return null;
-  return `${AGENT_COPY.modePending}${descriptor.hint}`;
-}
-
-/**
- * 创作类型 → 浮坞形态。
- *
- * 即梦用 URL 的 `?type=` 区分两种浮坞：`agentic` 是 Agent 浮坞（技能 / 主体 /
- * 生成偏好），其余走参数工具条。本项目沿用同一套语义，入口仍然只有
- * `studio` 与 `create` 两个——变的是浮坞，不是入口。
- */
 export type CreateComposerVariant = "agentic" | "standard";
 
 export function composerVariantFor(mode: AgentCreationModeId): CreateComposerVariant {
   return mode === "agentic" ? "agentic" : "standard";
 }
 
-/**
- * Agent 创作类型 → 普通创作台的模式。
- *
- * 音乐 / 数字人 / 动作模仿本项目后端没有对应能力，分别落到最接近的一条：
- * 音乐走文本生成、数字人走图片生成、动作模仿走视频生成。落上去时界面会
- * 明确标出「后端暂未接入」，不会让用户以为拿到了原样的结果。
- */
+/** Agent 创作类型 → 普通创作台的模式。 */
 export function standardModeFor(creationMode: AgentCreationModeId): CreateModeId {
   switch (creationMode) {
     case "video":
@@ -199,6 +52,8 @@ export function standardModeFor(creationMode: AgentCreationModeId): CreateModeId
     case "audio":
       return "speech";
     case "music":
+      return "music";
+    case "text":
       return "text";
     case "image":
     case "digitalHuman":
@@ -216,12 +71,14 @@ export function creationModeForStandard(mode: CreateModeId): AgentCreationModeId
   switch (mode) {
     case "video":
       return "video";
-    case "text":
+    case "music":
       return "music";
     case "speech":
       return "audio";
     case "image":
       return "image";
+    case "text":
+      return "text";
     default:
       return "image";
   }
@@ -230,7 +87,7 @@ export function creationModeForStandard(mode: CreateModeId): AgentCreationModeId
 /**
  * URL 的 `?type=` → 创作类型。
  *
- * 即梦用 `?type=agentic` 区分 Agent 浮坞，本项目沿用同一套语义：
+ * 原站用 `?type=agentic` 区分 Agent 浮坞，本项目沿用同一套语义：
  * 入口仍然只有 `studio` 与 `create` 两个，变的是浮坞形态。
  */
 export function creationModeFromLocation(
@@ -244,7 +101,7 @@ export function creationModeFromLocation(
 /**
  * URL 上的 `?type=` 值 → 创作类型。
  *
- * 未知值回落到**视频生成**：即梦的创作页默认落在视频生成那一档，
+ * 未知值回落到**视频生成**：原站的创作页默认落在视频生成那一档，
  * 本项目原先也以视频生成为默认入口，Agent 模式要显式 `?type=agentic` 才进。
  */
 export function creationModeFromTypeParam(value: string | null | undefined): AgentCreationModeId {
@@ -253,6 +110,8 @@ export function creationModeFromTypeParam(value: string | null | undefined): Age
       return "agentic";
     case "image":
       return "image";
+    case "text":
+      return "text";
     case "music":
       return "music";
     case "speech":
@@ -283,8 +142,7 @@ export function creationModeFromTypeParam(value: string | null | undefined): Age
  *   id / name / default_title / default_desc / introduction /
  *   market_tag_list[] / market_enabled / showcase_media[]
  *
- * 本项目后端暂未接入技能市场（`TODO(agent-skills)`：需要一个自己的
- * 技能目录接口），因此这里内置一份**占位目录**，让前端交互完整可用。
+ * 内置技能与导入、下载的本地技能使用相同的选择和执行模型。
  */
 export interface AgentSkill {
   readonly id: string;
@@ -293,18 +151,45 @@ export interface AgentSkill {
   readonly description: string;
   /** 分类标签，用于后续做筛选分组。 */
   readonly tags: readonly string[];
-  /** 是否官方技能（官方带「官方」角标）。 */
+  /** 区分内置技能和用户本地添加的技能。 */
   readonly official: boolean;
   /** 是否启用。停用的技能不进下拉。 */
   readonly enabled: boolean;
+  readonly instructions?: string;
+  readonly packageId?: string | undefined;
 }
+
+export function agentSkillInstructionLimit(skill: { readonly id: string; readonly packageId?: string | undefined }) {
+  return skill.packageId || skill.id.startsWith("market:") || isLibTvSkillId(skill.id) ? 100_000 : 20_000;
+}
+
+export function isLibTvSkillId(id: string) {
+  return /^libtv:[0-9a-f]{32}$/.test(id);
+}
+
+export function isAgentSkillNameAllowed(id: string, name: string) {
+  return isLibTvSkillId(id) ? !/[\p{Cc}]/u.test(name) : /^[\p{Script=Han}A-Za-z0-9-]+$/u.test(name);
+}
+
+export const customAgentSkillSchema = v.pipe(v.object({
+  id: v.string(),
+  name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(30)),
+  description: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(500)),
+  instructions: v.pipe(v.string(), v.trim(), v.minLength(1)),
+  enabled: v.boolean(),
+  packageId: v.optional(v.pipe(v.string(), v.uuid())),
+}), v.forward(v.check(skill => isAgentSkillNameAllowed(skill.id, skill.name), "技能名称含不支持的字符。"), ["name"]),
+v.forward(v.check(skill => skill.instructions.length <= agentSkillInstructionLimit(skill), "技能内容超过长度上限。"), ["instructions"]));
+
+export type CustomAgentSkill = v.InferOutput<typeof customAgentSkillSchema>;
 
 export const AGENT_SKILL_CATALOG: readonly AgentSkill[] = [
   {
     id: "web_agent_skill_video_reverse",
     name: "视频反解",
     description:
-      "拆解参考视频的镜头语言、光影色调与声音节奏，一键生成可用于拉片复刻、元素替换和再创作的视频 Prompt。",
+      "拆解参考视频的镜头语言、光影色调与声音节奏，一键生成可用于拉片复刻、元素替换和再创作的视频 Prompt，覆盖广告、MV、剧情片、AI 视频、短视频及产品展示。",
+    instructions: "按实际视频顺序记录起止时码、景别、机位、运动、主体动作、打光、色调和声音。区分画面可见事实与创作建议，最后写出可复用的视频提示词。没有视频时请用户补充参考。",
     tags: ["general_creation"],
     official: true,
     enabled: true,
@@ -313,7 +198,8 @@ export const AGENT_SKILL_CATALOG: readonly AgentSkill[] = [
     id: "web_agent_skill_seedance_shot_design",
     name: "创作分镜",
     description:
-      "面向 Seedance 视频模型的专业级虚拟导演与提示词工程师，将模糊创意转化为电影级美学视频分镜 Prompt。",
+      "面向视频模型的专业级虚拟导演与提示词工程师。将模糊创意转化为电影级美学视频分镜 Prompt，支持运镜、导演风格和长叙事分段。",
+    instructions: "将创意拆成连续镜头。每镜注明时长、构图、人物或物品状态、运镜与衔接。超过 15 秒的段落按叙事节点切分，锁定角色外观和空间方向。",
     tags: ["general_creation"],
     official: true,
     enabled: true,
@@ -323,14 +209,16 @@ export const AGENT_SKILL_CATALOG: readonly AgentSkill[] = [
     name: "全流程广告片导演",
     description:
       "输入广告需求或一份 Brief，即可从创意、脚本、分镜到镜头、配乐分阶段生成，串成一支结构完整的商业广告片。",
+    instructions: "先提取产品、受众、卖点和渠道时长，再依次交付核心创意、广告脚本、镜头表、画外音和配乐提示。让每个镜头服务于卖点与结尾行动。",
     tags: ["commercial_ads"],
     official: true,
     enabled: true,
   },
   {
     id: "web_agent_skill_story",
-    name: "影视故事短片",
-    description: "帮你自动生成故事大纲、分镜脚本并产出短片。",
+    name: "剧情短片",
+    description: "视频创作标准工作流程，涵盖从内容大纲到最终成片的阶段，支持故事短片、动画故事、小说漫改和营销广告。",
+    instructions: "依次组织故事大纲、人物与场景、关键冲突、剧本、分镜、镜头提示词和剪辑节奏。保持角色、服装、道具和地理方向一致。",
     tags: ["film_short"],
     official: true,
     enabled: true,
@@ -338,7 +226,8 @@ export const AGENT_SKILL_CATALOG: readonly AgentSkill[] = [
   {
     id: "web_agent_skill_ecommerce",
     name: "电商套图",
-    description: "生成风格统一的商品全套视觉素材，适用于各大电商平台。",
+    description: "根据商品信息、核心卖点与电商展示需求，生成风格统一的商品成套视觉素材。",
+    instructions: "规划主图、卖点图、细节图和使用场景图。每张只突出一个信息点，全套锁定商品外观、镜头语言、色彩与版式。",
     tags: ["ecommerce_updated"],
     official: true,
     enabled: true,
@@ -346,20 +235,34 @@ export const AGENT_SKILL_CATALOG: readonly AgentSkill[] = [
   {
     id: "web_agent_skill_poster",
     name: "海报设计",
-    description: "生成更有创意的海报内容，擅长营销场景和节日热点。",
+    description: "根据宣传主题、文案内容与视觉风格要求，设计用于营销推广、活动宣传、节日热点等场景的海报。",
+    instructions: "根据渠道和受众决定尺寸、主视觉与视觉动线，保留用户给定的原文字。给出标题、副标题、卖点和落款的优先级以及对应生成提示词。",
     tags: ["graphic_design"],
     official: true,
     enabled: true,
   },
   {
     id: "web_agent_skill_brand",
-    name: "Logo设计",
-    description: "根据公司名称、业务与客群，生成品牌 Logo 与视觉方案。",
+    name: "品牌设计",
+    description: "根据品牌或公司名称、业务特点、目标客群与风格偏好，设计品牌 Logo 与配套视觉方案。",
+    instructions: "提取定位、受众和使用场景，给出图形、字形、配色与小尺寸适配方案。需要新图时在提示词中保持品牌名、字符顺序和图形语义。",
     tags: ["graphic_design"],
     official: true,
     enabled: true,
   },
 ];
+
+export const AGENT_FEATURED_SKILLS: readonly AgentSkill[] = ([
+  ["long-shot", "电影级长镜头运镜", "设计连贯的单镜头。按时间描述机位起点、焦点过渡、运动轨迹、主体调度和镜头落点。"],
+  ["shot-design", "创作分镜", "把创意拆成可执行的镜头表，为每镜给出景别、时长、动作、光线、转场和可生成提示词。"],
+  ["style", "风格大师", "提取参考的配色、质感、镜头与构图规律，整理可跨镜头复用的风格约束。"],
+  ["narrative", "叙事短片导演分镜", "设计起承转合与情绪曲线，再按可拍摄时长交付逐镜分镜，保持角色和空间连续。"],
+  ["expression", "微表情导演", "逐拍设计视线、眼睑、眉眼、嘴角和呼吸的细微变化，给出适合景别和时间轴的演绎指令。"],
+  ["advertising", "电影广告全能导演", "从卖点、受众、渠道时长出发，写出创意钩子、产品露出、镜头表、声音和收尾落款。"],
+  ["series", "系列套图生成", "围绕一个主题规划一致的多张视觉素材，明确共享风格、每张画面的职责和独立提示词。"],
+] as const).map(([id, name, instructions]) => ({
+  id: `featured:${id}`, name, description: instructions, instructions, tags: [], official: true, enabled: true,
+}));
 
 /** 下拉里可见的技能：只留启用的。 */
 export function enabledAgentSkills(
@@ -371,20 +274,15 @@ export function enabledAgentSkills(
 /**
  * 技能搜索。
  *
- * 实测：即梦的技能下拉顶部有搜索框，命中名称或简介才会留下这一项。
+ * 工具栏搜索和行内建议都按技能名称过滤。
  */
-export function filterAgentSkills(
-  skills: readonly AgentSkill[],
+export function filterAgentSkills<T extends Pick<AgentSkill, "name">>(
+  skills: readonly T[],
   query: string,
-): readonly AgentSkill[] {
+): readonly T[] {
   const keyword = query.trim().toLowerCase();
   if (keyword === "") return skills;
-  return skills.filter(
-    (skill) =>
-      skill.name.toLowerCase().includes(keyword) ||
-      skill.description.toLowerCase().includes(keyword) ||
-      skill.tags.some((tag) => tag.toLowerCase().includes(keyword)),
-  );
+  return skills.filter(skill => skill.name.toLowerCase().includes(keyword));
 }
 
 /* ── 主体（@） ──────────────────────────────────────────────────────── */
@@ -413,6 +311,7 @@ export interface AgentSubject {
   readonly thumbnailUrl?: string;
   /** 主体类型：由 content.videoInfo / content.audioInfo 推导（image/video/audio）。 */
   readonly type: "image" | "video" | "audio";
+  readonly category?: string;
 }
 
 /** 由主体原始字段拼出引用 id。 */
@@ -422,109 +321,46 @@ export function agentSubjectReferenceId(subjectId: string, dataId: string): stri
 
 /* ── 生成偏好 ───────────────────────────────────────────────────────── */
 
-/**
- * 生成偏好（点「自动」按钮展开的面板）。
- *
- * 实测：面板 486×303，浮层内容 padding 16px，三个分区：
- *   1. 生成偏好：右侧一个「自动」开关 + 图片／视频 单选；
- *   2. 选择比例：智能 + 8 个固定比例的单选卡；
- *   3. 其他设置：模型下拉（实测显示 "Seedream 5.0 Pro"）。
- */
-export interface AgentPreferences {
-  /** 自动：开了之后由后端自己决定产物类型与参数。 */
-  readonly auto: boolean;
-  /** 产物类型。 */
-  readonly outputType: "image" | "video";
-  /** 比例；`auto` = 智能比例。 */
-  readonly aspectRatio: string;
-  /** 指定模型；null = 跟随默认。 */
-  readonly modelDefinitionId: string | null;
-}
+const mediaParameterValue = v.union([v.string(), v.number(), v.boolean()]);
+const mediaPreferencesSchema = v.object({
+  modelKey: v.optional(v.nullable(v.string()), null),
+  aspectRatio: v.optional(v.string(), "auto"),
+  resolution: v.optional(v.string(), "auto"),
+  parameters: v.optional(v.record(v.string(), v.record(v.string(), mediaParameterValue)), {}),
+});
+export const agentPreferencesSchema = v.object({
+  image: v.optional(mediaPreferencesSchema, {}),
+  video: v.optional(mediaPreferencesSchema, {}),
+  plannerKey: v.optional(v.nullable(v.string()), null),
+  deep: v.optional(v.boolean(), false),
+});
 
-export const DEFAULT_AGENT_PREFERENCES: AgentPreferences = {
-  auto: true,
-  outputType: "image",
-  aspectRatio: "auto",
-  modelDefinitionId: null,
-};
+export type AgentPreferences = v.InferOutput<typeof agentPreferencesSchema>;
+export type AgentMediaType = "image" | "video";
+export type AgentMediaPreferences = AgentPreferences[AgentMediaType];
 
 /* ── 提交载荷 ───────────────────────────────────────────────────────── */
 
-/**
- * Agent 模式的提交载荷（前端侧的数据契约）。
- *
- * 静态逆向（`js/async/5258.d72d6ab459.js` @16626）确认：Agent 模式**不走**
- * 普通生图/生视频的 `/mweb/v1/aigc_draft/generate`，而是走对话式流端点
- * `/mweb/v1/creation_agent/v2/conversation`，载荷形状如下：
- *
- *   projectId / conversationId / submitId / messageId / files /
- *   referenceInfo / generateArgs / inferenceModelId / creationMode /
- *   creativeModelEnabled / searchEnabled / workspaceId / metricsExtra
- *
- * 本项目后端尚未接入这条流（`TODO(agent-runtime)`），所以这里先把载荷
- * **结构**定下来：前端把它组装好放进请求，接上后端时只差一个传输函数。
- */
-export interface AgentSubmissionPayload {
-  /** 会话 id：Agent 模式是多轮对话，一次提交属于某个会话。 */
-  readonly conversationId: string;
-  /** 提交 id 与消息 id 同值（实测为 UUID 串）。 */
-  readonly submitId: string;
-  readonly messageId: string;
-  /** 参考素材（按即梦的 Nuro 文件形状）。 */
-  readonly files: readonly AgentSubmissionFile[];
-  /** 主体等引用信息。 */
-  readonly referenceInfo: readonly AgentReferenceInfo[];
-  /** 落到模型侧的生成参数。 */
-  readonly generateArgs: Readonly<Record<string, unknown>>;
-  /** 推理模型（Agent 自身的推理模型，与生成模型不是一回事）。 */
-  readonly inferenceModelId: string | null;
-  /** 当前创作类型：agentic / image / video / music / audio / digitalHuman / actionCopy。 */
-  readonly creationMode: AgentCreationModeId;
-  /** 是否启用创意模型（创作增强）。 */
-  readonly creativeModelEnabled: boolean;
-  /** 是否允许 Agent 联网检索。 */
-  readonly searchEnabled: boolean;
-  readonly workspaceId: string | null;
-  /** 提示词正文（已把技能与主体合成为纯文本）。 */
-  readonly prompt: string;
-  /** 提示词的结构化内容（正文 / 主体 / 技能 / 引用……）。 */
-  readonly promptContents: readonly AgentPromptContent[];
-}
+/** 提示词中可单独编辑与恢复的行内内容。 */
+export const agentPromptContentSchema = v.variant("type", [
+  v.object({ type: v.literal("text"), text: v.string() }),
+  v.object({ type: v.literal("subject"), id: v.string(), name: v.string() }),
+  v.object({
+    type: v.literal("reference-resource"),
+    resourceId: v.string(),
+    mediaType: v.picklist(["image", "video", "audio"]),
+  }),
+  v.object({ type: v.literal("skill"), id: v.string(), displayName: v.string() }),
+]);
+export type AgentPromptContent = v.InferOutput<typeof agentPromptContentSchema>;
 
-/** 提交载荷里的参考素材条目。 */
-export interface AgentSubmissionFile {
-  readonly id: string;
-  readonly name: string;
-  readonly mediaType: "image" | "video" | "audio";
-  /** 素材在本机的路径或云端素材 id。 */
-  readonly source: string;
-}
-
-/** 提交载荷里的引用信息条目（主体等）。 */
-export interface AgentReferenceInfo {
-  readonly type: "subject";
-  readonly subjectId: string;
-  readonly dataId: string;
-  readonly name: string;
-  readonly contentType: "image" | "video" | "audio";
-}
-
-/**
- * 提示词的结构化内容。
- *
- * 实测即梦的 `promptContents` 是一个联合类型数组：text / subject /
- * reference-resource / reference-frame / reference-text / skill /
- * create-skill-template-slot。本项目目前只需要前四种。
- */
-export type AgentPromptContent =
-  | { readonly type: "text"; readonly text: string }
-  | { readonly type: "subject"; readonly id: string; readonly name: string }
-  | {
-      readonly type: "reference-resource";
-      readonly resourceId: string;
-      readonly mediaType: "image" | "video" | "audio";
-    }
-  | { readonly type: "skill"; readonly id: string; readonly displayName: string };
+export const agentReferenceInfoSchema = v.object({
+  type: v.picklist(["reference-resource", "subject"]),
+  id: v.string(),
+  name: v.string(),
+  inputIndices: v.array(v.pipe(v.number(), v.integer(), v.minValue(1))),
+});
+export type AgentReferenceInfo = v.InferOutput<typeof agentReferenceInfoSchema>;
 
 /* ── 限制与文案 ─────────────────────────────────────────────────────── */
 
@@ -554,7 +390,7 @@ export const AGENT_PROMPT_MAX_LENGTH = 20000;
 export const AGENT_COPY = {
   promptPlaceholderLead: "输入想法、剧本或上传参考，支持",
   promptPlaceholderSlash: "使用技能",
-  promptPlaceholderAt: "添加主体",
+  promptPlaceholderAt: "引用素材或主体",
   promptPlaceholderTail: "，和 Agent 一起创作",
   skillSearchPlaceholder: "搜索技能",
   skillLibraryLabel: "更多技能",
@@ -568,19 +404,14 @@ export const AGENT_COPY = {
   preferencesOtherTitle: "其他设置",
   outputImage: "图片",
   outputVideo: "视频",
-  voiceIdle: "语音输入",
-  voiceUnavailable: "语音输入后端暂未接入。",
   agentPending: "Agent 编排后端暂未接入：本次按所选模型直接提交生成。",
-  modePending: "该创作类型后端暂未接入。",
-  /** 通用标记：下拉里那一项的第二行先给这句，再给具体原因。 */
-  modePendingBadge: "后端暂未接入",
 } as const;
 
 /**
  * Agent 编排后端暂未接入时的说明。
  *
  * 本项目没有 Agent 对话流运行时（`TODO(agent-runtime)`）：Agent 模式
- * 提交时是按所选模型直接提交生成，不走即梦那套 Agent 编排。创作台在提交
+ * 提交时是按所选模型直接提交生成，不走原站那套 Agent 编排。创作台在提交
  * 前用这句把真实情况讲清楚——不能让用户以为编排跑过了。
  *
  * 出口在创作台（`CreateSurface.tsx` 的 `agentSubmit`），本文件只提供文案。
@@ -609,7 +440,7 @@ export const AGENT_POPUP_WIDTH_TOKENS = {
  * 令牌里存的是 rem，这里按根字号换算成 px。
  *
  * 读不到时（例如 jsdom 单测不加载样式表）退回调用方给的实测值，界面
- * 仍然是即梦那个宽度。
+ * 仍然是原站那个宽度。
  */
 export function readCreateSizeTokenPx(token: string, fallbackPx: number): number {
   if (typeof document === "undefined" || typeof window === "undefined") return fallbackPx;
@@ -634,7 +465,7 @@ export function readCreateSizeTokenPx(token: string, fallbackPx: number): number
  *   - 选中的技能（附一句技能说明，让模型知道按什么套路来）；
  *   - 已插入的 `@主体` 引用。
  *
- * 即梦把这三样塞进一次 agent 请求里交给 Agent 编排；本项目没有 Agent 编排
+ * 原站把这三样塞进一次 agent 请求里交给 Agent 编排；本项目没有 Agent 编排
  * 运行时（`TODO(agent-runtime)`），所以在客户端合成——这是唯一能保持
  * 「前端完整可用」的位置。
  */
@@ -647,55 +478,12 @@ export function composeAgentPrompt(input: {
   const body = input.prompt.trim();
   if (body !== "") parts.push(body);
   if (input.skill != null) {
-    parts.push(`【技能：${input.skill.name}】${input.skill.description}`);
+    parts.push(`【技能：${input.skill.name}】${input.skill.instructions ?? input.skill.description}`);
   }
   if (input.subjects.length > 0) {
     parts.push(`【主体】${input.subjects.map((subject) => subject.name).join("、")}`);
   }
   return parts.join("\n");
-}
-
-/**
- * 提示词的结构化内容。
- *
- * 实测即梦的提交文本里，主体渲染成 `subject.content.name`，其余引用按
- * `id → 文本` 映射表取值（`js/async/4004`）。这里保持同样语义：
- * 主体给名字，技能给显示名，参考素材保留自己的类型。
- */
-export function composeAgentPromptContents(input: {
-  readonly prompt: string;
-  readonly skill: AgentSkill | null;
-  readonly subjects: readonly AgentSubject[];
-  readonly references: readonly {
-    readonly id: string;
-    readonly mediaType: "image" | "video" | "audio";
-  }[];
-}): readonly AgentPromptContent[] {
-  const contents: AgentPromptContent[] = [];
-  const body = input.prompt.trim();
-  if (body !== "") contents.push({ type: "text", text: body });
-  if (input.skill != null) {
-    contents.push({
-      type: "skill",
-      id: input.skill.id,
-      displayName: input.skill.name,
-    });
-  }
-  for (const subject of input.subjects) {
-    contents.push({
-      type: "subject",
-      id: subject.referenceId,
-      name: subject.name,
-    });
-  }
-  for (const reference of input.references) {
-    contents.push({
-      type: "reference-resource",
-      resourceId: reference.id,
-      mediaType: reference.mediaType,
-    });
-  }
-  return contents;
 }
 
 /** 提示词是否超长。 */

@@ -17,9 +17,7 @@ export function classifyExternalMediaPaths(paths: readonly string[]): {
   const mediaPaths: string[] = [];
   let skippedCount = 0;
   for (const path of paths) {
-    // Native Windows paths may contain "#" in a file name; the shared URL-aware
-    // classifier treats it as a fragment delimiter unless escaped for classification.
-    if (inferMediaKindFromName(path.replaceAll("#", "%23")) != null) mediaPaths.push(path);
+    if (inferMediaKindFromName(path) != null) mediaPaths.push(path);
     else skippedCount += 1;
   }
   return { mediaPaths, skippedCount };

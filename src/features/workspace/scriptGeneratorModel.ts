@@ -69,15 +69,21 @@ export interface ScriptBatchRun {
 
 export interface ScriptBatchStartRequest {
   readonly kind: ScriptBatchKind;
+  readonly action: "create" | "generate";
   readonly shotIds: readonly string[];
   readonly providerId: string;
   readonly modelDefinitionId: string;
   readonly parameters: Readonly<Record<string, string | number | boolean>>;
   readonly frames: Readonly<Record<string, ScriptBatchFrame>>;
   readonly useShotDuration: boolean;
+  readonly shotDurations: Readonly<Record<string, string>>;
 }
 
 export interface ScriptGeneratorState {
+  readonly variant?: "legacy";
+  /** 旧画布中的剧本原稿，供分镜生成或建上游文本节点时读取。 */
+  readonly sourceDocument?: string;
+  readonly targetSeconds?: number | undefined;
   readonly step: ScriptStep;
   readonly shots: readonly ScriptShot[];
   readonly assets: readonly ScriptAsset[];
@@ -96,6 +102,23 @@ export interface ScriptGeneratorState {
 
 const newId = () => crypto.randomUUID();
 
+export const SCRIPT_TARGET_MAX_SECONDS = 300;
+
+export function validScriptTargetSeconds(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= SCRIPT_TARGET_MAX_SECONDS;
+}
+
+function scriptShotSeconds(duration: string): number {
+  const value = /^([0-9]+(?:\.[0-9]+)?)\s*(?:秒|s)?$/i.exec(duration.trim());
+  return Number(value?.[1]);
+}
+
+export function scriptTotalSeconds(shots: readonly ScriptShot[]): number | null {
+  const seconds = shots.map(shot => scriptShotSeconds(shot.duration));
+  if (seconds.some(value => !Number.isFinite(value) || value <= 0)) return null;
+  return Math.round(seconds.reduce((sum, value) => sum + value, 0) * 1000) / 1000;
+}
+
 export function emptyScriptShot(): ScriptShot {
   return {
     id: newId(), duration: "5", plot: "", characters: "", shotSize: "", camera: "", emotion: "",
@@ -104,8 +127,18 @@ export function emptyScriptShot(): ScriptShot {
   };
 }
 
-export function emptyScriptGenerator(): ScriptGeneratorState {
-  return { step: "confirm-shots", shots: [], assets: [] };
+export function scriptMediaPrompt(shot: ScriptShot, kind: ScriptBatchKind, firstFrame = false): string {
+  if (kind === "image") return shot.imagePrompt.trim();
+  return (firstFrame ? shot.imageToVideoPrompt.trim() : shot.videoPrompt.trim()) ||
+    (firstFrame ? shot.videoPrompt.trim() : shot.imageToVideoPrompt.trim());
+}
+
+export function emptyScriptGenerator(variant?: "legacy", sourceDocument?: string): ScriptGeneratorState {
+  return {
+    step: "confirm-shots", shots: [], assets: [],
+    ...(variant ? { variant } : {}),
+    ...(typeof sourceDocument === "string" && sourceDocument.trim() ? { sourceDocument } : {}),
+  };
 }
 
 export function scriptTableFingerprint(shots: readonly ScriptShot[], assets: readonly ScriptAsset[]): string {
@@ -137,7 +170,11 @@ function field(value: unknown): string {
 }
 
 /** 只接受完整的 JSON 合同；解析失败时调用方保留原始任务结果，不自动重发。 */
-export function parseScriptGeneration(raw: string, existingAssets: readonly ScriptAsset[] = []): { shots: ScriptShot[]; assets: ScriptAsset[] } {
+export function parseScriptGeneration(
+  raw: string,
+  existingAssets: readonly ScriptAsset[] = [],
+  targetSeconds?: number,
+): { shots: ScriptShot[]; assets: ScriptAsset[] } {
   const trimmed = raw.trim();
   const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
   let data: unknown;
@@ -155,7 +192,7 @@ export function parseScriptGeneration(raw: string, existingAssets: readonly Scri
     if (!item) throw new Error("模型返回的分镜格式不完整；原始结果已保存在任务历史中。");
     return {
       ...emptyScriptShot(),
-      duration: field(item["duration"]) || "5", plot: field(item["plot"]),
+      duration: field(item["duration"]) || (targetSeconds == null ? "5" : ""), plot: field(item["plot"]),
       characters: field(item["characters"]), shotSize: field(item["shotSize"]),
       camera: field(item["camera"]),
       emotion: field(item["emotion"]), scene: field(item["scene"]),
@@ -167,6 +204,13 @@ export function parseScriptGeneration(raw: string, existingAssets: readonly Scri
   });
   if (!shots.some((shot) => shot.plot || shot.imagePrompt || shot.videoPrompt)) {
     throw new Error("模型返回的分镜没有可用内容；原始结果已保存在任务历史中。");
+  }
+  if (targetSeconds != null) {
+    const durations = shots.map(shot => scriptShotSeconds(shot.duration));
+    const total = scriptTotalSeconds(shots);
+    if (durations.some(seconds => !Number.isInteger(seconds) || seconds < 1 || seconds > 15) || total !== targetSeconds) {
+      throw new Error(`目标是 ${targetSeconds} 秒，每镜须为 1–15 的整数秒。模型分镜${total == null ? "含无效时长" : `合计 ${total} 秒`}，请核对任务历史或重新生成。`);
+    }
   }
   if (object["assets"] != null && !Array.isArray(object["assets"])) {
     throw new Error("模型返回的资产列表格式不正确；原始结果已保存在任务历史中。");
@@ -251,7 +295,8 @@ export function restoreScriptTaskOutput(
 ): ScriptGeneratorState {
   const request = record(logicalRequest);
   if (request?.["scriptGenerator"] === true) {
-    const parsed = parseScriptGeneration(output, state.assets);
+    const target = request["scriptTargetSeconds"];
+    const parsed = parseScriptGeneration(output, state.assets, validScriptTargetSeconds(target) ? target : undefined);
     return { ...replaceScriptTable(state, parsed.shots, parsed.assets), step: "confirm-shots" };
   }
   if (!request || request["scriptPromptCompose"] !== true || typeof request["userPrompt"] !== "string") {
@@ -317,20 +362,38 @@ export function composeScriptShot(shot: ScriptShot, assets: readonly ScriptAsset
   };
 }
 
+const SCRIPT_DOCUMENT_FIELDS = [
+  ["duration", "时长"], ["plot", "剧情画面"], ["characters", "角色"], ["shotSize", "景别"],
+  ["camera", "运镜"], ["emotion", "情绪"], ["scene", "场景"], ["props", "道具"],
+  ["lighting", "光线氛围"], ["sound", "音效"], ["dialogue", "对白"], ["imagePrompt", "图片提示词"],
+  ["videoPrompt", "视频提示词"], ["imageToVideoPrompt", "图生视频提示词"],
+] as const;
+
+export function scriptCsv(state: ScriptGeneratorState): string {
+  const rows = [
+    ["镜号", ...SCRIPT_DOCUMENT_FIELDS.map(([, label]) => label), "关联资产"],
+    ...state.shots.map((shot, index) => [
+      String(index + 1),
+      ...SCRIPT_DOCUMENT_FIELDS.map(([field]) => shot[field]),
+      matchingScriptAssets(shot, state.assets).map(asset => asset.name).join("、"),
+    ]),
+  ];
+  return "\uFEFF" + rows.map(row => row.map(value => {
+    const cell = /^[\s]*[=+@-]/.test(value) ? "'" + value : value;
+    return '"' + cell.replaceAll('"', '""') + '"';
+  }).join(",")).join("\r\n") + "\r\n";
+}
+
 /** 输出同一份可编辑表格的 Markdown 镜像，供现有连线和导出通道消费。 */
 export function scriptDocument(state: ScriptGeneratorState): string {
   if (!state.shots.length && !state.assets.length) return "";
   const sections = ["# 分镜脚本"];
   state.shots.forEach((shot, index) => {
     const lines = [`## 镜头 ${index + 1}`];
-    const values: readonly [string, string][] = [
-      ["时长", shot.duration], ["剧情画面", shot.plot], ["角色", shot.characters],
-      ["景别", shot.shotSize], ["运镜", shot.camera], ["情绪", shot.emotion], ["场景", shot.scene],
-      ["道具", shot.props], ["光线氛围", shot.lighting], ["音效", shot.sound],
-      ["对白", shot.dialogue], ["图片提示词", shot.imagePrompt], ["视频提示词", shot.videoPrompt],
-      ["图生视频提示词", shot.imageToVideoPrompt],
-    ];
-    for (const [label, value] of values) if (value.trim()) lines.push(`**${label}：** ${value.trim()}`);
+    for (const [field, label] of SCRIPT_DOCUMENT_FIELDS) {
+      const value = shot[field].trim();
+      if (value) lines.push(`**${label}：** ${value}`);
+    }
     sections.push(lines.join("\n\n"));
   });
   if (state.assets.length) {

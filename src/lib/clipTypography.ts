@@ -4,7 +4,7 @@ import { toMediaSrc } from "./backend";
 
 export const fontRefSchema = v.object({ id: v.string(), family: v.string(), sourceId: v.nullable(v.string()), weight: v.number(), variable: v.boolean(), weights: v.optional(v.array(v.number()), []) });
 export type ClipFontRef = v.InferOutput<typeof fontRefSchema>;
-const fontSchema = v.object({ id: v.string(), family: v.string(), chinese: v.boolean(), cached: v.boolean(), local: v.boolean(), bundled: v.optional(v.boolean(), false) });
+const fontSchema = v.object({ id: v.string(), family: v.string(), chinese: v.boolean(), cached: v.boolean(), local: v.boolean() });
 const preparedSchema = v.object({ font: fontRefSchema, path: v.string() });
 export type ClipFont = v.InferOutput<typeof fontSchema>;
 export const clipFontClient = {

@@ -1,7 +1,7 @@
 /*
  * 顶栏「筛选」浮层的样式。
  *
- * 即梦实测（2026-10-22，`div.lv-popover-content.lv-popover-content-bl`）：
+ * 原站实测（2026-10-22，`div.lv-popover-content.lv-popover-content-bl`）：
  *   - 280×621（max-width 350）；
  *   - 底 #262626、圆角 12px、描边 1px rgba(204,221,255,.08)；
  *   - 投影 rgba(0,0,0,.24) 0 8px 56px；
@@ -19,7 +19,7 @@
   position: fixed;
   z-index: calc(var(--z-modal) + 20);
   box-sizing: border-box;
-  /* 即梦实测 280 宽（max-width 350）。 */
+  /* 原站实测 280 宽（max-width 350）。 */
   width: 17.5rem;
   padding: var(--space-2xs) 0 0;
   background: var(--color-create-popover);
@@ -27,13 +27,13 @@
   border-radius: var(--radius-create-popup);
   box-shadow: var(--shadow-create-popup);
   color: var(--color-create-text-soft);
-  /* 即梦实测 12/16。 */
+  /* 原站实测 12/16。 */
   font-size: var(--create-text-xs);
   line-height: 16px;
   overflow: hidden auto;
 }
 
-/* 分组：即梦的四组（日期 / 创作 / 分类 / 编辑）。 */
+/* 分组：原站的四组（日期 / 创作 / 分类 / 编辑）。 */
 .create-topbar__filter-section {
   display: flex;
   flex-direction: column;
@@ -99,7 +99,7 @@
 }
 
 /*
- * 勾选框：即梦实测没取到这一颗的尺寸，按 12/16 的字号阶取 14px。
+ * 勾选框：原站实测没取到这一颗的尺寸，按 12/16 的字号阶取 14px。
  * 单选（日期区间）用同一颗框改成圆形。
  */
 .create-topbar__filter-box {
@@ -135,7 +135,9 @@
   padding: var(--space-3xs) var(--space-2xs);
   border: 1px solid var(--color-create-stroke);
   border-radius: var(--radius-create-control);
-  color: var(--color-create-text-ghost);
+  background: var(--color-create-block);
+  color: var(--color-create-text);
+  color-scheme: dark;
   font-size: var(--create-text-xs);
   text-align: center;
 }
@@ -166,7 +168,7 @@
   color: var(--color-create-text);
 }
 
-/* 没有选中任何条件时是禁用态（即梦实测就是禁用态）。 */
+/* 没有选中任何条件时是禁用态（原站实测就是禁用态）。 */
 .create-topbar__filter-clear[aria-disabled="true"] {
   color: var(--color-create-text-off);
   cursor: not-allowed;

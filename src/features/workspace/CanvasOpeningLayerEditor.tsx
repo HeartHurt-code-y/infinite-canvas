@@ -47,7 +47,7 @@ export function CanvasOpeningLayerEditor({ layers, selectedId, onSelect, onChang
     </ul>
     {selected ? <>
       {selected.kind === "text" ? <div className="canvas-feature-edit__title-controls">
-        <label>文字<input aria-label="图层文字" maxLength={120} value={selected.text}
+        <label>文字<textarea aria-label="图层文字" placeholder="输入文本" maxLength={120} value={selected.text}
           onChange={event => onChange({ ...selected, text: event.target.value })} /></label>
         <CanvasSelect ariaLabel="图层字体" value={selected.font} options={FONTS} onChange={font => onChange({ ...selected, font })} />
         <label>填充<input type="color" value={selected.color} aria-label="图层填充色"
@@ -55,6 +55,16 @@ export function CanvasOpeningLayerEditor({ layers, selectedId, onSelect, onChang
         <label>字号<input type="range" aria-label="图层字号" min={3} max={32} value={selected.size}
           onChange={event => onChange({ ...selected, size: event.target.valueAsNumber })} /></label>
         <label><input type="checkbox" checked={selected.italic} onChange={event => onChange({ ...selected, italic: event.target.checked })} />斜体</label>
+        <label><input type="checkbox" checked={!!selected.outline} onChange={event => onChange({ ...selected, outline: event.target.checked ? "#000000" : "" })} />描边</label>
+        {selected.outline ? <><label>描边颜色<input type="color" aria-label="描边颜色" value={selected.outline} onChange={event => onChange({ ...selected, outline: event.target.value })} /></label>
+          <label>描边宽度<input type="range" aria-label="描边宽度" min={.01} max={.2} step={.01} value={selected.strokeWidth ?? .07}
+            onChange={event => onChange({ ...selected, strokeWidth: event.target.valueAsNumber })} /></label></> : null}
+        <label>不透明度<input type="range" aria-label="文字不透明度" min={0} max={1} step={.01} value={selected.opacity ?? 1}
+          onChange={event => onChange({ ...selected, opacity: event.target.valueAsNumber })} /></label>
+        <label>旋转<input type="range" aria-label="文字旋转" min={-180} max={180} value={selected.rotation ?? 0}
+          onChange={event => onChange({ ...selected, rotation: event.target.valueAsNumber })} /></label>
+        <CanvasSelect ariaLabel="文字对齐" value={selected.align ?? "center"} options={[{value:"left",label:"左对齐"},{value:"center",label:"居中"},{value:"right",label:"右对齐"}]}
+          onChange={align => onChange({ ...selected, align: align as CanvasTextAlign })} />
       </div> : <label className="canvas-opening-layer-editor__scale">缩放
         <input aria-label="图层缩放" type="range" min={.05} max={Math.min(1, selected.width / selected.height)} step={.01}
           value={selected.width} onChange={event => {
@@ -63,6 +73,8 @@ export function CanvasOpeningLayerEditor({ layers, selectedId, onSelect, onChang
             onChange({ ...selected, width, height, x: Math.min(selected.x, 1 - width), y: Math.min(selected.y, 1 - height) });
           }} />
       </label>}
+      {selected.kind === "image" ? <label className="canvas-opening-layer-editor__scale">不透明度<input type="range" aria-label="图层不透明度" min={0} max={1} step={.01}
+        value={selected.opacity ?? 1} onChange={event => onChange({ ...selected, opacity: event.target.valueAsNumber })} /></label> : null}
       <div className="canvas-opening-layer-editor__order">
         <button type="button" disabled={index >= layers.length - 1} onClick={() => onReorder(selected.id, 1)}>上移</button>
         <button type="button" disabled={index <= 0} onClick={() => onReorder(selected.id, -1)}>下移</button>

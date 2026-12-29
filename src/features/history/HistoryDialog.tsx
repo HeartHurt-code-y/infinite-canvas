@@ -31,6 +31,7 @@ import {
   type PromptSegment,
   type StartGenerationCommand,
 } from "../../lib/backend";
+import { providerResponseErrorMessage } from "../../lib/errorFormat";
 import { textResultFromSource } from "../workspace/workspaceModel";
 import { resultDisplayName } from "../workspace/artifactNames";
 import { subscribeArtifactNameChanges } from "../workspace/artifactNameSync";
@@ -41,12 +42,15 @@ import { HistoryDateRangeFilter } from "./HistoryDateRangeFilter";
 import type { HistoryDateRange } from "./historyDateRange";
 import { RegenerateGenerationDialog } from "./RegenerateGenerationDialog";
 import { IMAGE_REGION_EDIT_BINDING } from "../../lib/canvasImage";
+import { isMoyuKling45DraftPromotion, isMoyuKling45Model, isMoyuKlingV4Model } from "../../lib/klingV4";
 import { frozenStartCommand, isRegenerableOperation } from "./regenerateGeneration";
 import {
   canPromoteSeedanceDraft,
   isSeedanceDraftTask,
+  seedanceDraftFinalResolutions,
   seedanceDraftPromotionProblem,
   seedanceDraftSourceTaskId,
+  type SeedanceDraftFinalResolution,
 } from "../../lib/seedanceDraft";
 
 async function revealDesktopItem(path: string): Promise<void> {
@@ -244,10 +248,21 @@ function providerCallStatus(call: GenerationTaskDetail["calls"][number]): string
 }
 
 /** 先展示人能读懂的失败原因，完整错误记录按需展开，兼顾扫描效率与排障信息完整性。 */
-function HistoryDiagnostic({ label, value }: { readonly label: string; readonly value: unknown }) {
+function HistoryDiagnostic({
+  label,
+  value,
+  httpStatus,
+}: {
+  readonly label: string;
+  readonly value: unknown;
+  readonly httpStatus?: number | null;
+}) {
   const normalized = normalizeEmbeddedJson(value);
-  const message =
-    findDiagnosticMessage(normalized) ?? "没有可用的错误摘要，请展开查看完整技术详情。";
+  const message = providerResponseErrorMessage(normalized, httpStatus) ?? (
+    isUnknownRecord(normalized) && typeof normalized["message"] === "string"
+      ? backendErrorMessage(normalized)
+      : findDiagnosticMessage(normalized) ?? "没有可用的错误摘要，请展开查看完整技术详情。"
+  );
   const kind = diagnosticKind(normalized);
   return (
     <div className="history-diagnostic" role="group" aria-label={label}>
@@ -614,7 +629,6 @@ export function HistoryDialog({
   initialTaskId,
   onRegenerateGeneration,
   onRestoreImage,
-  onAddResource,
   onPromoteSeedanceDraft,
 }: {
   readonly open: boolean;
@@ -626,8 +640,7 @@ export function HistoryDialog({
   /** 从历史重新生成时由宿主创建全新任务（并负责画布占位卡片）；缺省时直接调用 client.start。 */
   readonly onRegenerateGeneration?: (command: StartGenerationCommand) => Promise<string>;
   readonly onRestoreImage?: (detail: GenerationTaskDetail, result: GenerationResultRecord) => Promise<void>;
-  readonly onAddResource?: ((result: GenerationResultRecord) => Promise<void>) | undefined;
-  readonly onPromoteSeedanceDraft?: (draft: GenerationTaskDetail) => Promise<string>;
+  readonly onPromoteSeedanceDraft?: (draft: GenerationTaskDetail, resolution: SeedanceDraftFinalResolution) => Promise<string>;
 }) {
   const [activeTab, setActiveTab] = useState<HistoryTab>(initialTab ?? "generation");
   const [remoteVideoVisited, setRemoteVideoVisited] = useState(initialTab === "remoteVideo");
@@ -887,24 +900,33 @@ export function HistoryDialog({
     setRegenerateEditorTask(task);
   };
 
-  /*
-   * 取消在途任务。
-   *
-   * 画布上的提示会把用户指向「在任务历史中取消后重做」，但这一条路以前根本走不通：
-   * 后端早就有了 cancel_generation_task，前端却没有调用点——用户点进历史也找不到
-   * 取消入口，只能删整张画布（而在途任务会让删除被拒），等于死路。
-   */
   const [cancelBusy, setCancelBusy] = useState(false);
   const [cancelError, setCancelError] = useState<unknown>(null);
   const [cancelMessage, setCancelMessage] = useState<string | null>(null);
+  const [cancelResultTaskId, setCancelResultTaskId] = useState<string | null>(null);
+  const [queryBusy, setQueryBusy] = useState(false);
+  const [queryError, setQueryError] = useState<unknown>(null);
+  const resumeKlingQuery = async () => {
+    if (queryBusy || detail == null) return;
+    setQueryBusy(true);
+    setQueryError(null);
+    try {
+      await client.queryVideoTaskNow(detail.summary.id);
+      setListRevision(value => value + 1);
+      setDetailRevision(value => value + 1);
+    } catch (error: unknown) {
+      setQueryError(error);
+    } finally { setQueryBusy(false); }
+  };
   const submitCancel = useCallback(async () => {
-    if (cancelBusy || detail == null) return;
+    if (cancelBusy || !detail?.summary.canCancelUpstream) return;
+    setCancelResultTaskId(detail.summary.id);
     setCancelBusy(true);
     setCancelError(null);
     setCancelMessage(null);
     try {
       await client.cancel(detail.summary.id);
-      setCancelMessage("已取消：本机不再继续查询供应商，也不会保存产物。");
+      setCancelMessage("供应商已确认取消任务。");
       setListRevision((value) => value + 1);
       setDetailRevision((value) => value + 1);
     } catch (error: unknown) {
@@ -916,15 +938,15 @@ export function HistoryDialog({
     }
   }, [cancelBusy, client, detail]);
 
-  const submitDraftPromotion = async (draft: GenerationTaskDetail) => {
+  const submitDraftPromotion = async (draft: GenerationTaskDetail, resolution: SeedanceDraftFinalResolution) => {
     if (draftPromotionBusyRef.current || !canPromoteSeedanceDraft(draft)) return;
     draftPromotionBusyRef.current = true;
     setDraftPromotionBusy(true);
     setDraftPromotionError(null);
     try {
       const taskId = onPromoteSeedanceDraft
-        ? await onPromoteSeedanceDraft(draft)
-        : await promoteSeedanceDraft(draft.summary.id);
+        ? await onPromoteSeedanceDraft(draft, resolution)
+        : await promoteSeedanceDraft(draft.summary.id, resolution);
       linkedTaskIdRef.current = taskId;
       setDetail(null);
       setSelectedTaskId(taskId);
@@ -940,9 +962,29 @@ export function HistoryDialog({
   const summary = detail?.summary ?? null;
   const sourceDraftTaskId = detail ? seedanceDraftSourceTaskId(detail) : null;
   const isDraft = detail ? isSeedanceDraftTask(detail) : false;
+  const kling45Draft = (() => {
+    if (!detail || !isMoyuKling45Model(detail.summary.remoteModelIdSnapshot ?? "")) return null;
+    for (let index = detail.calls.length - 1; index >= 0; index -= 1) {
+      const raw = detail.calls[index]?.rawResponse;
+      if (!raw) continue;
+      try {
+        const envelope = JSON.parse(raw) as { data?: { usage?: { resolution?: unknown }; data?: { data?: Array<{ outputs?: Array<{ id?: unknown; expires_at?: unknown }> }> } } };
+        const output = envelope.data?.data?.data?.[0]?.outputs?.[0];
+        if (typeof output?.id === "string" && output.id && (envelope.data?.usage?.resolution === "480p" || typeof output.expires_at === "number")) {
+          return { id: output.id, expiresAt: typeof output.expires_at === "number" ? output.expires_at : null };
+        }
+      } catch { /* ignore non-JSON or partial call body */ }
+    }
+    return null;
+  })();
   const draftPromotionProblem = detail ? seedanceDraftPromotionProblem(detail) : null;
   const frozenCommand = useMemo(() => (detail ? frozenStartCommand(detail) : null), [detail]);
-  const isImageRegionEdit = frozenCommand?.modelDefinitionId.endsWith("::" + IMAGE_REGION_EDIT_BINDING) === true;
+  const isImageRegionEdit = frozenCommand?.modelDefinitionId.endsWith("::" + IMAGE_REGION_EDIT_BINDING) === true ||
+    frozenCommand?.explicitMedia?.some(input => input.role === "mask") === true;
+  const isKling45DraftPromotion = isMoyuKling45DraftPromotion(
+    detail?.summary.remoteModelIdSnapshot,
+    frozenCommand?.parameters,
+  );
   /*
    * 长视频的片段任务不能从这里「重新生成」。
    *
@@ -956,6 +998,7 @@ export function HistoryDialog({
     detail != null &&
     sourceDraftTaskId == null &&
     !isLongVideoSegment &&
+    detail.summary.sourceNodeId !== "remote-video-history" &&
     isRegenerableOperation(summary?.operation ?? "");
   const promptSegments = useMemo(() => (detail ? promptSegmentsFromDetail(detail) : []), [detail]);
   const resultErrorsExist = detail?.results.some((result) => result.error != null) === true;
@@ -1082,7 +1125,7 @@ export function HistoryDialog({
 
         {remoteVideoVisited && open ? (
           <div
-            className="history-dialog__body history-dialog__body--single"
+            className={activeTab === "remoteVideo" ? "history-dialog__body history-dialog__body--single" : undefined}
             id="remoteVideo-history-panel"
             role="tabpanel"
             aria-labelledby="remoteVideo-history-tab"
@@ -1092,7 +1135,7 @@ export function HistoryDialog({
           </div>
         ) : null}
         <div
-          className="history-dialog__body"
+          className={activeTab === "generation" ? "history-dialog__body" : undefined}
           hidden={activeTab !== "generation"}
           role="tabpanel"
           id="generation-history-panel"
@@ -1325,6 +1368,20 @@ export function HistoryDialog({
                       <dt>远程任务 ID</dt>
                       <dd className="history-mono">{summary.remoteTaskId ?? "--"}</dd>
                     </div>
+                    {kling45Draft ? (
+                      <>
+                        <div>
+                          <dt>样片 ID</dt>
+                          <dd className="history-mono">{kling45Draft.id}</dd>
+                        </div>
+                        {kling45Draft.expiresAt != null ? (
+                          <div>
+                            <dt>转正片截止</dt>
+                            <dd>{formatDateTime(kling45Draft.expiresAt)}</dd>
+                          </div>
+                        ) : null}
+                      </>
+                    ) : null}
                     <div>
                       <dt>创建时间</dt>
                       <dd>{formatDateTime(summary.createdAt)}</dd>
@@ -1342,23 +1399,25 @@ export function HistoryDialog({
 
                 {isDraft ? (
                   <section className="history-section">
-                    <h3>草稿样片 → 1080p 正片</h3>
+                    <h3>草稿样片转正片</h3>
                     <p className="history-regenerate__note">
-                      请先预览下方样片，确认构图、动作和时序。审核通过后会发起独立付费任务；
-                      正片固定 1080p，自动复用样片设置，样片记录和视频保留。
+                      请先预览下方样片。选择分辨率后会发起独立付费任务，正片自动复用样片的提示词和素材。
                     </p>
                     <div className="history-regenerate">
-                      <button
-                        type="button"
-                        className="history-regenerate__primary"
-                        disabled={draftPromotionBusy || !canPromoteSeedanceDraft(detail)}
-                        aria-describedby={
-                          draftPromotionError != null || draftPromotionProblem ? "history-draft-promotion-error" : undefined
-                        }
-                        onClick={() => void submitDraftPromotion(detail)}
-                      >
-                        {draftPromotionBusy ? "提交正片中…" : "样片已审核，生成 1080p 正片"}
-                      </button>
+                      {seedanceDraftFinalResolutions(summary.adapterIdSnapshot).map(resolution => (
+                        <button
+                          key={resolution}
+                          type="button"
+                          className="history-regenerate__primary"
+                          disabled={draftPromotionBusy || !canPromoteSeedanceDraft(detail)}
+                          aria-describedby={
+                            draftPromotionError != null || draftPromotionProblem ? "history-draft-promotion-error" : undefined
+                          }
+                          onClick={() => void submitDraftPromotion(detail, resolution)}
+                        >
+                          {draftPromotionBusy ? "提交正片中…" : `生成 ${resolution.toUpperCase()} 正片`}
+                        </button>
+                      ))}
                     </div>
                     {summary.status !== "succeeded" ? (
                       <p className="history-empty-note">样片成功后才能生成正片。</p>
@@ -1388,35 +1447,27 @@ export function HistoryDialog({
                   </section>
                 ) : null}
 
-                {summary.status === "created" ||
-                summary.status === "submitting" ||
-                summary.status === "retry_wait" ||
-                summary.status === "queued" ||
-                summary.status === "running" ? (
+                {summary.canCancelUpstream || cancelResultTaskId === summary.id && (cancelMessage || cancelError) ? (
                   <section className="history-section">
                     <h3>取消任务</h3>
-                    <div className="history-regenerate">
+                    {summary.canCancelUpstream && <div className="history-regenerate">
                       <button
                         type="button"
                         className="history-regenerate__primary"
                         disabled={cancelBusy}
-                        aria-describedby={cancelError ? "history-cancel-error" : undefined}
-                        title="停止本机对该任务的查询与产物保存；供应商侧的任务仍可能继续执行并计费"
+                        aria-describedby={cancelResultTaskId === summary.id && cancelError ? "history-cancel-error" : undefined}
                         onClick={() => void submitCancel()}
                       >
                         <Icon name="x" aria-hidden="true" size="md" />
                         取消这个任务
                       </button>
-                    </div>
-                    <p className="history-regenerate__note">
-                      取消后本机不再继续查询供应商，也不会保存产物。供应商侧的任务可能仍在运行并计费，如需彻底停止请到供应商后台处理。
-                    </p>
-                    {cancelMessage ? (
+                    </div>}
+                    {cancelResultTaskId === summary.id && cancelMessage ? (
                       <p role="status" className="history-regenerate__message">
                         {cancelMessage}
                       </p>
                     ) : null}
-                    {cancelError ? (
+                    {cancelResultTaskId === summary.id && cancelError ? (
                       <ErrorAlert
                         id="history-cancel-error"
                         error={cancelError}
@@ -1438,6 +1489,17 @@ export function HistoryDialog({
                   </section>
                 ) : null}
 
+                {summary.status === "unknown" && summary.remoteTaskId && (isMoyuKlingV4Model(summary.remoteModelIdSnapshot ?? "") || isMoyuKling45Model(summary.remoteModelIdSnapshot ?? "")) ? (
+                  <section className="history-section">
+                    <h3>查询原任务</h3>
+                    <p className="history-regenerate__note">网关刚受理时可能短暂返回未知状态。继续查询会复用原任务号，不会重新生成或再次提交。</p>
+                    <button type="button" disabled={queryBusy} onClick={() => void resumeKlingQuery()}
+                      aria-describedby={queryError ? "history-kling-query-error" : undefined}>
+                      {queryBusy ? "正在恢复查询…" : "继续查询原任务"}
+                    </button>
+                    {queryError ? <ErrorAlert id="history-kling-query-error" error={queryError} /> : null}
+                  </section>
+                ) : null}
                 {canRegenerate ? (
                   <section className="history-section">
                     <h3>重新生成</h3>
@@ -1459,7 +1521,7 @@ export function HistoryDialog({
                             <Icon name="arrow-clockwise" aria-hidden="true" size="md" />
                             直接重新生成
                           </button>
-                          {!isImageRegionEdit ? <button
+                          {!isImageRegionEdit && !isKling45DraftPromotion ? <button
                             type="button"
                             disabled={regenerateBusy}
                             aria-describedby={
@@ -1561,10 +1623,7 @@ export function HistoryDialog({
                         {detail.results.map((result, index) => {
                           const isViewable =
                             result.finalPath != null && result.saveStatus === "succeeded";
-                          const isResource = result.mediaType === "image" || result.mediaType === "video" || result.mediaType === "audio";
-                          const restore = onAddResource
-                            ? isResource ? () => onAddResource(result) : null
-                            : onRestoreImage && result.mediaType === "image" ? () => onRestoreImage(detail, result) : null;
+                          const restore = onRestoreImage && result.mediaType === "image" ? () => onRestoreImage(detail, result) : null;
                           return (
                             <article
                               key={`${result.resultIndex}-${result.finalPath ?? index}`}
@@ -1622,7 +1681,7 @@ export function HistoryDialog({
                                   restoreBusyRef.current = true; setRestoreBusy(true); setRestoreError(null);
                                   void restore().catch((error: unknown) => setRestoreError(error))
                                     .finally(() => { restoreBusyRef.current = false; setRestoreBusy(false); });
-                                }}>{onAddResource ? "添加到画布" : "恢复到画布"}</button> : null}
+                                }}>恢复到画布</button> : null}
                               {isViewable && result.mediaType !== "image" ? (
                                 <button
                                   type="button"
@@ -1752,6 +1811,7 @@ export function HistoryDialog({
                                   <HistoryDiagnostic
                                     label="供应商调用失败"
                                     value={diagnosticValue}
+                                    httpStatus={call.httpStatus}
                                   />
                                 ) : null}
                                 <div className="history-call__payloads">

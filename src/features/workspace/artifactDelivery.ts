@@ -1,4 +1,41 @@
-import { isDesktopRuntime } from "../../lib/backend";
+import { isDesktopRuntime, notifyTaskEvent } from "../../lib/backend";
+import { prepareCanvasMediaSource } from "../../lib/videoLocalEdit";
+import { artifactFileName } from "./artifactNames";
+import { exportCanvasGroupArchive } from "./desktopActions";
+import type { StoryboardAsset } from "./storyboardProject";
+
+export function canArchiveStoryboardAsset(asset: StoryboardAsset): boolean {
+  return Boolean(asset.text?.trim() || asset.delivery || asset.reference);
+}
+
+export async function exportStoryboardAssets(assets: readonly StoryboardAsset[]): Promise<boolean> {
+  if (!isDesktopRuntime()) throw new Error("请在桌面应用中导出项目素材。");
+  const entries: { path: string; name: string }[] = [];
+  const release: Array<() => Promise<unknown>> = [];
+  try {
+    for (const asset of assets) {
+      if (asset.text?.trim()) {
+        const [fs, paths] = await Promise.all([import("@tauri-apps/plugin-fs"), import("@tauri-apps/api/path")]);
+        const path = await paths.join(await paths.tempDir(), `infinite-canvas-storyboard-${crypto.randomUUID()}.md`);
+        const file = await fs.open(path, { write: true, createNew: true });
+        release.push(() => fs.remove(path));
+        await file.close();
+        await fs.writeTextFile(path, asset.text);
+        entries.push({ path, name: artifactFileName(asset.label, path) });
+      } else if (asset.delivery) {
+        const path = asset.delivery.finalPath;
+        entries.push({ path, name: artifactFileName(asset.label, path) });
+      } else if (asset.reference) {
+        const source = await prepareCanvasMediaSource(asset.reference.target);
+        release.push(source.release);
+        entries.push({ path: source.path, name: artifactFileName(asset.label, source.path) });
+      }
+    }
+    return await exportCanvasGroupArchive("项目素材", entries);
+  } finally {
+    await Promise.allSettled(release.map(cleanup => cleanup()));
+  }
+}
 
 export interface ArtifactDeliveryOutput {
   readonly key: string;
@@ -197,6 +234,7 @@ export async function exportArtifactDeliveryToDesktop(
     await fs.writeTextFile(await paths.join(staging, "delivery.csv"), deliveryCsv(entries));
     if (await fs.exists(directory)) throw new Error("交付目录已存在，未覆盖旧交付。");
     await fs.rename(staging, directory);
+    notifyTaskEvent("export", "导出完成", `已按名称交付 ${entries.length} 项产物`);
     return directory;
   } catch (reason) {
     if (created) {

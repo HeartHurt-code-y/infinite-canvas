@@ -5,8 +5,8 @@
  * CreateSurface.css 里，不在本文件重复一遍——同一批选择器写两处必然漂移。
  *
  * 这里只负责头部那枚「全部资产」筛选胶囊：
- * 即梦实测为高 36px、圆角 8px、底色 rgba(255,255,255,.08)、13px/22 字重 500、
- * 内边距 0 10px。它在即梦里是一枚**筛选控件**而不是装饰，所以本项目里点它
+ * 原站实测为高 36px、圆角 8px、底色 rgba(255,255,255,.08)、13px/22 字重 500、
+ * 内边距 0 10px。它在原站里是一枚**筛选控件**而不是装饰，所以本项目里点它
  * 会把分类切回「全部」。
  */
 
@@ -14,7 +14,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 2.25rem; /* 36px，即梦实测 */
+  height: 2.25rem; /* 36px，原站实测 */
   padding: 0 10px;
   border: none;
   border-radius: var(--radius-create-control); /* 8px */
@@ -48,6 +48,45 @@
 .create-assets__filter[data-active="false"]:hover {
   background: var(--color-create-block);
   color: var(--color-create-text);
+}
+
+.create-assets__upload {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-height: var(--size-control-small);
+  padding-inline: var(--space-xs);
+  border: 0;
+  border-radius: var(--radius-create-control);
+  background: var(--color-create-block);
+  color: var(--color-create-text);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.create-assets__upload:hover:not(:disabled) {
+  background: var(--color-create-block-hover);
+}
+
+.create-assets__upload:disabled {
+  color: var(--color-create-text-off);
+  cursor: not-allowed;
+}
+
+.create-assets__upload-status {
+  max-block-size: 25%;
+  margin: 0;
+  padding: var(--space-2xs) var(--space-md);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--color-create-text-soft);
+  font-size: var(--text-xs);
+}
+
+.create-assets__upload-status[role="alert"] {
+  color: var(--color-error);
 }
 
 /*
@@ -120,7 +159,7 @@
 /*
  * 素材格右上角的「⋯」。
  *
- * 即梦资产页的素材菜单是**右键**触发的；这里额外给一枚可见的「⋯」，
+ * 原站资产页的素材菜单是**右键**触发的；这里额外给一枚可见的「⋯」，
  * 否则用户根本不知道可以右键。默认不显形，hover 素材格才出现。
  */
 .create-assets__tile-menu {
@@ -153,7 +192,7 @@
 }
 
 /*
- * 素材更多菜单（即梦资产页实测 2026-10-22）。
+ * 素材更多菜单（原站资产页实测 2026-10-22）。
  *
  * 七项：下载 / 收藏 / 用作参考视频 / 创建主体 / 发布 / 删除 / 举报。
  * 菜单项 36px 高、内边距 9px 12px、圆角 8px、左侧 1em 图标、文字 13px/24。

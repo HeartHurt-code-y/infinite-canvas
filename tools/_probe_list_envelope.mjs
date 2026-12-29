@@ -2,7 +2,7 @@
 // 不打印令牌、完整 URL、查询串。
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { Database } from "bun:sqlite";
 
 const LOCAL = process.env.LOCALAPPDATA ?? "";
 const dbPath = path.join(LOCAL, "com.infinitecanvas.desktop", "infinite-canvas.sqlite3");
@@ -12,9 +12,9 @@ if (!token) {
   process.exit(0);
 }
 
-const db = new DatabaseSync(dbPath, { readOnly: true });
+const db = new Database(dbPath, { readonly: true });
 const providers = db
-  .prepare("SELECT id, display_name, base_url, enabled FROM provider_connections")
+  .query("SELECT id, display_name, base_url, enabled FROM provider_connections")
   .all();
 db.close();
 const provider =

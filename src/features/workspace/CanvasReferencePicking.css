@@ -1,14 +1,5 @@
-.workspace-shell.workspace-shell--reference-picking .workspace-header {
+.workspace-shell.workspace-shell--immersive.workspace-shell--reference-picking:not(.workspace-shell--storyboard) .workspace-header {
   display: none;
-}
-
-.workspace-shell--reference-picking .canvas-stage {
-  grid-row: header-start / canvas-end;
-}
-
-/* Keep the flow viewport at its previous screen position when the header hides. */
-.workspace-shell--reference-picking .canvas-viewport {
-  inset-block-start: var(--size-header);
 }
 
 .canvas-reference-pick-bar {
@@ -107,17 +98,16 @@
   visibility: hidden;
 }
 
-.canvas-asset-drawer__reference-row:disabled,
-.workspace-shell--reference-picking .canvas-asset-drawer__group-heading button[role="checkbox"]:disabled {
+.workspace-shell--reference-picking :is(.canvas-node-list__row, .canvas-node-list__group-pick):disabled {
   opacity: .45;
   cursor: not-allowed;
 }
 
-.canvas-asset-drawer__node[data-reference-checked] {
+.canvas-node-list .canvas-node-list__node[data-picked] {
   background: rgb(59 130 246 / 20%);
 }
 
-.canvas-asset-drawer__reference-mark {
+.canvas-node-list__mark {
   display: inline-flex;
   margin-inline-start: auto;
   color: #a8caff;

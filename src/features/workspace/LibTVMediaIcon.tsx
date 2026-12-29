@@ -1,26 +1,43 @@
-import { useId } from "react";
+import { useId, type CSSProperties } from "react";
 import catalog from "../../../shared/libtv-media-icons.json";
 import type { CanvasVideoMode } from "../../lib/canvasVideoMode";
 
 export type LibTVMediaIconName = keyof typeof catalog.icons;
+export type LibTVMediaIconFit = readonly [left: number, top: number, width: number, height: number, sourceWidth: number, sourceHeight: number];
 
 /** 原站 Iconify 的 libtv 图标数据与 viewBox；随应用内置，不加载账户或远程脚本。 */
-export function LibTVMediaIcon({ name, size = 16, className }: {
+export function LibTVMediaIcon({ name, size = 16, className, fit }: {
   readonly name: LibTVMediaIconName;
   readonly size?: number;
   readonly className?: string;
+  readonly fit?: LibTVMediaIconFit | undefined;
 }) {
   const icon = catalog.icons[name];
-  return <svg aria-hidden="true" focusable="false" data-icon={"libtv:" + name}
-    width={size} height={size} viewBox={`0 0 ${icon.width} ${icon.height}`}
-    className={className} style={{ flexShrink: 0, pointerEvents: "none" }}
+  let width = size;
+  let height = size;
+  let position: CSSProperties | undefined;
+  if (fit) {
+    const [left, top, glyphWidth, glyphHeight, sourceWidth, sourceHeight] = fit;
+    const scale = (size - 2) / Math.max(glyphWidth, glyphHeight);
+    width = sourceWidth * scale;
+    height = sourceHeight * scale;
+    position = {
+      position: "absolute", maxWidth: "none", width, height,
+      left: (size - glyphWidth * scale) / 2 - left * scale,
+      top: (size - glyphHeight * scale) / 2 - top * scale,
+    };
+  }
+  const glyph = <svg aria-hidden="true" focusable="false" data-icon={"libtv:" + name}
+    width={width} height={height} viewBox={`0 0 ${icon.width} ${icon.height}`}
+    className={className} style={{ flexShrink: 0, pointerEvents: "none", ...position }}
     dangerouslySetInnerHTML={{ __html: icon.body }} />;
+  return fit ? <span aria-hidden="true" style={{ position: "relative", display: "inline-block", width: size, height: size, flexShrink: 0 }}>{glyph}</span> : glyph;
 }
 
 /** 公开模块 469850 的模式 → 图标映射。 */
 export function videoModeIcon(mode: CanvasVideoMode): LibTVMediaIconName {
   switch (mode) {
-    case "first_frame": return "mode-single-image2video";
+    case "first_frame": case "last_frame": return "mode-single-image2video";
     case "first_last_frame": return "mode-frames2video";
     case "image_reference": return "mode-image2video";
     case "reference": return "mode-mixed2video";

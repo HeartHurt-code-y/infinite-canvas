@@ -82,21 +82,32 @@
   outline: none;
 }
 
-.react-flow__node .canvas-flow-handle--target { left: 0; --handle-offset: -20px; }
-.react-flow__node .canvas-flow-handle--source { right: 0; --handle-offset: 20px; }
+.react-flow__node .canvas-flow-handle--target { left: 0; --handle-direction: -1; }
+.react-flow__node .canvas-flow-handle--source { right: 0; --handle-direction: 1; }
 
 .canvas-flow-handle__knob {
+  --handle-scale: calc(clamp(16, calc(16 + 8 * (var(--canvas-zoom, 1) - 0.25) / 0.75), 24) / (24 * var(--canvas-zoom, 1)));
   position: absolute;
   top: 0;
-  left: var(--handle-offset);
-  display: grid;
-  width: 36px;
-  height: 36px;
-  place-items: center;
+  display: flex;
+  width: calc(80px * var(--handle-scale));
+  height: calc(80px * var(--handle-scale));
+  align-items: center;
+  justify-content: center;
   border-radius: 50%;
-  transform: translate(-50%, -50%);
+  transform: translateY(-50%);
   pointer-events: none;
   cursor: crosshair;
+}
+
+.canvas-flow-handle--source > .canvas-flow-handle__knob { left: 0; }
+.canvas-flow-handle--target > .canvas-flow-handle__knob { right: 0; }
+
+.canvas-flow-handle__visual {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  transform: translate(calc(var(--handle-direction) * (8px / var(--canvas-zoom, 1) - 28px * var(--handle-scale))), 0) scale(var(--handle-scale));
 }
 
 .canvas-flow-handle.connectionindicator > .canvas-flow-handle__knob {
@@ -109,30 +120,25 @@
   width: 24px;
   height: 24px;
   place-items: center;
-  border: 1.25px solid var(--color-text-3);
+  border: 1.5px solid var(--nt-icon-tertiary);
   border-radius: 50%;
-  color: var(--color-text);
-  background: var(--color-bg-base);
+  color: var(--nt-icon-default);
+  background: transparent;
   opacity: 0;
-  transform: scale(.9);
-  transition: opacity 120ms ease-out, transform 120ms ease-out, background-color 120ms ease-out, border-color 120ms ease-out;
+  transition: opacity 80ms ease-out, background-color 80ms ease-out, border-color 80ms ease-out;
   pointer-events: none;
 }
 
 .react-flow__node:is(:hover, .selected) .canvas-flow-handle__circle,
+.canvas-flow-node[data-connected-selected="true"] .canvas-flow-handle__circle,
 .canvas-flow-handle:is(:focus-visible, [aria-expanded="true"], .canvas-flow-handle--highlight, .connectingfrom, .connectingto) .canvas-flow-handle__circle {
   opacity: 1;
-  transform: scale(1);
 }
 
-.canvas-flow-handle__knob:hover > .canvas-flow-handle__circle,
+.canvas-flow-handle__knob:hover .canvas-flow-handle__circle,
 .canvas-flow-handle:is(:focus-visible, .connectingfrom, .valid) .canvas-flow-handle__circle {
-  border-color: var(--color-text);
-  background: var(--color-surface-3);
-}
-
-.canvas-flow-handle__knob:active > .canvas-flow-handle__circle {
-  transform: scale(.92);
+  border-color: var(--nt-icon-secondary);
+  background: var(--nt-bg-overlay);
 }
 
 .canvas-viewport:is(.is-hand-tool, .is-panning) .canvas-flow-handle__circle,
@@ -146,5 +152,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .canvas-flow-handle__circle { transition: none; }
+  .canvas-flow-handle__circle, .canvas-flow-handle__visual { transition: none !important; }
 }

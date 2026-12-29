@@ -1,0 +1,2906 @@
+{
+  "groups": [
+    {
+      "id": "featured",
+      "label": "热门推荐",
+      "skillIds": [
+        "market:21537287809292",
+        "market:21973591473676",
+        "market:20467316732428",
+        "market:21730818160396",
+        "market:14811816970508",
+        "market:14811816981772",
+        "market:14889899552012",
+        "market:14811816982028",
+        "market:14811816970252",
+        "market:15308603578380",
+        "market:14811816982284",
+        "market:14519800321292",
+        "market:14811816962316",
+        "market:14811816962060",
+        "market:14811816961548",
+        "market:14811816983052",
+        "market:14811816960780"
+      ]
+    },
+    {
+      "id": "film_short",
+      "label": "影视短片",
+      "skillIds": [
+        "web_agent_skill_story",
+        "market:21228507900428",
+        "market:21254164903692",
+        "market:21251863673868",
+        "market:21225298932492",
+        "market:21235785625868",
+        "market:21251863674380",
+        "market:21225298861580",
+        "market:21251863672332",
+        "market:21251863674636",
+        "market:21240550518028",
+        "market:21240551118604",
+        "market:21235785814540",
+        "market:21973591473676",
+        "market:14811816970508",
+        "market:14811816981772",
+        "market:14889899552012",
+        "market:14811816970252",
+        "market:14811816960524",
+        "market:14811816981004",
+        "market:18189659750412",
+        "market:14811816981260",
+        "market:14811816983308",
+        "market:22005669130764"
+      ]
+    },
+    {
+      "id": "ecommerce_updated",
+      "label": "电商",
+      "skillIds": [
+        "web_agent_skill_ecommerce",
+        "market:21537287809292",
+        "market:21241584321036",
+        "market:21225298736652",
+        "market:21245215438604",
+        "market:15308603578380",
+        "market:14811816962316",
+        "market:14811816962060",
+        "market:14811816961548",
+        "market:14811816960780",
+        "market:14811816961036",
+        "market:14811816961804",
+        "market:14811816962572",
+        "market:14811816969484",
+        "market:14811816969740",
+        "market:21436275007500",
+        "market:18246176701452",
+        "market:21479822465548",
+        "market:21424129961740",
+        "market:18247138343692",
+        "market:21492540716300"
+      ]
+    },
+    {
+      "id": "commercial_ads",
+      "label": "商业广告",
+      "skillIds": [
+        "web_agent_skill_tvc_director",
+        "market:21240867411212",
+        "market:21245215466764",
+        "market:21251863673356",
+        "market:21241584321036",
+        "market:21225299108876",
+        "market:21251863672332",
+        "market:21251863672844",
+        "market:21251863672588",
+        "market:21251863674636",
+        "market:21240551118604",
+        "market:21235785577484",
+        "market:21240867518732",
+        "market:21251863673612",
+        "market:21225299176972",
+        "market:21251863673100",
+        "market:14811816981772",
+        "market:14519800321292",
+        "market:14811816962060",
+        "market:14811816961548",
+        "market:15311520973580",
+        "market:17087706087948",
+        "market:21479822465548",
+        "market:21492540716300"
+      ]
+    },
+    {
+      "id": "general_creation",
+      "label": "通用创作",
+      "skillIds": [
+        "web_agent_skill_video_reverse",
+        "web_agent_skill_seedance_shot_design",
+        "market:21235785386252",
+        "market:21251863674124",
+        "market:21245214937100",
+        "market:21235785484812",
+        "market:21235785767948",
+        "market:21241584115468",
+        "market:21235785261324",
+        "market:21219916556812",
+        "market:20467316732428",
+        "market:14889899552012",
+        "market:14811816982284",
+        "market:14811816982540",
+        "market:14811816983052",
+        "market:15507072002828",
+        "market:14811816982796",
+        "market:14811816981004",
+        "market:18189659750412",
+        "market:14811816981516",
+        "market:14889899551756",
+        "market:21383415178252",
+        "market:21442143600652",
+        "market:21360921731596",
+        "market:21479822465548",
+        "market:21916044963084",
+        "market:21196963085836",
+        "market:21383415177484",
+        "market:22589663253260",
+        "market:21492540716300"
+      ]
+    },
+    {
+      "id": "graphic_design",
+      "label": "平面设计",
+      "skillIds": [
+        "web_agent_skill_poster",
+        "web_agent_skill_brand",
+        "market:18572755955468",
+        "market:21240550176268",
+        "market:20259772103692",
+        "market:21245215466764",
+        "market:21225299108876",
+        "market:21225298736652",
+        "market:14811816982028",
+        "market:15507072002828",
+        "market:15434297644556",
+        "market:14811816969484",
+        "market:18698080269068",
+        "market:21442143600652",
+        "market:14811816969740",
+        "market:21360921731596",
+        "market:21154965322764",
+        "market:21916044963084",
+        "market:22589663253260",
+        "market:18706715581196"
+      ]
+    },
+    {
+      "id": "media_marketing",
+      "label": "社媒营销",
+      "skillIds": [
+        "market:21240550176268",
+        "market:21241585041420",
+        "market:21251862446348",
+        "market:21251863672588",
+        "market:21247610931212",
+        "market:21244203537164",
+        "market:15308603578380",
+        "market:14811816962316",
+        "market:14811816961036",
+        "market:14811816980748",
+        "market:14811816961804",
+        "market:18649089477644",
+        "market:14889292802060",
+        "market:14811816961292",
+        "market:21916044963084",
+        "market:18245419755532"
+      ]
+    },
+    {
+      "id": "entertainment",
+      "label": "娱乐",
+      "skillIds": [
+        "market:18572755955468",
+        "market:21225298932492",
+        "market:21251863673356",
+        "market:21241585041420",
+        "market:21244203537164",
+        "market:15215320902412",
+        "market:14811816980748",
+        "market:14889292801804",
+        "market:14811816981260",
+        "market:14811816961292",
+        "market:18539732803852",
+        "market:21442143600652",
+        "market:21360921731596",
+        "market:21383415177484",
+        "market:18222421893388",
+        "market:21487600396812",
+        "market:18706715581196",
+        "market:21426004469772",
+        "market:22113422274060",
+        "market:22116463501580"
+      ]
+    },
+    {
+      "id": "anime_games",
+      "label": "动漫游戏",
+      "skillIds": [
+        "market:21235785344268",
+        "market:21244202784524",
+        "market:21245215307788",
+        "market:21244202260492",
+        "market:21241584822284",
+        "market:21240867594764",
+        "market:14811816982284",
+        "market:14811816982540",
+        "market:15215320902412",
+        "market:14811816969996",
+        "market:14889292801804",
+        "market:14811816981516",
+        "market:14889899551756"
+      ]
+    },
+    {
+      "id": "master_style_remake",
+      "label": "大师风格复刻",
+      "skillIds": [
+        "market:21440528280588",
+        "market:21512885493516",
+        "market:21512991918092",
+        "market:21447942173708",
+        "market:21457536306700",
+        "market:14811816960524",
+        "market:18539732803852",
+        "market:22589663253260"
+      ]
+    },
+    {
+      "id": "1",
+      "label": "专业运镜",
+      "skillIds": [
+        "market:21228507900428",
+        "market:21254164903692",
+        "market:21251863673868",
+        "market:21251864911884",
+        "market:21247610930700",
+        "market:21247610930956",
+        "market:21240550107148",
+        "market:21254164903948",
+        "market:21254164903180",
+        "market:21254164904460",
+        "market:21254164902924",
+        "market:21254164904204",
+        "market:21254164904972",
+        "market:21254164903436",
+        "market:21254164904716",
+        "market:21426643430412",
+        "market:21390844082700",
+        "market:21417253328652",
+        "market:21422733571852",
+        "market:21428477467404"
+      ]
+    },
+    {
+      "id": "discover",
+      "label": "发现",
+      "skillIds": [
+        "market:21244203435020",
+        "market:21730818160396",
+        "market:21142759354636",
+        "market:21969155470092",
+        "market:22018360901644",
+        "market:22032205041164",
+        "market:21742276719628",
+        "market:22014413990156",
+        "market:22116591522828",
+        "market:22029146043916",
+        "market:21846732630028",
+        "market:21487434905356",
+        "market:22018258461196",
+        "market:21154965322764",
+        "market:22018258480652",
+        "market:22018258465292",
+        "market:22014414043916",
+        "market:21888992509196",
+        "market:21479773590284",
+        "market:22049860474636",
+        "market:21869629026572",
+        "market:21888968444172",
+        "market:21935471015948",
+        "market:21703278983692",
+        "market:22585367728908",
+        "market:21879101033740",
+        "market:21447502122508",
+        "market:21360922958348",
+        "market:21444406949900",
+        "market:22590592559628",
+        "market:21388306828556",
+        "market:21848904449804",
+        "market:22032205844748",
+        "market:21746144878860",
+        "market:22031846664204",
+        "market:22241209472268",
+        "market:22031846600204",
+        "market:22018360907020",
+        "market:21888992579596",
+        "market:21547220272396",
+        "market:21949351126796",
+        "market:21447318559244",
+        "market:21360922265100",
+        "market:21487405124620",
+        "market:21930591612172",
+        "market:21447937692172",
+        "market:21477936381452",
+        "market:21930638704396",
+        "market:22018360822796",
+        "market:22030939996940",
+        "market:21479321196300",
+        "market:22119271345164",
+        "market:22018360804620",
+        "market:21854735337996",
+        "market:21479321239564",
+        "market:21935470699788",
+        "market:21846729117964",
+        "market:21848836831500",
+        "market:22005669130764",
+        "market:21444098580236",
+        "market:21513609899788",
+        "market:22014414029836",
+        "market:21749296882956",
+        "market:21748994933004",
+        "market:21479773597708",
+        "market:21356893817868",
+        "market:22214451689996",
+        "market:22032205143564",
+        "market:21354768085516",
+        "market:22303734106124",
+        "market:22251884096012",
+        "market:21422778585100",
+        "market:21360921616652",
+        "market:22043334440716",
+        "market:21867206926348",
+        "market:21360922445836",
+        "market:21906130115084",
+        "market:21356894620428",
+        "market:21906130043404",
+        "market:21913533467916",
+        "market:22032205649164",
+        "market:21930637855244",
+        "market:21909358819340",
+        "market:21493828760588",
+        "market:21444098583052",
+        "market:22029145957644",
+        "market:21821014238732",
+        "market:21906129519116",
+        "market:21722032036620",
+        "market:21479321243404",
+        "market:21356891907596",
+        "market:23697501269004",
+        "market:21425624232716",
+        "market:21444098584844",
+        "market:22292716977932",
+        "market:22032205694476",
+        "market:21548040790540",
+        "market:21355078390796",
+        "market:22018258495500",
+        "market:22032205763340",
+        "market:21854756101132",
+        "market:21909358317068",
+        "market:21722031062284",
+        "market:21930638689036",
+        "market:21819266290700",
+        "market:22997109248780",
+        "market:21355078327564",
+        "market:22219708726540",
+        "market:21443531408396",
+        "market:23874548111372",
+        "market:21848904308748",
+        "market:22303734024972",
+        "market:23719297459980",
+        "market:21533383353100",
+        "market:22030940099340",
+        "market:22587497576460",
+        "market:22306253515788",
+        "market:21558851912972",
+        "market:22032206174988",
+        "market:21544510947340",
+        "market:22279202466572",
+        "market:21447318563084",
+        "market:21906130394380",
+        "market:22006829536524",
+        "market:21866406941708",
+        "market:23696187116044",
+        "market:21906130095372",
+        "market:22800330347020",
+        "market:22032206627596",
+        "market:21866147424012",
+        "market:22033939106060",
+        "market:21951108344844",
+        "market:22853653039884",
+        "market:22269709331980",
+        "market:22300591949324",
+        "market:22032205807628",
+        "market:21356894882572",
+        "market:22029146020364",
+        "market:24082234346252",
+        "market:21847165797132",
+        "market:21447502126348",
+        "market:21487434881292",
+        "market:21356895072012",
+        "market:22032205963788",
+        "market:21848899312140",
+        "market:21447318589708",
+        "market:23109415695116",
+        "market:21485683878156",
+        "market:24075194463756",
+        "market:22035152356876",
+        "market:23093191878668",
+        "market:22018258502156",
+        "market:21533378434316",
+        "market:21848904561932",
+        "market:22667069548812",
+        "market:22018258442508",
+        "market:21513614804236",
+        "market:21447318582540",
+        "market:22713302633740",
+        "market:22058017746700",
+        "market:22007049608972",
+        "market:21750676707596",
+        "market:22599798063116",
+        "market:21861471896844",
+        "market:23373745554700",
+        "market:22303734612492",
+        "market:24084550685964"
+      ]
+    }
+  ],
+  "skills": [
+    {
+      "id": "market:21537287809292",
+      "name": "短视频爆款带货",
+      "description": "从商品卖点、达人口播到分镜，定制带货短视频",
+      "cover": "covers/21537287809292.webp",
+      "definition": "definitions/21537287809292.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21973591473676",
+      "name": "真实活人感美学",
+      "description": "编写复古家庭录像质感的生活视频提示词",
+      "cover": "covers/21973591473676.webp",
+      "definition": "definitions/21973591473676.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:20467316732428",
+      "name": "4K高清精修",
+      "description": "提升图片分辨率与清晰度，生成4K高清大图",
+      "cover": "covers/20467316732428.webp",
+      "definition": "definitions/20467316732428.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21730818160396",
+      "name": "超真实AI人物",
+      "description": "根据人物设定或虚拟角色参考，生成自然写实的人像",
+      "cover": "covers/21730818160396.webp",
+      "definition": "definitions/21730818160396.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816970508",
+      "name": "叙事短片导演分镜",
+      "description": "从导演意图、分镜到成片，创作暗黑童话感叙事短片",
+      "cover": "covers/14811816970508.webp",
+      "definition": "definitions/14811816970508.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816981772",
+      "name": "一图成片-电影广告全能导演",
+      "description": "从一张图提炼视觉风格，制作电影、广告等多类型短片",
+      "cover": "covers/14811816981772.webp",
+      "definition": "definitions/14811816981772.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14889899552012",
+      "name": "AI演员微表情导演",
+      "description": "按时间轴设计细腻微表情，辅助生成角色表演视频",
+      "cover": "covers/14889899552012.webp",
+      "definition": "definitions/14889899552012.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816982028",
+      "name": "系列套图生成",
+      "description": "根据参考图或母版提示词，生成风格统一、变化鲜明的套图",
+      "cover": "covers/14811816982028.webp",
+      "definition": "definitions/14811816982028.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816970252",
+      "name": "剧本资产视频一条龙创作",
+      "description": "从创意到剧本、角色资产和分镜，一站式生成短片",
+      "cover": "covers/14811816970252.webp",
+      "definition": "definitions/14811816970252.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:15308603578380",
+      "name": "爆款电商短视频题材创意",
+      "description": "围绕商品与题材，提供多组差异化电商短视频创意",
+      "cover": "covers/15308603578380.webp",
+      "definition": "definitions/15308603578380.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816982284",
+      "name": "角色设计",
+      "description": "从性格、行为到外形，设计有辨识度的角色与设定图提示词",
+      "cover": "covers/14811816982284.webp",
+      "definition": "definitions/14811816982284.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14519800321292",
+      "name": "顶级波普视觉广告导演",
+      "description": "为快消产品设计高饱和波普风12秒快剪广告分镜",
+      "cover": "covers/14519800321292.webp",
+      "definition": "definitions/14519800321292.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816962316",
+      "name": "穿搭上身试穿视频生成",
+      "description": "上传服装与模特参考，生成15秒自然试穿展示视频",
+      "cover": "covers/14811816962316.webp",
+      "definition": "definitions/14811816962316.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816962060",
+      "name": "高能未来电子产品广告视频",
+      "description": "以光影与运镜突出产品细节，生成未来感电子产品广告",
+      "cover": "covers/14811816962060.webp",
+      "definition": "definitions/14811816962060.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816961548",
+      "name": "时尚走秀短视频导演",
+      "description": "将模特、服装与场景创意，拆成15秒高奢走秀分镜",
+      "cover": "covers/14811816961548.webp",
+      "definition": "definitions/14811816961548.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816983052",
+      "name": "故事开发",
+      "description": "从想法开发故事大纲与节拍表，诊断并修复叙事问题",
+      "cover": "covers/14811816983052.webp",
+      "definition": "definitions/14811816983052.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816960780",
+      "name": "珠宝电商图文视频一站式",
+      "description": "为珠宝上架一站式生成商品组图、销售文案与短视频",
+      "cover": "covers/14811816960780.webp",
+      "definition": "definitions/14811816960780.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "web_agent_skill_story",
+      "name": "剧情短片",
+      "description": "视频创作标准工作流程，想法创意-剧本-素材-分镜-生成视频全链路",
+      "cover": "covers/story.webp",
+      "definition": null,
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21228507900428",
+      "name": "电影级长镜头",
+      "description": "用一镜到底的连贯运镜，讲述电影感故事",
+      "cover": "covers/21228507900428.webp",
+      "definition": "definitions/21228507900428.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21254164903692",
+      "name": "遮挡转场一镜到底",
+      "description": "借前景遮挡衔接场景，打造流畅的一镜到底视频",
+      "cover": "covers/21254164903692.webp",
+      "definition": "definitions/21254164903692.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21251863673868",
+      "name": "伪纪录手持一镜到底",
+      "description": "生成自然抖动、低保真质感的第一视角手持长镜头",
+      "cover": "covers/21251863673868.webp",
+      "definition": "definitions/21251863673868.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21225298932492",
+      "name": "MVskill",
+      "description": "根据歌曲与人物素材，编排节拍鲜明的音乐视频",
+      "cover": "covers/21225298932492.webp",
+      "definition": "definitions/21225298932492.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21235785625868",
+      "name": "真人电影角色身份组图",
+      "description": "生成统一肖像、正面与背面全身图，建立电影角色身份",
+      "cover": "covers/21235785625868.webp",
+      "definition": "definitions/21235785625868.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21251863674380",
+      "name": "电影级镜头创作导演",
+      "description": "从故事、分镜到成片，统筹多镜头叙事与角色一致性",
+      "cover": "covers/21251863674380.webp",
+      "definition": "definitions/21251863674380.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21225298861580",
+      "name": "万物可机械变形生成",
+      "description": "让任意物体通过机械拆分与重组，连续变成目标形态",
+      "cover": "covers/21225298861580.webp",
+      "definition": "definitions/21225298861580.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21251863672332",
+      "name": "影院级广告导演",
+      "description": "用预告片式叙事，打造电影感发布片与品牌广告",
+      "cover": "covers/21251863672332.webp",
+      "definition": "definitions/21251863672332.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21251863674636",
+      "name": "电影预告片导演",
+      "description": "把故事梗概、概念或参考图，制作成完整电影感预告片",
+      "cover": "covers/21251863674636.webp",
+      "definition": "definitions/21251863674636.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21240550518028",
+      "name": "参考图夜景电影场景组图",
+      "description": "提取参考图的夜景光影，生成同一视觉体系的电影场景",
+      "cover": "covers/21240550518028.webp",
+      "definition": "definitions/21240550518028.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21240551118604",
+      "name": "Moodboard转动态概念片",
+      "description": "将视觉情绪板转成动态概念片，探索品牌影像方向",
+      "cover": "covers/21240551118604.webp",
+      "definition": "definitions/21240551118604.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21235785814540",
+      "name": "悬疑短片三镜叙事组图",
+      "description": "把人物、空间与悬疑线索，转成连续三镜故事组图",
+      "cover": "covers/21235785814540.webp",
+      "definition": "definitions/21235785814540.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816960524",
+      "name": "名导十五秒视频风格资产引擎",
+      "description": "提炼参考图视觉风格，编写15秒三段式视频提示词",
+      "cover": "covers/14811816960524.webp",
+      "definition": "definitions/14811816960524.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816981004",
+      "name": "15秒视觉特效",
+      "description": "用视觉锚点与动态设计，编写15秒单镜头特效提示词",
+      "cover": "covers/14811816981004.webp",
+      "definition": "definitions/14811816981004.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:18189659750412",
+      "name": "深度图电影分镜",
+      "description": "串联角色卡、场景与深度图，制作连续电影分镜素材",
+      "cover": "covers/18189659750412.webp",
+      "definition": "definitions/18189659750412.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816981260",
+      "name": "15秒极致夸张反转提示词",
+      "description": "把日常小事夸张成宏大奇观，编写15秒反转视频提示词",
+      "cover": "covers/14811816981260.webp",
+      "definition": "definitions/14811816981260.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816983308",
+      "name": "三幕式短剧工厂",
+      "description": "从一句话剧情开发三幕短剧，输出连续分集与视频提示词",
+      "cover": "covers/14811816983308.webp",
+      "definition": "definitions/14811816983308.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22005669130764",
+      "name": "万能提示词编写",
+      "description": "根据创作需求编写可用的图像生成提示词",
+      "cover": "covers/22005669130764.webp",
+      "definition": "definitions/22005669130764.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "web_agent_skill_ecommerce",
+      "name": "电商套图",
+      "description": "生成风格统一的商品全套视觉素材，适用于各大电商平台",
+      "cover": "covers/ecommerce.webp",
+      "definition": null,
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21241584321036",
+      "name": "高级感饰品商品图生成",
+      "description": "根据真实饰品素材，定制商品展示、佩戴与品牌商业图",
+      "cover": "covers/21241584321036.webp",
+      "definition": "definitions/21241584321036.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21225298736652",
+      "name": "珠宝设计需求深访",
+      "description": "通过深度访谈理清珠宝创意，形成设计简报与候选图",
+      "cover": "covers/21225298736652.webp",
+      "definition": "definitions/21225298736652.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21245215438604",
+      "name": "冰饮冷感微距广告",
+      "description": "用凝露、气泡与流体细节，创作冰饮微距广告图片或视频",
+      "cover": "covers/21245215438604.webp",
+      "definition": "definitions/21245215438604.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816961036",
+      "name": "TikTok网红带货视频",
+      "description": "根据模特与商品信息，编写原生感TikTok带货短视频脚本",
+      "cover": "covers/14811816961036.webp",
+      "definition": "definitions/14811816961036.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816961804",
+      "name": "ASMR沉浸式潮玩开箱导演",
+      "description": "为潮玩开箱编写10秒ASMR视频提示词，突出声音与细节",
+      "cover": "covers/14811816961804.webp",
+      "definition": "definitions/14811816961804.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816962572",
+      "name": "AI造型师高转化模特图",
+      "description": "上传服装产品图，生成五种穿搭风格的时尚模特展示图",
+      "cover": "covers/14811816962572.webp",
+      "definition": "definitions/14811816962572.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816969484",
+      "name": "珠宝设计出款",
+      "description": "从创意、草图或参考出发，生成单款或系列珠宝设计图",
+      "cover": "covers/14811816969484.webp",
+      "definition": "definitions/14811816969484.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816969740",
+      "name": "珠宝设计进化",
+      "description": "通过选择题确定演化方向，生成多款可比较的珠宝设计",
+      "cover": "covers/14811816969740.webp",
+      "definition": "definitions/14811816969740.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21436275007500",
+      "name": "电商详情页",
+      "description": "根据真实商品素材，生成文字充足、层次清晰的电商详情图",
+      "cover": "covers/21436275007500.webp",
+      "definition": "definitions/21436275007500.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:18246176701452",
+      "name": "商业美食拆解",
+      "description": "将美食照片转成15秒连续拆解、飞溅与归位广告视频",
+      "cover": "covers/18246176701452.webp",
+      "definition": "definitions/18246176701452.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21479822465548",
+      "name": "亚马逊排版电商图",
+      "description": "为国际电商策划视觉套图，配套目标市场语言与销售叙事",
+      "cover": "covers/21479822465548.webp",
+      "definition": "definitions/21479822465548.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21424129961740",
+      "name": "苹果风电商海报",
+      "description": "将产品照片转成极简科技发布会风格的商业海报",
+      "cover": "covers/21424129961740.webp",
+      "definition": "definitions/21424129961740.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:18247138343692",
+      "name": "商品沉浸式旋转广告",
+      "description": "根据商品实拍图，制作360度旋转与分层场景展示广告",
+      "cover": "covers/18247138343692.webp",
+      "definition": "definitions/18247138343692.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21492540716300",
+      "name": "中秋电商海报",
+      "description": "为节日礼赠与新品传播，创作温润东方风格产品海报",
+      "cover": "covers/21492540716300.webp",
+      "definition": "definitions/21492540716300.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "web_agent_skill_tvc_director",
+      "name": "全流程广告片导演",
+      "description": "输入广告需求或 Brief，自动生成从创意到配乐的完整广告片",
+      "cover": "covers/tvc_director.webp",
+      "definition": null,
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21240867411212",
+      "name": "15秒产品快剪广告",
+      "description": "上传产品图，定制多风格15秒快剪广告",
+      "cover": "covers/21240867411212.webp",
+      "definition": "definitions/21240867411212.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21245215466764",
+      "name": "品牌视觉KV动态化",
+      "description": "保留品牌构图与信息层级，将静态主视觉转成动态素材",
+      "cover": "covers/21245215466764.webp",
+      "definition": "definitions/21245215466764.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21251863673356",
+      "name": "喜剧商业广告导演",
+      "description": "围绕产品卖点设计原创笑点，制作喜剧商业广告",
+      "cover": "covers/21251863673356.webp",
+      "definition": "definitions/21251863673356.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21225299108876",
+      "name": "时尚大片创作导演",
+      "description": "统一人物、造型与置景，创作时装编辑和品牌视觉大片",
+      "cover": "covers/21225299108876.webp",
+      "definition": "definitions/21225299108876.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21251863672844",
+      "name": "产品广告导演",
+      "description": "保留产品外观与材质细节，制作突出真实卖点的短广告",
+      "cover": "covers/21251863672844.webp",
+      "definition": "definitions/21251863672844.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21251863672588",
+      "name": "社媒营销活动导演",
+      "description": "将品牌简报拆成风格统一、内容各异的社媒短视频系列",
+      "cover": "covers/21251863672588.webp",
+      "definition": "definitions/21251863672588.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21235785577484",
+      "name": "高奢品牌情绪TVC",
+      "description": "围绕品牌情绪与产品特征，定制高奢质感广告短片",
+      "cover": "covers/21235785577484.webp",
+      "definition": "definitions/21235785577484.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21240867518732",
+      "name": "香水意境广告短片",
+      "description": "把香调与品牌气质转成可见的光影、动作和香水广告",
+      "cover": "covers/21240867518732.webp",
+      "definition": "definitions/21240867518732.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21251863673612",
+      "name": "电影感对话场景",
+      "description": "用面部表演、情绪运镜与环境细节，生成电影感对话镜头",
+      "cover": "covers/21251863673612.webp",
+      "definition": "definitions/21251863673612.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21225299176972",
+      "name": "汽车发布会广告组图",
+      "description": "根据真实车型素材，生成外观一致、用途互补的发布会广告图",
+      "cover": "covers/21225299176972.webp",
+      "definition": "definitions/21225299176972.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21251863673100",
+      "name": "短片品牌广告片导演",
+      "description": "围绕受众与核心卖点，制作原创品牌商业短片",
+      "cover": "covers/21251863673100.webp",
+      "definition": "definitions/21251863673100.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:15311520973580",
+      "name": "反差叙事剧情广告",
+      "description": "把产品卖点变成强反差剧情，输出15秒广告脚本与提示词",
+      "cover": "covers/15311520973580.webp",
+      "definition": "definitions/15311520973580.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:17087706087948",
+      "name": "夏日水下饮品广告",
+      "description": "把冷饮商品图变成水下抓取、出水手持的夏日广告",
+      "cover": "covers/17087706087948.webp",
+      "definition": "definitions/17087706087948.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "web_agent_skill_video_reverse",
+      "name": "视频反解",
+      "description": "拆解参考视频的镜头与光影，生成可用于复刻和再创作的视频 Prompt",
+      "cover": "covers/video_reverse.webp",
+      "definition": null,
+      "requiresPackage": false
+    },
+    {
+      "id": "web_agent_skill_seedance_shot_design",
+      "name": "创作分镜",
+      "description": "为你生成创意转电影级分镜Prompt，内置运镜词典与导演风格库",
+      "cover": "covers/seedance_shot_design.webp",
+      "definition": null,
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21235785386252",
+      "name": "图片去AI感与提示词优化",
+      "description": "优化画面与提示词，改善人物、光影和材质的真实感",
+      "cover": "covers/21235785386252.webp",
+      "definition": "definitions/21235785386252.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21251863674124",
+      "name": "打斗动作编排",
+      "description": "逐招编排打斗与追逐，让运镜、动作和冲击反馈同步",
+      "cover": "covers/21251863674124.webp",
+      "definition": "definitions/21251863674124.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21245214937100",
+      "name": "参考图视觉拆解分析",
+      "description": "拆解参考图的构图、光色与材质，提炼可迁移的视觉规则",
+      "cover": "covers/21245214937100.webp",
+      "definition": "definitions/21245214937100.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21235785484812",
+      "name": "Seedance2点5多素材视频提示词",
+      "description": "结合多种参考素材，编写结构化视频提示词",
+      "cover": "covers/21235785484812.webp",
+      "definition": "definitions/21235785484812.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21235785767948",
+      "name": "拍立得相机预览套图",
+      "description": "把文字或照片制成拍立得风成片、场景展示与收藏套图",
+      "cover": "covers/21235785767948.webp",
+      "definition": "definitions/21235785767948.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21241584115468",
+      "name": "图片诊断生成器",
+      "description": "诊断图片质量问题，给出修复方向与可检查的验收标准",
+      "cover": "covers/21241584115468.webp",
+      "definition": "definitions/21241584115468.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21235785261324",
+      "name": "九十年代中国室内电影场景组图",
+      "description": "还原年代物件与生活痕迹，生成九十年代中国室内电影图",
+      "cover": "covers/21235785261324.webp",
+      "definition": "definitions/21235785261324.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21219916556812",
+      "name": "惊喜镜头",
+      "description": "从照片的次要元素与光影中，发现并生成意外的摄影视角",
+      "cover": "covers/21219916556812.webp",
+      "definition": "definitions/21219916556812.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816982540",
+      "name": "世界观美术设定",
+      "description": "构建世界规则、文化与美术体系，输出场景设定图提示词",
+      "cover": "covers/14811816982540.webp",
+      "definition": "definitions/14811816982540.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:15507072002828",
+      "name": "人像捏脸导演",
+      "description": "把脸型、五官与气质偏好，转成细致的人像捏脸提示词",
+      "cover": "covers/15507072002828.webp",
+      "definition": "definitions/15507072002828.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816982796",
+      "name": "剧本撰写",
+      "description": "把故事蓝图写成剧本，打磨场景、动作与对白潜台词",
+      "cover": "covers/14811816982796.webp",
+      "definition": "definitions/14811816982796.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816981516",
+      "name": "二维动画线稿批量上色",
+      "description": "依据色彩参考，批量为二维动画线稿统一上色",
+      "cover": "covers/14811816981516.webp",
+      "definition": "definitions/14811816981516.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14889899551756",
+      "name": "OC魅力诊断师",
+      "description": "诊断并改写角色出场剧本，让主角在30秒内展现魅力",
+      "cover": "covers/14889899551756.webp",
+      "definition": "definitions/14889899551756.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21383415178252",
+      "name": "电影级人脸克隆与场景重绘",
+      "description": "结合人像与场景参考，生成保留姿态和光影的写实合成图",
+      "cover": "covers/21383415178252.webp",
+      "definition": "definitions/21383415178252.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21442143600652",
+      "name": "动态粒子轨迹",
+      "description": "把照片中的动作与关系，转译为粒子轨迹实验海报",
+      "cover": "covers/21442143600652.webp",
+      "definition": "definitions/21442143600652.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21360921731596",
+      "name": "油彩立体厚涂风",
+      "description": "保留实拍记忆，将照片重构成立体厚涂微景观海报",
+      "cover": "covers/21360921731596.webp",
+      "definition": "definitions/21360921731596.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21916044963084",
+      "name": "旅行照片生成徽章",
+      "description": "将旅行照片制成珐琅徽章纪念海报",
+      "cover": "covers/21916044963084.webp",
+      "definition": "definitions/21916044963084.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21196963085836",
+      "name": "剧本开发",
+      "description": "将想法、素材或大纲发展成可拍摄的分场剧本",
+      "cover": "covers/21196963085836.webp",
+      "definition": "definitions/21196963085836.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21383415177484",
+      "name": "AI音乐编辑器",
+      "description": "根据曲风与语言偏好，创作AI音乐提示词和歌词",
+      "cover": "covers/21383415177484.webp",
+      "definition": "definitions/21383415177484.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22589663253260",
+      "name": "视觉解码VisualBreakdown",
+      "description": "拆解参考图的画法与构图并生成同款视觉",
+      "cover": "covers/22589663253260.webp",
+      "definition": "definitions/22589663253260.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "web_agent_skill_poster",
+      "name": "海报设计",
+      "description": "生成更有创意的海报内容，擅长营销场景和节日热点",
+      "cover": "covers/poster.webp",
+      "definition": null,
+      "requiresPackage": false
+    },
+    {
+      "id": "web_agent_skill_brand",
+      "name": "品牌设计",
+      "description": "根据公司名称、业务与客群，生成品牌 Logo 与视觉方案",
+      "cover": "covers/brand.webp",
+      "definition": null,
+      "requiresPackage": false
+    },
+    {
+      "id": "market:18572755955468",
+      "name": "照片转极简独立杂志拼贴海报",
+      "description": "把照片变成手工印刷质感的极简杂志拼贴海报",
+      "cover": "covers/18572755955468.webp",
+      "definition": "definitions/18572755955468.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21240550176268",
+      "name": "平面纸片拼贴视频",
+      "description": "将文案、图片或视频转成手撕纸拼贴定格动画",
+      "cover": "covers/21240550176268.webp",
+      "definition": "definitions/21240550176268.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:20259772103692",
+      "name": "信息图海报生成",
+      "description": "把流程、时间线或复杂信息，转成多版式信息图海报",
+      "cover": "covers/20259772103692.webp",
+      "definition": "definitions/20259772103692.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:15434297644556",
+      "name": "先锋服装商拍视觉指导",
+      "description": "将服装商品转成先锋时装大片创意，输出系列视觉提示词",
+      "cover": "covers/15434297644556.webp",
+      "definition": "definitions/15434297644556.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:18698080269068",
+      "name": "巨物尺度清透海报",
+      "description": "围绕主题物体，创作具有巨物尺度与清透留白的海报",
+      "cover": "covers/18698080269068.webp",
+      "definition": "definitions/18698080269068.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21154965322764",
+      "name": "日系生活碎片",
+      "description": "将每张生活照片独立设计为日系亚克力贴纸风海报",
+      "cover": "covers/21154965322764.webp",
+      "definition": "definitions/21154965322764.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:18706715581196",
+      "name": "你的专属doll",
+      "description": "按你的审美定制造型、穿搭与场景，生成原创时尚玩偶",
+      "cover": "covers/18706715581196.webp",
+      "definition": "definitions/18706715581196.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21241585041420",
+      "name": "真实宠物故事短片",
+      "description": "以你的宠物为主角，定制陪伴、冒险或纪念故事短片",
+      "cover": "covers/21241585041420.webp",
+      "definition": "definitions/21241585041420.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21251862446348",
+      "name": "老照片修复",
+      "description": "修复老照片破损与褪色，保留人物原貌并自然增强清晰度",
+      "cover": "covers/21251862446348.webp",
+      "definition": "definitions/21251862446348.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21247610931212",
+      "name": "历史时空传送门",
+      "description": "用你的人像制作历史场景，生成穿越至目标年代的视频",
+      "cover": "covers/21247610931212.webp",
+      "definition": "definitions/21247610931212.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21244203537164",
+      "name": "梗图复刻",
+      "description": "保留梗图的笑点与画面结构，用你指定的角色重新演绎",
+      "cover": "covers/21244203537164.webp",
+      "definition": "definitions/21244203537164.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816980748",
+      "name": "数字人搞笑采访视频生成",
+      "description": "创作15秒搞笑采访剧本，输出含运镜与表情的英文提示词",
+      "cover": "covers/14811816980748.webp",
+      "definition": "definitions/14811816980748.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:18649089477644",
+      "name": "宠物拟人快切vlog",
+      "description": "让萌宠像人一样出门玩，生成快切旅行Vlog",
+      "cover": "covers/18649089477644.webp",
+      "definition": "definitions/18649089477644.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14889292802060",
+      "name": "社媒素人App宣传",
+      "description": "根据App截图，编写10秒素人种草视频脚本与提示词",
+      "cover": "covers/14889292802060.webp",
+      "definition": "definitions/14889292802060.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816961292",
+      "name": "绿幕猫咪跳舞素材生成",
+      "description": "定制纯绿幕猫咪跳舞视频，方便抠像与二次剪辑",
+      "cover": "covers/14811816961292.webp",
+      "definition": "definitions/14811816961292.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:18245419755532",
+      "name": "实拍视频首帧换景与动作复刻",
+      "description": "替换实拍视频场景，同时保留原人物动作、速度与运镜",
+      "cover": "covers/18245419755532.webp",
+      "definition": "definitions/18245419755532.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:15215320902412",
+      "name": "治愈系原创IP孵化助手",
+      "description": "从零设计治愈系原创角色，配套形象提示词与短视频选题",
+      "cover": "covers/15215320902412.webp",
+      "definition": "definitions/15215320902412.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14889292801804",
+      "name": "3D国漫风转身变身特效",
+      "description": "根据角色图与世界观，设计3D国漫旋转变身视频",
+      "cover": "covers/14889292801804.webp",
+      "definition": "definitions/14889292801804.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:18539732803852",
+      "name": "怀旧梦核短片",
+      "description": "以千禧年中国童年记忆，创作熟悉又疏离的梦核短片",
+      "cover": "covers/18539732803852.webp",
+      "definition": "definitions/18539732803852.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:18222421893388",
+      "name": "美食飞溅转场成片",
+      "description": "将手持美食照片转成悬浮飞溅、环绕一圈的子弹时间视频",
+      "cover": "covers/18222421893388.webp",
+      "definition": "definitions/18222421893388.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21487600396812",
+      "name": "万物皆可iPhoneDuo",
+      "description": "把产品或小物件改造成双折叠手机形态的趣味概念图",
+      "cover": "covers/21487600396812.webp",
+      "definition": "definitions/21487600396812.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21426004469772",
+      "name": "ios界面风P图",
+      "description": "将照片设计为带磨砂玻璃悬浮效果的旅行信息卡海报",
+      "cover": "covers/21426004469772.webp",
+      "definition": "definitions/21426004469772.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22113422274060",
+      "name": "萌宠油漆桶荧光变身",
+      "description": "制作宠物踩进油漆桶后变荧光毛发的趣味视频",
+      "cover": "covers/22113422274060.webp",
+      "definition": "definitions/22113422274060.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22116463501580",
+      "name": "自我救赎",
+      "description": "用单人照片生成固定模板的电影感自救短片",
+      "cover": "covers/22116463501580.webp",
+      "definition": "definitions/22116463501580.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21235785344268",
+      "name": "像素风游戏UI资产设计专家",
+      "description": "根据游戏设定梳理界面清单，批量生成像素风UI资产",
+      "cover": "covers/21235785344268.webp",
+      "definition": "definitions/21235785344268.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21244202784524",
+      "name": "像素风游戏角色资产生成大师",
+      "description": "根据游戏设定，生成像素风角色立绘及表情、动作变体",
+      "cover": "covers/21244202784524.webp",
+      "definition": "definitions/21244202784524.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21245215307788",
+      "name": "像素风游戏道具资产生成",
+      "description": "根据游戏设定，批量生成像素风道具及多状态立绘",
+      "cover": "covers/21245215307788.webp",
+      "definition": "definitions/21245215307788.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21244202260492",
+      "name": "像素风游戏场景资产生成大师",
+      "description": "根据游戏设定梳理场景，批量生成统一像素风场景资产",
+      "cover": "covers/21244202260492.webp",
+      "definition": "definitions/21244202260492.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21241584822284",
+      "name": "我的世界体素风格",
+      "description": "将照片或创意重构为立体方块世界，生成体素风组图",
+      "cover": "covers/21241584822284.webp",
+      "definition": "definitions/21241584822284.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21240867594764",
+      "name": "像素风游戏特效生成",
+      "description": "按游戏设定梳理特效清单，批量生成像素风特效单图",
+      "cover": "covers/21240867594764.webp",
+      "definition": "definitions/21240867594764.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:14811816969996",
+      "name": "角色精灵图动画产线",
+      "description": "从角色图或文字设定出发，生成游戏角色逐帧风格动画视频",
+      "cover": "covers/14811816969996.webp",
+      "definition": "definitions/14811816969996.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21440528280588",
+      "name": "末日丧尸列车",
+      "description": "为图片与视频统一冷灰绿影调，营造末日求生惊悚风格",
+      "cover": "covers/21440528280588.webp",
+      "definition": "definitions/21440528280588.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21512885493516",
+      "name": "哥特式恐怖",
+      "description": "用冷紫深蓝与暗部光影，编写哥特恐怖图片和视频提示词",
+      "cover": "covers/21512885493516.webp",
+      "definition": "definitions/21512885493516.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21512991918092",
+      "name": "末日灾难",
+      "description": "规划灾害、逃生与宏大场面，编写灾难电影分镜和提示词",
+      "cover": "covers/21512991918092.webp",
+      "definition": "definitions/21512991918092.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21447942173708",
+      "name": "诡异恐怖旅馆",
+      "description": "为图片与视频注入七十年代封闭空间心理惊悚质感",
+      "cover": "covers/21447942173708.webp",
+      "definition": "definitions/21447942173708.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21457536306700",
+      "name": "异常阈限空间",
+      "description": "将创意转成黄色阈限空间故事、分镜与悬疑影像提示词",
+      "cover": "covers/21457536306700.webp",
+      "definition": "definitions/21457536306700.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21251864911884",
+      "name": "FPV精准穿越运镜",
+      "description": "以第一视角连续穿越狭窄空间，生成高速飞行镜头",
+      "cover": "covers/21251864911884.webp",
+      "definition": "definitions/21251864911884.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21247610930700",
+      "name": "子弹时间镜头",
+      "description": "冻结动作瞬间，让镜头环绕呈现子弹时间效果",
+      "cover": "covers/21247610930700.webp",
+      "definition": "definitions/21247610930700.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21247610930956",
+      "name": "希区柯克变焦",
+      "description": "保持主体大小稳定，用推拉变焦制造背景透视变化",
+      "cover": "covers/21247610930956.webp",
+      "definition": "definitions/21247610930956.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21240550107148",
+      "name": "躲避危机动作运镜生成",
+      "description": "编排连续躲避危机的动作，生成高压一镜到底视频",
+      "cover": "covers/21240550107148.webp",
+      "definition": "definitions/21240550107148.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21254164903948",
+      "name": "视差焦点接力运镜",
+      "description": "让前中后景的动作与焦点依次接力，讲述纵深故事",
+      "cover": "covers/21254164903948.webp",
+      "definition": "definitions/21254164903948.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21254164903180",
+      "name": "无限递归变焦运镜",
+      "description": "沿连续变焦穿越层层嵌套世界，呈现无限递归空间",
+      "cover": "covers/21254164903180.webp",
+      "definition": "definitions/21254164903180.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21254164904460",
+      "name": "螺旋环绕镜头",
+      "description": "围绕主体螺旋升降，展现立体空间与视觉张力",
+      "cover": "covers/21254164904460.webp",
+      "definition": "definitions/21254164904460.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21254164902924",
+      "name": "不可能空间穿越运镜",
+      "description": "让镜头连续穿越墙体等屏障，揭示另一侧空间",
+      "cover": "covers/21254164902924.webp",
+      "definition": "definitions/21254164902924.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21254164904204",
+      "name": "贴身固定镜头",
+      "description": "锁定人物面部，让环境随身体运动呈现眩晕与紧张感",
+      "cover": "covers/21254164904204.webp",
+      "definition": "definitions/21254164904204.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21254164904972",
+      "name": "运镜轨迹匹配转场",
+      "description": "匹配运镜路径与视觉锚点，实现跨场景流畅转场",
+      "cover": "covers/21254164904972.webp",
+      "definition": "definitions/21254164904972.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21254164903436",
+      "name": "物体锁定跟拍",
+      "description": "从运动画面中锁定目标，保持主体位置与大小稳定",
+      "cover": "covers/21254164903436.webp",
+      "definition": "definitions/21254164903436.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21254164904716",
+      "name": "八字轨迹双主体环绕",
+      "description": "以八字轨迹环绕双主体，在交叉点完成叙事交接",
+      "cover": "covers/21254164904716.webp",
+      "definition": "definitions/21254164904716.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21426643430412",
+      "name": "格莱美运镜",
+      "description": "用俯冲、闪光定格与横移慢跟，营造红毯级出场镜头",
+      "cover": "covers/21426643430412.webp",
+      "definition": "definitions/21426643430412.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21390844082700",
+      "name": "滚轴运镜",
+      "description": "以同向半圈环绕与遮挡转场，设计可循环的多场景运镜",
+      "cover": "covers/21390844082700.webp",
+      "definition": "definitions/21390844082700.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21417253328652",
+      "name": "手持跟拍运镜",
+      "description": "为视频设计自然手持跟随，让晃动带来真实临场感",
+      "cover": "covers/21417253328652.webp",
+      "definition": "definitions/21417253328652.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21422733571852",
+      "name": "分屏镜头",
+      "description": "把已有故事编排为双屏或多屏，输出平行叙事提示词",
+      "cover": "covers/21422733571852.webp",
+      "definition": "definitions/21422733571852.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21428477467404",
+      "name": "摆荡穿梭跟拍运镜",
+      "description": "编写角色高空借力摆荡、连续穿梭的第三人称跟拍提示词",
+      "cover": "covers/21428477467404.webp",
+      "definition": "definitions/21428477467404.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21244203435020",
+      "name": "超广角动感运营插画海报",
+      "description": "为营销活动创作超广角、强动势的3D插画海报",
+      "cover": "covers/21244203435020.webp",
+      "definition": "definitions/21244203435020.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21142759354636",
+      "name": "苹果发布会风产品视频",
+      "description": "将普通商品包装成科技发布会概念，制作反差创意广告",
+      "cover": "covers/21142759354636.webp",
+      "definition": "definitions/21142759354636.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21969155470092",
+      "name": "活人感影视短片",
+      "description": "把日常灵感变成自然松弛的青春治愈短片",
+      "cover": "covers/21969155470092.webp",
+      "definition": "definitions/21969155470092.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22018360901644",
+      "name": "人物四视图",
+      "description": "根据人物参考图生成造型统一的角色四视图",
+      "cover": "covers/22018360901644.webp",
+      "definition": "definitions/22018360901644.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22032205041164",
+      "name": "电影大师skill",
+      "description": "将故事发展为电影分镜、角色图和成片",
+      "cover": "covers/22032205041164.webp",
+      "definition": "definitions/22032205041164.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21742276719628",
+      "name": "城市地标明信片",
+      "description": "融合真实摄影、地标插画与编辑排版，制作城市明信片",
+      "cover": "covers/21742276719628.webp",
+      "definition": "definitions/21742276719628.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22014413990156",
+      "name": "产品宣传视频",
+      "description": "生成苹果风格的产品英雄镜头宣传视频",
+      "cover": "covers/22014413990156.webp",
+      "definition": "definitions/22014413990156.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22116591522828",
+      "name": "1比1复刻视频",
+      "description": "拆解参考视频并生成原创改编或同构复刻提示词",
+      "cover": "covers/22116591522828.webp",
+      "definition": "definitions/22116591522828.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22029146043916",
+      "name": "人物打斗运镜技能",
+      "description": "编写国漫风一镜到底高速打斗运镜提示词",
+      "cover": "covers/22029146043916.webp",
+      "definition": "definitions/22029146043916.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21846732630028",
+      "name": "建筑字体图形装置",
+      "description": "将照片重组为建筑化字体装置海报",
+      "cover": "covers/21846732630028.webp",
+      "definition": "definitions/21846732630028.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21487434905356",
+      "name": "单色手帐涂鸦",
+      "description": "将照片与单色手绘涂鸦上下组合，制作留白感手账海报",
+      "cover": "covers/21487434905356.webp",
+      "definition": "definitions/21487434905356.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22018258461196",
+      "name": "3D白膜视频生成",
+      "description": "将参考视频转换为保留动作的黑白灰3D白模视频",
+      "cover": "covers/22018258461196.webp",
+      "definition": "definitions/22018258461196.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22018258480652",
+      "name": "电影级东方神话巨构幻想短片",
+      "description": "创作东方神话巨构场景的电影级图像与视频提示词",
+      "cover": "covers/22018258480652.webp",
+      "definition": "definitions/22018258480652.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22018258465292",
+      "name": "电商促销3D立体字直出生成器",
+      "description": "输入促销标题，生成黑底3D立体字电商海报",
+      "cover": "covers/22018258465292.webp",
+      "definition": "definitions/22018258465292.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22014414043916",
+      "name": "仙侠打斗分镜生成",
+      "description": "生成包含招式、特效与音效的仙侠打斗分镜",
+      "cover": "covers/22014414043916.webp",
+      "definition": "definitions/22014414043916.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21888992509196",
+      "name": "昆汀导演调度",
+      "description": "生成复古犯罪片质感的人物对峙电影画面",
+      "cover": "covers/21888992509196.webp",
+      "definition": "definitions/21888992509196.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21479773590284",
+      "name": "字形蒙版",
+      "description": "融合照片与字形蒙版，制作文字和图像交织的概念海报",
+      "cover": "covers/21479773590284.webp",
+      "definition": "definitions/21479773590284.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22049860474636",
+      "name": "潘通色卡-卡点变装生成",
+      "description": "根据人物与穿搭生成潘通色卡卡点变装视频",
+      "cover": "covers/22049860474636.webp",
+      "definition": "definitions/22049860474636.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21869629026572",
+      "name": "英雄电影美学",
+      "description": "将创意变成综合色彩与胶片质感的武侠电影画面",
+      "cover": "covers/21869629026572.webp",
+      "definition": "definitions/21869629026572.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21888968444172",
+      "name": "胡金铨式武侠美学",
+      "description": "创作留白、旧彩与戏剧调度兼具的武侠视觉方案",
+      "cover": "covers/21888968444172.webp",
+      "definition": "definitions/21888968444172.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21935471015948",
+      "name": "电影质感影像",
+      "description": "将想法或参考图转为写实电影感图片提示词",
+      "cover": "covers/21935471015948.webp",
+      "definition": "definitions/21935471015948.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21703278983692",
+      "name": "宠物Duo发布会",
+      "description": "以宠物为主角，制作极简科技发布会风趣味广告",
+      "cover": "covers/21703278983692.webp",
+      "definition": "definitions/21703278983692.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22585367728908",
+      "name": "分区定制场景海报重绘",
+      "description": "按指定区域重绘场景，保留原图文字与布局",
+      "cover": "covers/22585367728908.webp",
+      "definition": "definitions/22585367728908.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21879101033740",
+      "name": "电商产品结构图",
+      "description": "根据产品资料生成结构解构图与电商信息海报",
+      "cover": "covers/21879101033740.webp",
+      "definition": "definitions/21879101033740.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21447502122508",
+      "name": "几何窗口海报",
+      "description": "将照片转成低饱和几何窗口海报，营造主体越界的空间感",
+      "cover": "covers/21447502122508.webp",
+      "definition": "definitions/21447502122508.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21360922958348",
+      "name": "第一视角奇遇图文导演",
+      "description": "把一句脑洞扩展为第一视角奇遇故事，逐镜生成连续图文",
+      "cover": "covers/21360922958348.webp",
+      "definition": "definitions/21360922958348.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21444406949900",
+      "name": "等距微缩模型",
+      "description": "把照片中的主体转成源图配色的等距微缩模型海报",
+      "cover": "covers/21444406949900.webp",
+      "definition": "definitions/21444406949900.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22590592559628",
+      "name": "电影感提示词工程师",
+      "description": "把剧情和人物关系编成可直接生成的电影视频提示词",
+      "cover": "covers/22590592559628.webp",
+      "definition": "packages/22590592559628.zip",
+      "requiresPackage": true
+    },
+    {
+      "id": "market:21388306828556",
+      "name": "万物皆可拼豆风",
+      "description": "把照片转成颗粒清晰、手工质感的热熔拼豆插画",
+      "cover": "covers/21388306828556.webp",
+      "definition": "definitions/21388306828556.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21848904449804",
+      "name": "圆润手绘涂鸦",
+      "description": "把照片转绘为圆润稚拙的手绘涂鸦",
+      "cover": "covers/21848904449804.webp",
+      "definition": "definitions/21848904449804.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22032205844748",
+      "name": "建筑水墨画意境",
+      "description": "把建筑照片制成摄影与水墨上下对照作品",
+      "cover": "covers/22032205844748.webp",
+      "definition": "definitions/22032205844748.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21746144878860",
+      "name": "手机出框修图",
+      "description": "让人像从手持手机屏幕跃出，生成俯视3D出框创意照",
+      "cover": "covers/21746144878860.webp",
+      "definition": "definitions/21746144878860.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22031846664204",
+      "name": "爆款漫剧短剧全流程",
+      "description": "从选题到分镜与成片，完成漫剧短剧创作",
+      "cover": "covers/22031846664204.webp",
+      "definition": "definitions/22031846664204.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22241209472268",
+      "name": "上下分区艺术海报生成",
+      "description": "将风景照片制成上实拍、下水墨的艺术海报",
+      "cover": "covers/22241209472268.webp",
+      "definition": "definitions/22241209472268.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22031846600204",
+      "name": "粒子生长建筑技能",
+      "description": "编写粒子生长古城的一镜到底仙侠运镜提示词",
+      "cover": "covers/22031846600204.webp",
+      "definition": "definitions/22031846600204.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22018360907020",
+      "name": "通用角色设定表生成",
+      "description": "生成写实3D角色全视图设定参考表",
+      "cover": "covers/22018360907020.webp",
+      "definition": "definitions/22018360907020.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21888992579596",
+      "name": "诺兰导演调度",
+      "description": "将创意转为大画幅实拍感与克制悬念的电影画面",
+      "cover": "covers/21888992579596.webp",
+      "definition": "definitions/21888992579596.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21547220272396",
+      "name": "中国古画转超写实真人摄影",
+      "description": "结合朝代服饰考据，编写保留古画构图的写实摄影提示词",
+      "cover": "covers/21547220272396.webp",
+      "definition": "definitions/21547220272396.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21949351126796",
+      "name": "3D商业品牌KV提示词生成器",
+      "description": "围绕品牌主题编写3D商业主视觉生图提示词",
+      "cover": "covers/21949351126796.webp",
+      "definition": "definitions/21949351126796.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21447318559244",
+      "name": "喜茶风中秋美食图",
+      "description": "为单品设计带手绘涂鸦的极简治愈手账拼贴海报",
+      "cover": "covers/21447318559244.webp",
+      "definition": "definitions/21447318559244.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21360922265100",
+      "name": "照片卡通贴纸风",
+      "description": "保留真实照片，配以卡通贴纸与手写观察制作生活海报",
+      "cover": "covers/21360922265100.webp",
+      "definition": "definitions/21360922265100.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21487405124620",
+      "name": "复古手账涂鸦",
+      "description": "将照片与复古粉彩手绘涂鸦组合，制作双层手账海报",
+      "cover": "covers/21487405124620.webp",
+      "definition": "definitions/21487405124620.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21930591612172",
+      "name": "韩剧风格短篇视频生成",
+      "description": "从灵感生成分镜与角色资产，制作韩剧风短片",
+      "cover": "covers/21930591612172.webp",
+      "definition": "definitions/21930591612172.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21447937692172",
+      "name": "实拍人物手账贴纸风动态创作",
+      "description": "保留实拍人物，制作黑白手账贴纸背景与自然微动态视频",
+      "cover": "covers/21447937692172.webp",
+      "definition": "definitions/21447937692172.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21477936381452",
+      "name": "ppt页面动态化",
+      "description": "将静态PPT页面转成动态视频，保留文字与最终排版",
+      "cover": "covers/21477936381452.webp",
+      "definition": "definitions/21477936381452.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21930638704396",
+      "name": "皮克斯风格视频",
+      "description": "从创意到分镜与视频，制作人物驱动的动画短片",
+      "cover": "covers/21930638689036.webp",
+      "definition": "definitions/21930638689036.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22018360822796",
+      "name": "建筑实景转极简几何插画生成器",
+      "description": "将建筑实拍转成构图一致的极简几何插画",
+      "cover": "covers/22018360822796.webp",
+      "definition": "definitions/22018360822796.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22030939996940",
+      "name": "法宝特效运镜技能",
+      "description": "编写法宝出手、显效与归位的一镜到底特效提示词",
+      "cover": "covers/22030939996940.webp",
+      "definition": "definitions/22030939996940.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21479321196300",
+      "name": "电商详情图",
+      "description": "围绕商品卖点与平台需求，生成视觉统一的电商详情套图",
+      "cover": "covers/21479321196300.webp",
+      "definition": "definitions/21479321196300.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22119271345164",
+      "name": "巨物东方荷境图片",
+      "description": "创作微缩仕女置身巨型荷塘的东方美学图片",
+      "cover": "covers/22119271345164.webp",
+      "definition": "definitions/22119271345164.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22018360804620",
+      "name": "裸眼3D大屏悬浮产品展示",
+      "description": "生成悬浮产品的裸眼3D大屏宣传画面",
+      "cover": "covers/22018360804620.webp",
+      "definition": "definitions/22018360804620.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21854735337996",
+      "name": "巨型字体",
+      "description": "将照片重组为摄影拼贴与档案纸张编辑视觉",
+      "cover": "covers/21854735337996.webp",
+      "definition": "definitions/21854735337996.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21479321239564",
+      "name": "手缝布艺",
+      "description": "将照片转成温暖手缝布艺插画，保留原图制作双联海报",
+      "cover": "covers/21479321239564.webp",
+      "definition": "definitions/21479321239564.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21935470699788",
+      "name": "旅行照片拼豆风",
+      "description": "将旅行照片制作成拼豆风格拼图海报",
+      "cover": "covers/21935470699788.webp",
+      "definition": "definitions/21935470699788.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21846729117964",
+      "name": "印象派修图",
+      "description": "把照片转绘成平面色块叠压的印象派效果",
+      "cover": "covers/21846729117964.webp",
+      "definition": "definitions/21846729117964.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21848836831500",
+      "name": "中央揭纸风景",
+      "description": "沿中央毛边裂缝重构照片中的几何风景",
+      "cover": "covers/21848836831500.webp",
+      "definition": "definitions/21848836831500.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21444098580236",
+      "name": "图片转logo",
+      "description": "提炼照片的核心特征，融入定制字标与Logo设计",
+      "cover": "covers/21444098580236.webp",
+      "definition": "definitions/21444098580236.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21513609899788",
+      "name": "Y2K朋克风",
+      "description": "把照片转成钴蓝荧光黄、撕纸拼贴的Y2K朋克海报",
+      "cover": "covers/21513609899788.webp",
+      "definition": "definitions/21513609899788.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22014414029836",
+      "name": "Q版角色主题表情包",
+      "description": "设计统一角色的12宫格主题表情包",
+      "cover": "covers/22014414029836.webp",
+      "definition": "definitions/22014414029836.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21749296882956",
+      "name": "配色风格迁移",
+      "description": "分析参考图色彩，将主辅色比例与明暗关系迁移到插画",
+      "cover": "covers/21749296882956.webp",
+      "definition": "definitions/21749296882956.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21748994933004",
+      "name": "餐饮宣传片制作",
+      "description": "将菜品、甜品或饮品照片，制作成突出食欲的宣传短视频",
+      "cover": "covers/21748994933004.webp",
+      "definition": "definitions/21748994933004.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21479773597708",
+      "name": "街头专色手绘",
+      "description": "将照片重构为专色街头手绘插画，制作双层实验海报",
+      "cover": "covers/21479773597708.webp",
+      "definition": "definitions/21479773597708.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21356893817868",
+      "name": "复古印刷质感",
+      "description": "保留原始摄影，将照片转译成蓝色丝网印刷质感海报",
+      "cover": "covers/21356893817868.webp",
+      "definition": "definitions/21356893817868.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22214451689996",
+      "name": "户外大屏接商品视频",
+      "description": "生成户外大屏模特递出商品的破屏短视频",
+      "cover": "covers/22214451689996.webp",
+      "definition": "definitions/22214451689996.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22032205143564",
+      "name": "古风搞笑带货短剧",
+      "description": "制作古风无厘头搞笑带货短剧视频",
+      "cover": "covers/22032205143564.webp",
+      "definition": "definitions/22032205143564.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21354768085516",
+      "name": "万物皆可喜茶风",
+      "description": "在真实产品图上加入互动火柴人涂鸦，增添轻松趣味",
+      "cover": "covers/21354768085516.webp",
+      "definition": "definitions/21354768085516.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22303734106124",
+      "name": "品牌视觉设计",
+      "description": "从品牌信息提炼色彩、字体与图形视觉体系",
+      "cover": "covers/22303734106124.webp",
+      "definition": "definitions/22303734106124.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22251884096012",
+      "name": "韩系爱豆Vlog黑底文字设计",
+      "description": "输入文字生成韩系爱豆Vlog黑底标题设计",
+      "cover": "covers/22251884096012.webp",
+      "definition": "definitions/22251884096012.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21422778585100",
+      "name": "真人照片转盲盒公仔",
+      "description": "把人像设计成Q版盲盒公仔，并延展收藏卡与包装图",
+      "cover": "covers/21422778585100.webp",
+      "definition": "definitions/21422778585100.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21360921616652",
+      "name": "旅行地纪念徽章",
+      "description": "提炼旅行照片元素，设计流金珐琅纪念徽章海报",
+      "cover": "covers/21360921616652.webp",
+      "definition": "definitions/21360921616652.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22043334440716",
+      "name": "开场震撼运镜技能",
+      "description": "编写平静突变灾难的极限俯冲开场运镜提示词",
+      "cover": "covers/22043334440716.webp",
+      "definition": "definitions/22043334440716.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21867206926348",
+      "name": "中式梦核千禧年图片复刻机",
+      "description": "借鉴千禧老照片质感生成全新的中式梦核画面",
+      "cover": "covers/21867206926348.webp",
+      "definition": "definitions/21867206926348.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21360922445836",
+      "name": "墙面复古广告",
+      "description": "结合真实照片与复古丝网印刷，制作实验编辑风双联海报",
+      "cover": "covers/21360922445836.webp",
+      "definition": "definitions/21360922445836.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21906130115084",
+      "name": "电商产品面料图",
+      "description": "突出真实织纹与材质卖点的电商面料图",
+      "cover": "covers/21906130115084.webp",
+      "definition": "definitions/21906130115084.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21356894620428",
+      "name": "实拍图变纪念明信片",
+      "description": "将实拍照片转成水彩旅行票根风格的纪念海报",
+      "cover": "covers/21356894620428.webp",
+      "definition": "definitions/21356894620428.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21906130043404",
+      "name": "电商产品异形标签",
+      "description": "为商品设计具有购买引导的异形卖点标签牌",
+      "cover": "covers/21906130043404.webp",
+      "definition": "definitions/21906130043404.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21913533467916",
+      "name": "餐饮招牌",
+      "description": "为菜品制作餐饮招牌电商主图",
+      "cover": "covers/21913533467916.webp",
+      "definition": "definitions/21913533467916.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22032205649164",
+      "name": "巨物片场技能",
+      "description": "让微缩人物围绕真实产品工作，生成巨物创意视频",
+      "cover": "covers/22032205649164.webp",
+      "definition": "definitions/22032205649164.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21930637855244",
+      "name": "复古手账贴纸风海报与视频",
+      "description": "生成人宠复古靛蓝贴纸海报及静景微动视频",
+      "cover": "covers/21930637855244.webp",
+      "definition": "definitions/21930637855244.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21909358819340",
+      "name": "电商微缩积木图",
+      "description": "以巨型积木产品与微缩工人制作电商创意海报",
+      "cover": "covers/21909358819340.webp",
+      "definition": "definitions/21909358819340.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21493828760588",
+      "name": "iPhoneDuo产品折叠图",
+      "description": "把日常商品包装成科技发布会横版海报，制造反差幽默",
+      "cover": "covers/21493828760588.webp",
+      "definition": "definitions/21493828760588.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21444098583052",
+      "name": "黑白蜡笔风",
+      "description": "把照片主体转成粗黑蜡笔剪影，制作黑白童书感海报",
+      "cover": "covers/21444098583052.webp",
+      "definition": "definitions/21444098583052.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22029145957644",
+      "name": "时间倒流运镜技能",
+      "description": "设计毁灭、倒流复原与绝杀收尾的运镜提示词",
+      "cover": "covers/22029145957644.webp",
+      "definition": "definitions/22029145957644.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21821014238732",
+      "name": "文人彩墨",
+      "description": "把人物或风景照片提炼为彩墨写意小品",
+      "cover": "covers/21821014238732.webp",
+      "definition": "definitions/21821014238732.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21906129519116",
+      "name": "茶饮电商主图",
+      "description": "为茶饮产品制作电商主图、海报与品牌主视觉",
+      "cover": "covers/21906129519116.webp",
+      "definition": "definitions/21906129519116.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21722032036620",
+      "name": "卡通IP人格化生成",
+      "description": "设计原创卡通IP，生成三视图、表情包与主题海报",
+      "cover": "covers/21722032036620.webp",
+      "definition": "definitions/21722032036620.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21479321243404",
+      "name": "复古现代剪纸",
+      "description": "将照片重构为复古现代主义剪纸拼贴，制作双联海报",
+      "cover": "covers/21479321243404.webp",
+      "definition": "definitions/21479321243404.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21356891907596",
+      "name": "伪纪实风",
+      "description": "从一句灵感开发连续伪纪录图文，营造真实记录感",
+      "cover": "covers/21356891907596.webp",
+      "definition": "definitions/21356891907596.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:23697501269004",
+      "name": "电扇变装",
+      "description": "本技能输出 9:16 竖屏 15 秒风扇扇叶转场甜系多套换装短视频；用户上传 6 张造型参考图、1 张深度动作参考视频及场景参考图后，即可一键生成。以透明风扇扇叶实现无缝遮挡转场，人物与小猫同步变装，机位、光影、转场规则自动锁死，零硬切，产出适配抖音甜妹种草传播。当用户需要制作风扇转场变装类甜系短视频时调用。",
+      "cover": "covers/23697501269004.webp",
+      "definition": "definitions/23697501269004.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21425624232716",
+      "name": "拼豆手帐风",
+      "description": "将原照片与拼豆插画上下组合，制作旅行手账海报",
+      "cover": "covers/21425624232716.webp",
+      "definition": "definitions/21425624232716.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21444098584844",
+      "name": "中式刺绣美学",
+      "description": "提炼照片中的核心意象，制作丝光细腻的中式刺绣海报",
+      "cover": "covers/21444098584844.webp",
+      "definition": "definitions/21444098584844.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22292716977932",
+      "name": "直播间贴片图",
+      "description": "根据产品图生成暖光质感的带货直播间主视觉",
+      "cover": "covers/22292716977932.webp",
+      "definition": "definitions/22292716977932.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22032205694476",
+      "name": "蝴蝶Outfit出场",
+      "description": "用人物照片制作黑蝶眼斑衔接出场的变装视频",
+      "cover": "covers/22032205694476.webp",
+      "definition": "definitions/22032205694476.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21548040790540",
+      "name": "产品喷漆视频",
+      "description": "让商品从3D线框被逐步喷绘成实物，生成创意广告视频",
+      "cover": "covers/21548040790540.webp",
+      "definition": "definitions/21548040790540.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21355078390796",
+      "name": "极简线条风",
+      "description": "提炼照片中的关系与方向，转成极简黑色线条观念海报",
+      "cover": "covers/21355078390796.webp",
+      "definition": "definitions/21355078390796.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22018258495500",
+      "name": "照片转新中式水墨海报",
+      "description": "把随手拍照片转成可选风格的新中式水墨海报",
+      "cover": "covers/22018258495500.webp",
+      "definition": "definitions/22018258495500.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22032205763340",
+      "name": "照片抽象解构对照图",
+      "description": "把照片制成摄影与极简抽象图形的上下对照图",
+      "cover": "covers/22032205763340.webp",
+      "definition": "definitions/22032205763340.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21854756101132",
+      "name": "波形厚墨浮雕",
+      "description": "将照片转为中国风波形厚墨浮雕海报",
+      "cover": "covers/21854756101132.webp",
+      "definition": "definitions/21854756101132.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21909358317068",
+      "name": "电商烘焙海报",
+      "description": "为面包甜点制作明亮诱人的系列电商海报",
+      "cover": "covers/21909358317068.webp",
+      "definition": "definitions/21909358317068.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21722031062284",
+      "name": "童话异想拼贴",
+      "description": "保留照片人物与前景，用巨物和剪纸背景营造童话拼贴",
+      "cover": "covers/21722031062284.webp",
+      "definition": "definitions/21722031062284.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21930638689036",
+      "name": "皮克斯电影动画风格",
+      "description": "从剧情、角色到分镜，制作人物驱动的动画视频",
+      "cover": "covers/21930638689036.webp",
+      "definition": "definitions/21930638689036.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21819266290700",
+      "name": "拼豆图纸转绘",
+      "description": "将参考图转为标注色号与用量的可打印拼豆图纸",
+      "cover": "covers/21819266290700.webp",
+      "definition": "definitions/21819266290700.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22997109248780",
+      "name": "古风巨型荷叶莲花美学",
+      "description": "创作微缩古风女子置身巨型荷莲的超现实写真",
+      "cover": "covers/22997109248780.webp",
+      "definition": "definitions/22997109248780.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21355078327564",
+      "name": "民俗拓印风",
+      "description": "把照片提炼为几何民俗图案，制作粗粝拓印质感海报",
+      "cover": "covers/21355078327564.webp",
+      "definition": "definitions/21355078327564.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22219708726540",
+      "name": "时间坍缩叠影人像",
+      "description": "把人像转成清晰本体与多帧行走叠影同框照片",
+      "cover": "covers/22219708726540.webp",
+      "definition": "definitions/22219708726540.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21443531408396",
+      "name": "透视结构线稿",
+      "description": "用透明叠层、剖切与单色线稿，制作照片主体的结构图解",
+      "cover": "covers/21443531408396.webp",
+      "definition": "definitions/21443531408396.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:23874548111372",
+      "name": "大头小人效果",
+      "description": "本技能基于用户上传的参考图，生成写实微型大头小身效果画面。严格沿用原图的背景场景、构图机位、光影氛围与环境物件，不主动更换场景；主体保留真实头部特征与高辨识度外观，头部夸张放大、身体极度缩小，形成真实头身的强烈比例反差，区别于普通 Q 版卡通效果。整体呈现生活化抓拍的写实摄影质感，主体与场景自然接触并带有真实阴影，借正常尺度环境衬托主体微型感。当用户需要制作微缩头身反差的写实效果时调用。",
+      "cover": "covers/23874548111372.webp",
+      "definition": "definitions/23874548111372.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21848904308748",
+      "name": "像素风修图",
+      "description": "将照片转成带材料拼贴感的极简像素景观",
+      "cover": "covers/21848904308748.webp",
+      "definition": "definitions/21848904308748.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22303734024972",
+      "name": "电商产品光效",
+      "description": "根据产品特性生成商业质感光效展示图",
+      "cover": "covers/22303734024972.webp",
+      "definition": "definitions/22303734024972.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:23719297459980",
+      "name": "工笔花鸟立轴生成",
+      "description": "本技能输出中国传统工笔花鸟风格竖幅立轴插画，以宋代院体工笔为宗，兼具海派温润设色，呈现清雅古朴、诗书画印一体的传统国风质感。当用户需要雅致国风花鸟、博古清供题材插画，或追求复古设色、诗画印一体的工笔画风时调用；不处理写实照片、二次元、3D 渲染及现代商业海报类需求。",
+      "cover": "covers/23719297459980.webp",
+      "definition": "definitions/23719297459980.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21533383353100",
+      "name": "窗口像素风",
+      "description": "把照片融入复古电脑多窗口界面，生成CRT像素风插画",
+      "cover": "covers/21533383353100.webp",
+      "definition": "definitions/21533383353100.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22030940099340",
+      "name": "时间控制运镜技能",
+      "description": "编写时停连招与解除瞬间反杀的一镜到底提示词",
+      "cover": "covers/22030940099340.webp",
+      "definition": "definitions/22030940099340.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22587497576460",
+      "name": "高级感电影公路片",
+      "description": "用人物和旅行素材生成电影感公路旅行短片",
+      "cover": "covers/22587497576460.webp",
+      "definition": "definitions/22587497576460.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22306253515788",
+      "name": "电商三段式叙事海报",
+      "description": "以三段式叙事呈现产品卖点的电商海报",
+      "cover": "covers/22306253515788.webp",
+      "definition": "definitions/22306253515788.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21558851912972",
+      "name": "韩系海报批量生成",
+      "description": "保留统一版式，批量生成不同配色与文字的韩系应援海报",
+      "cover": "covers/21558851912972.webp",
+      "definition": "definitions/21558851912972.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22032206174988",
+      "name": "绝地反击运镜技能",
+      "description": "编写濒死机甲觉醒并反击巨兽的电影运镜提示词",
+      "cover": "covers/22032206174988.webp",
+      "definition": "definitions/22032206174988.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21544510947340",
+      "name": "方块世界风",
+      "description": "保留真实人物或宠物，把户外环境改造成体素方块世界",
+      "cover": "covers/21544510947340.webp",
+      "definition": "definitions/21544510947340.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22279202466572",
+      "name": "宋式田园群像美学",
+      "description": "用人物照片生成宋式江南庭院治愈群像图",
+      "cover": "covers/22279202466572.webp",
+      "definition": "definitions/22279202466572.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21447318563084",
+      "name": "裸眼3D电商图",
+      "description": "为电商首屏设计有层次的产品主视觉与品牌化排版",
+      "cover": "covers/21447318563084.webp",
+      "definition": "definitions/21447318563084.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21906130394380",
+      "name": "家电场景图",
+      "description": "根据家电产品图生成真实克制的生活场景图",
+      "cover": "covers/21906130394380.webp",
+      "definition": "definitions/21906130394380.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22006829536524",
+      "name": "脑洞大开",
+      "description": "制作头顶掀开、创意元素弹出的脑洞短视频",
+      "cover": "covers/22006829536524.webp",
+      "definition": "definitions/22006829536524.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21866406941708",
+      "name": "萌宠攀岩比赛现场",
+      "description": "制作宠物与主人参加攀岩比赛的搞笑短视频",
+      "cover": "covers/21866406941708.webp",
+      "definition": "definitions/21866406941708.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:23696187116044",
+      "name": "设计图转材质立体展示生成",
+      "description": "本技能可将用户上传的平面设计图，在完全保留原设计颜色、图案与比例的前提下，生成指定真实材质的立体产品展示图；产品居中竖立于纯净浅灰白背景中，搭配柔和棚拍光影与淡投影，呈现简约干净的高级商业摄影质感。当用户需要将平面设计转化为真实材质的产品展示效果时调用。",
+      "cover": "covers/23696187116044.webp",
+      "definition": "definitions/23696187116044.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21906130095372",
+      "name": "电商美妆场景图",
+      "description": "为美妆产品生成明亮自然的电商场景图",
+      "cover": "covers/21906130095372.webp",
+      "definition": "definitions/21906130095372.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22800330347020",
+      "name": "摄影手绘活动海报",
+      "description": "以真实摄影与手绘碰撞设计品牌活动海报",
+      "cover": "covers/22800330347020.webp",
+      "definition": "definitions/22800330347020.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22032206627596",
+      "name": "萌物救场短视频",
+      "description": "制作巨型萌物为主角救场的治愈搞笑短视频",
+      "cover": "covers/22032206627596.webp",
+      "definition": "definitions/22032206627596.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21866147424012",
+      "name": "演唱会大屏idol",
+      "description": "将人物照片变成演唱会大屏偶像长焦写真",
+      "cover": "covers/21866147424012.webp",
+      "definition": "definitions/21866147424012.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22033939106060",
+      "name": "小人国创意生成",
+      "description": "用人物照片制作真人强迫透视的微缩小人短剧",
+      "cover": "covers/22033939106060.webp",
+      "definition": "definitions/22033939106060.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21951108344844",
+      "name": "宫崎骏风格照片拼图",
+      "description": "将照片做成实拍与暖色手绘拼图结合的治愈海报",
+      "cover": "covers/21951108344844.webp",
+      "definition": "definitions/21951108344844.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22853653039884",
+      "name": "第二世界",
+      "description": "以原照与线稿延展设计上下跨层的第二世界海报",
+      "cover": "covers/22853653039884.webp",
+      "definition": "definitions/22853653039884.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22269709331980",
+      "name": "花丛飞行出现人物",
+      "description": "制作穿越向日葵花田后落到人物微笑特写的短片",
+      "cover": "covers/22269709331980.webp",
+      "definition": "definitions/22269709331980.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22300591949324",
+      "name": "电商标签卡设计",
+      "description": "为商品设计清晰醒目的电商标签卡",
+      "cover": "covers/22300591949324.webp",
+      "definition": "definitions/22300591949324.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22032205807628",
+      "name": "照片复古版画对照图",
+      "description": "把照片制成上实拍、下复古版画的对照海报",
+      "cover": "covers/22032205807628.webp",
+      "definition": "definitions/22032205807628.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21356894882572",
+      "name": "复古印章明信片",
+      "description": "将照片主体提炼成圆形复古纪念印章，制作收藏感海报",
+      "cover": "covers/21356894882572.webp",
+      "definition": "definitions/21356894882572.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22029146020364",
+      "name": "人物探班玩法技能",
+      "description": "用人物照片编写一镜到底电影片场探班视频提示词",
+      "cover": "covers/22029146020364.webp",
+      "definition": "definitions/22029146020364.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:24082234346252",
+      "name": "日式极简印章风插画生成",
+      "description": "输出平面化日式极简印章风手绘插画，带麻胶版画粗糙毛边与镂空白点肌理，低饱和柔和配色，纯白背景，风格稚拙松弛；当用户上传参考图、希望把任意植物/小物素材转化为这类治愈文艺扁平插画时调用。",
+      "cover": "covers/24082234346252.webp",
+      "definition": "definitions/24082234346252.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21847165797132",
+      "name": "粗粝剪纸",
+      "description": "把照片提炼为大留白的粗粝剪纸小品",
+      "cover": "covers/21847165797132.webp",
+      "definition": "definitions/21847165797132.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21447502126348",
+      "name": "纪念碑谷风",
+      "description": "将照片重构为明亮粉彩的不可能几何空间海报",
+      "cover": "covers/21447502126348.webp",
+      "definition": "definitions/21447502126348.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21487434881292",
+      "name": "硬边几何",
+      "description": "将照片重构为高反差几何切面，制作硬边拼接海报",
+      "cover": "covers/21487434881292.webp",
+      "definition": "definitions/21487434881292.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21356895072012",
+      "name": "设计感抓娃娃电商图",
+      "description": "用巨型抓娃娃机爪悬挂人物，创作超现实时尚摄影图",
+      "cover": "covers/21356895072012.webp",
+      "definition": "definitions/21356895072012.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22032205963788",
+      "name": "天气转场skill",
+      "description": "制作持伞穿梭晴雨雪雾四种天气的竖屏短片",
+      "cover": "covers/22032205963788.webp",
+      "definition": "definitions/22032205963788.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21848899312140",
+      "name": "复古雕版微图",
+      "description": "把照片转为旧版图鉴质感的微型雕版图",
+      "cover": "covers/21848899312140.webp",
+      "definition": "definitions/21848899312140.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21447318589708",
+      "name": "金箔压印",
+      "description": "将照片主体化为细线图形，呈现棉纸与香槟金箔深压质感",
+      "cover": "covers/21447318589708.webp",
+      "definition": "definitions/21447318589708.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:23109415695116",
+      "name": "艺术打孔",
+      "description": "将照片制成打孔与碎片重组的艺术海报",
+      "cover": "covers/23109415695116.webp",
+      "definition": "definitions/23109415695116.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21485683878156",
+      "name": "摄影涂鸦",
+      "description": "结合原始摄影与涂鸦拼贴，制作上下对照的编辑风海报",
+      "cover": "covers/21485683878156.webp",
+      "definition": "definitions/21485683878156.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:24075194463756",
+      "name": "治愈系手账风护肤海报",
+      "description": "用户上传任意护肤产品视觉实拍图，生成治愈系肌理手账风格护肤主题海报时直接调用，无需额外风格参考素材即可输出完全对齐尺寸规范、适配所有护肤实拍图的统一体系作品。",
+      "cover": "covers/24075194463756.webp",
+      "definition": "definitions/24075194463756.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22035152356876",
+      "name": "召唤灵宠运镜技能",
+      "description": "编写召唤灵宠空战并守住状态连续性的运镜提示词",
+      "cover": "covers/22035152356876.webp",
+      "definition": "definitions/22035152356876.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:23093191878668",
+      "name": "萌宠剑客",
+      "description": "用宝宝照片定制手持宝剑的固定模板视频",
+      "cover": "covers/23093191878668.webp",
+      "definition": "definitions/23093191878668.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22018258502156",
+      "name": "风景最佳智能调色生成",
+      "description": "为风景照片自动选择或指定协调的调色方案",
+      "cover": "covers/22018258502156.webp",
+      "definition": "definitions/22018258502156.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21533378434316",
+      "name": "美食复古大片",
+      "description": "把美食随手拍改造成有杂志构图的复古商业摄影大片",
+      "cover": "covers/21533378434316.webp",
+      "definition": "definitions/21533378434316.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21848904561932",
+      "name": "新中式版画",
+      "description": "将照片转成留白与纸张肌理兼具的新中式版画",
+      "cover": "covers/21848904561932.webp",
+      "definition": "definitions/21848904561932.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22667069548812",
+      "name": "手撕胶带风",
+      "description": "把单张照片拆成手撕和纸胶带拼贴作品",
+      "cover": "covers/22667069548812.webp",
+      "definition": "definitions/22667069548812.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22018258442508",
+      "name": "舞剑独舞剑术视频生成",
+      "description": "生成高速爆发、手持跟拍的独舞剑术短视频",
+      "cover": "covers/22018258442508.webp",
+      "definition": "definitions/22018258442508.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21513614804236",
+      "name": "美食像素化",
+      "description": "将手持食物或饮品局部变成体素方块，保留真实人物与背景",
+      "cover": "covers/21513614804236.webp",
+      "definition": "definitions/21513614804236.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21447318582540",
+      "name": "童话风版画",
+      "description": "将照片转成暗场与亮色交织的童话版画双联海报",
+      "cover": "covers/21447318582540.webp",
+      "definition": "definitions/21447318582540.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22713302633740",
+      "name": "超广角巨物商业广告",
+      "description": "制作超广角巨物感的高冲击力产品广告",
+      "cover": "covers/22713302633740.webp",
+      "definition": "definitions/22713302633740.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22058017746700",
+      "name": "第一视角扫街",
+      "description": "将人物照片生成复古纪实扫街九宫格",
+      "cover": "covers/22058017746700.webp",
+      "definition": "definitions/22058017746700.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22007049608972",
+      "name": "昆汀后备箱转场",
+      "description": "制作后备箱遮黑后异地开盖的匹配转场视频",
+      "cover": "covers/22007049608972.webp",
+      "definition": "definitions/22007049608972.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21750676707596",
+      "name": "拍砸了的生活照九宫格",
+      "description": "根据角色或自拍参考，生成自然失焦、闭眼等生活照九宫格",
+      "cover": "covers/21750676707596.webp",
+      "definition": "definitions/21750676707596.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22599798063116",
+      "name": "仿妆成片分镜视频生成",
+      "description": "根据仿妆成片拆分镜头并制作连贯氛围短视频",
+      "cover": "covers/22599798063116.webp",
+      "definition": "definitions/22599798063116.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:21861471896844",
+      "name": "一拳腹肌洞",
+      "description": "制作腹肌空洞里伸进一只手的搞怪健身房短视频",
+      "cover": "covers/21861471896844.webp",
+      "definition": "definitions/21861471896844.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:23373745554700",
+      "name": "巧克力礼盒商业静物生成",
+      "description": "本技能输出高精度巧克力礼盒商业静物美食图，专注高端商用美食静物摄影质感呈现；自动匹配深棕色方形礼品盒、米色丝带蝴蝶结与多款式花式夹心巧克力，采用柔和自然光搭配干净纯白背景，直接产出细节饱满、质感统一的可用商用素材。当用户需要生成巧克力礼盒商业静物素材时调用，严格执行元素与风格规范，零偏差输出商业级标准画面。",
+      "cover": "covers/23373745554700.webp",
+      "definition": "definitions/23373745554700.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:22303734612492",
+      "name": "饮品文字背景风",
+      "description": "将商品压在手写方形文字块前制成创意海报",
+      "cover": "covers/22303734612492.webp",
+      "definition": "definitions/22303734612492.md",
+      "requiresPackage": false
+    },
+    {
+      "id": "market:24084550685964",
+      "name": "物品膨胀效果",
+      "description": "上传任意一张生活照，自动识别画面中最显眼的物品，并保留原图中的人物、场景、构图与光线不变，只对该物品进行夸张放大，生成一张具有 高机位自拍感、近大远小透视、怪趣时尚、生活化真实感 的膨胀物自拍照。",
+      "cover": "covers/24084550685964.webp",
+      "definition": "definitions/24084550685964.md",
+      "requiresPackage": false
+    }
+  ]
+}

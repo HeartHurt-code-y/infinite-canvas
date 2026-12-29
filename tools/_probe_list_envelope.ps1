@@ -36,4 +36,4 @@ public static class NativeCredRead {
 $token = [NativeCredRead]::ReadGeneric("asset-library-token:provider-e943eb7e-0d7b-4399-a653-5b06b52f0f84.com.infinitecanvas.desktop")
 if ([string]::IsNullOrWhiteSpace($token)) { throw "no-token" }
 $env:ASSET_LIBRARY_TOKEN = $token
-node "C:\Users\bp180\Desktop\无限画布\tools\_probe_list_envelope.mjs"
+bun (Join-Path $PSScriptRoot '_probe_list_envelope.mjs')

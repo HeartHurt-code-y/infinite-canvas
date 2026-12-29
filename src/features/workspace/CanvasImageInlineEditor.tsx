@@ -28,7 +28,7 @@ function clamp(value: number, min: number, max: number) {
   return Math.max(min, Math.min(max, value));
 }
 
-function cropToRatio(ratio: number): CropRect {
+export function cropToRatio(ratio: number): CropRect {
   if (ratio <= 0) return FULL_IMAGE;
   const width = Math.min(1, ratio);
   const height = Math.min(1, 1 / ratio);
@@ -90,10 +90,10 @@ function cropPoint(event: PointerEvent<HTMLDivElement>) {
   };
 }
 
-const CROP_HANDLES = ["n", "ne", "e", "se", "s", "sw", "w", "nw"] as const;
-type CropHandle = typeof CROP_HANDLES[number] | "move";
+export const CROP_HANDLES = ["n", "ne", "e", "se", "s", "sw", "w", "nw"] as const;
+export type CropHandle = typeof CROP_HANDLES[number] | "move";
 
-function dragCrop(rect: CropRect, handle: CropHandle, dx: number, dy: number, ratio: number, minX: number, minY: number): CropRect {
+export function dragCrop(rect: CropRect, handle: CropHandle, dx: number, dy: number, ratio: number, minX: number, minY: number): CropRect {
   if (handle === "move") return {
     ...rect,
     x: clamp(rect.x + dx, 0, 1 - rect.width),
@@ -156,8 +156,9 @@ interface CanvasImageEditProps {
 export function CanvasImageInlineEditor(props: CanvasImageEditProps) {
   const flow = useReactFlow();
   const centerDraft = useCallback((placement: ReturnType<typeof planCanvasDerivedImage>) => {
+    const fit = Math.min(.6, Math.max(.25, (window.innerHeight - 180) / placement.height));
     void flow.setCenter(placement.x + placement.width / 2, placement.y + placement.height / 2, {
-      zoom: flow.getZoom(), duration: 240,
+      zoom: Math.max(flow.getZoom(), fit), duration: 240,
     });
   }, [flow]);
   return <CanvasImageTransformEditor {...props} centerDraft={centerDraft} />;
@@ -244,8 +245,10 @@ export function CanvasImageTransformEditor({ mode, nodeKey, output, mediaHost, o
   const closeAndRestoreFocus = () => {
     onClose();
     requestAnimationFrame(() => {
-      mediaHost?.querySelector<HTMLButtonElement>('[data-image-transform-trigger="' + mode + '"]')
-        ?.focus({ preventScroll: true });
+      const toolbar = document.querySelector(`[data-image-toolbar-node-key="${CSS.escape(nodeKey)}"]`);
+      const trigger = toolbar?.querySelector<HTMLButtonElement>(`[data-image-transform-trigger="${mode}"]`) ??
+        toolbar?.querySelector<HTMLButtonElement>("[data-image-toolbar-more]");
+      trigger?.focus({ preventScroll: true });
     });
   };
   const requestClose = () => {

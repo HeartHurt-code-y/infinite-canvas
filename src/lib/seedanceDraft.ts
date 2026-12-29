@@ -2,6 +2,7 @@ import type { GenerationTaskDetail, GenerationTaskProgress } from "./backend";
 
 export const SEEDANCE_DRAFT_MODEL_ID = "doubao-seedance-2-5-260628";
 export const SEEDANCE_DRAFT_PROFILE_ID = "moyu_seedance_25_draft_v1";
+export type SeedanceDraftFinalResolution = "1080p" | "4k";
 
 /** Both catalog IDs use the same draft contract; preserve the selected remote ID. */
 export function isSeedanceDraftModel(modelId: string): boolean {
@@ -10,7 +11,14 @@ export function isSeedanceDraftModel(modelId: string): boolean {
 }
 
 export function supportsSeedanceDraft(adapterId: string, modelId: string): boolean {
+  if (adapterId === "volcengine_ark_v1") {
+    return isSeedanceDraftModel(modelId) || modelId.toLowerCase() === "dreamina-seedance-2-5-260628";
+  }
   return adapterId === "moyu_v1" && isSeedanceDraftModel(modelId);
+}
+
+export function seedanceDraftFinalResolutions(adapterId: string | null | undefined): readonly SeedanceDraftFinalResolution[] {
+  return adapterId === "volcengine_ark_v1" ? ["1080p", "4k"] : ["1080p"];
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -48,7 +56,7 @@ export function isSeedanceDraftTask(detail: GenerationTaskDetail | GenerationTas
       return false;
     }
     const body = record(request?.["body"]);
-    return logicalDraft || record(body?.["metadata"])?.["draft"] === true;
+    return logicalDraft || body?.["draft"] === true || record(body?.["metadata"])?.["draft"] === true;
   });
 }
 

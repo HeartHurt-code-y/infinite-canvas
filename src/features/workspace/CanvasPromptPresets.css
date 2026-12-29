@@ -1,0 +1,9 @@
+.canvas-prompt-presets { width: min(490px, calc(100vw - 32px)); max-height: min(680px, calc(100dvh - 32px)); }
+.canvas-prompt-presets__form, .canvas-prompt-presets__list { display: grid; gap: 8px; }
+.canvas-prompt-presets__list { overflow: auto; min-height: 0; }
+.canvas-prompt-presets__list article { border: 1px solid var(--border-subtle, #353535); border-radius: 8px; padding: 10px; }
+.canvas-prompt-presets__list article > strong { overflow-wrap: anywhere; }
+.canvas-prompt-presets__list article > p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 7em; overflow: auto; }
+.canvas-prompt-presets__actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.canvas-prompt-presets input { min-width: 0; flex: 1; color: inherit; background: var(--surface-raised, #242424); border: 1px solid var(--border-subtle, #444); border-radius: 6px; padding: 7px 9px; }
+.canvas-prompt-presets :is(button, input, textarea):focus-visible { outline: 2px solid var(--color-accent, #14b8ce); outline-offset: 2px; }

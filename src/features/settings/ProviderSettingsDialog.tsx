@@ -1,4 +1,5 @@
 import { Icon } from "../../components/Icon";
+import { Bell, Box, Info, LayoutGrid, Monitor, Puzzle, Settings as SettingsIcon, Sparkles } from "lucide-react";
 import { ErrorAlert, type ErrorAlertNotice } from "../../components/ErrorAlert";
 import {
   useCallback,
@@ -8,15 +9,13 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import {
-  describeConnectivityTest,
-  backendErrorMessage,
   formatRawBackendError,
   frontendLog,
   assetLibraryClient,
-  providerScopedModelDefinitionId,
   providerSettingsClient,
   tosStagingClient,
   type CloudAsset,
@@ -28,22 +27,36 @@ import {
   type RemoteModelOption,
   type TosStagingClient,
 } from "../../lib/backend";
+import { AboutSettingsPanel } from "./AboutSettingsPanel";
 import { AssetLibraryTokenSettings } from "./AssetLibraryTokenSettings";
+import { AgentSettingsPanel } from "./AgentSettingsPanel";
 import { ProviderTokenGroupSettings } from "./ProviderTokenGroupSettings";
-import { AppUpdateSettings } from "./AppUpdateSettings";
+import { CanvasMcpSettings } from "./CanvasMcpSettings";
+import { CanvasSettingsPanel } from "./CanvasSettingsPanel";
+import { ComputerUseSettingsPanel } from "./ComputerUseSettingsPanel";
+import { PluginExtensionsSettings } from "./PluginExtensionsSettings";
+import { GeneralSettingsPanel } from "./GeneralSettingsPanel";
+import { NotificationSettingsPanel } from "./NotificationSettingsPanel";
 import { TosStagingSettings } from "./TosStagingSettings";
 import { assetLibraryProviders } from "../../lib/assetLibrarySupport";
+import { retiredModelReason } from "../../lib/canvasModelCapabilities";
 import {
   ARK_ADAPTER_ID,
   ATLASCLOUD_ADAPTER_ID,
   ATLASCLOUD_BASE_URL,
   BAILIAN_ADAPTER_ID,
   DOUBAO_VOICE_ADAPTER_ID,
+  ELEVENLABS_ADAPTER_ID,
+  ELEVENLABS_BASE_URL,
   DOUBAO_VOICE_BASE_URL,
   GRSAI_ADAPTER_ID,
   FZY_ADAPTER_ID,
   FZY_BASE_URL,
   MOYU_ADAPTER_ID,
+  MEDIAKIT_ADAPTER_ID,
+  MEDIAKIT_BASE_URL,
+  TOPAZ_ADAPTER_ID,
+  TOPAZ_BASE_URL,
   assembleBailianBaseUrl,
   doubaoSamiCredentialRefs,
   GATEWAY_TTS_REQUEST_PROFILE,
@@ -53,7 +66,7 @@ import {
   parseBailianWorkspaceId,
   speechRequestProfile,
 } from "../../lib/providerAdapters";
-import { SearchableMultiSelect } from "../../components/SearchableMultiSelect";
+import { toast } from "../../lib/toast";
 
 interface ProviderDraft {
   readonly id: string;
@@ -72,6 +85,14 @@ interface ProviderPreset {
 }
 
 const PROVIDER_PRESETS: readonly ProviderPreset[] = [
+  { id: "elevenlabs", displayName: "ElevenLabs（配音／配乐／音效／音色）", baseUrl: ELEVENLABS_BASE_URL, adapterId: ELEVENLABS_ADAPTER_ID },
+  { id: "topaz-labs", displayName: "Topaz Labs（图片／视频高清）", baseUrl: TOPAZ_BASE_URL, adapterId: TOPAZ_ADAPTER_ID },
+  {
+    id: "volcengine-mediakit",
+    displayName: "火山 AI MediaKit（视频高清 / 去字幕 / 智能抠像）",
+    baseUrl: MEDIAKIT_BASE_URL,
+    adapterId: MEDIAKIT_ADAPTER_ID,
+  },
   {
     id: "fzy-ai",
     displayName: "饭众烟 AI（图片与视频）",
@@ -115,7 +136,7 @@ const PROVIDER_PRESETS: readonly ProviderPreset[] = [
   {
     id: "moyu-ai",
     displayName: "魔芋AI",
-    baseUrl: "https://www.moyu.info/",
+    baseUrl: "https://www.moyu.cn/",
     adapterId: MOYU_ADAPTER_ID,
   },
   {
@@ -147,8 +168,7 @@ const PROVIDER_PRESETS: readonly ProviderPreset[] = [
 /** 新建连接时是否启用预置模板选择。 */
 const CUSTOM_PRESET_ID = "__custom__";
 
-/** 生成操作 → 中文标签（用于说明哪些能力被按模型契约收窄）。 */
-const OPERATION_LABELS: Readonly<Record<string, string>> = {
+const OPERATION_LABELS: Readonly<Record<GenerationOperation, string>> = {
   text_to_image: "文生图",
   image_to_image: "图生图",
   video_generation: "视频生成",
@@ -156,21 +176,33 @@ const OPERATION_LABELS: Readonly<Record<string, string>> = {
   speech_generation: "语音生成",
 };
 
-interface ModelUsage {
-  readonly kind: "none" | "image" | "video" | "text" | "speech";
-  readonly textToImage: boolean;
-  readonly imageToImage: boolean;
+const OPERATIONS_BY_TYPE = {
+  image: ["text_to_image", "image_to_image"],
+  video: ["video_generation"],
+  text: ["text_generation"],
+  speech: ["speech_generation"],
+} satisfies Record<string, readonly GenerationOperation[]>;
+
+type ModelType = keyof typeof OPERATIONS_BY_TYPE;
+type ModelTypeFilter = "all" | ModelType;
+type ModelAvailabilityFilter = "all" | "enabled" | "disabled";
+
+function matchesModelType(model: RemoteModelOption, type: ModelType): boolean {
+  return OPERATIONS_BY_TYPE[type].some((operation) => model.availableOperations.includes(operation));
 }
 
-type ModelTypeFilter = "all" | Exclude<ModelUsage["kind"], "none">;
+const MODEL_AVAILABILITY_FILTERS = [
+  { value: "all", label: "全部" },
+  { value: "enabled", label: "已启用" },
+  { value: "disabled", label: "未启用" },
+] as const;
 
 type BusyAction =
   | "loading-connections"
   | "restoring-models"
   | "saving-connection"
   | "fetching-models"
-  | "saving-models"
-  | "testing-connection"
+  | "changing-availability"
   | null;
 
 const NEW_PROVIDER_ID = "__new_provider__";
@@ -219,74 +251,51 @@ function providerDraft(provider: ProviderConnection): ProviderDraft {
   };
 }
 
-function usageFromOperations(operations: readonly GenerationOperation[]): ModelUsage {
-  const hasImageOperation =
-    operations.includes("text_to_image") || operations.includes("image_to_image");
-  const hasVideoOperation = operations.includes("video_generation");
-  const hasTextOperation = operations.includes("text_generation");
-  const hasSpeechOperation = operations.includes("speech_generation");
-  return {
-    kind: hasSpeechOperation
-      ? "speech"
-      : hasTextOperation
-        ? "text"
-        : hasImageOperation && !hasVideoOperation
-          ? "image"
-          : hasVideoOperation && !hasImageOperation
-            ? "video"
-            : "none",
-    textToImage: operations.includes("text_to_image"),
-    imageToImage: operations.includes("image_to_image"),
-  };
-}
-
-function operationsFromUsage(usage: ModelUsage): GenerationOperation[] {
-  if (usage.kind === "video") return ["video_generation"];
-  if (usage.kind === "text") return ["text_generation"];
-  if (usage.kind === "speech") return ["speech_generation"];
-  if (usage.kind !== "image") return [];
-  const operations: GenerationOperation[] = [];
-  if (usage.textToImage) operations.push("text_to_image");
-  if (usage.imageToImage) operations.push("image_to_image");
-  return operations;
-}
-
-function emptyModelUsage(): ModelUsage {
-  return { kind: "none", textToImage: false, imageToImage: false };
-}
-
-/** 语音合成有两条互斥协议，模型标注按它自己的请求档案区分，不按连接显示名猜。 */
+/** 用请求档案区分配音、配乐、音效与音色设计。 */
 function speechModelNote(model: RemoteModelOption): string {
-  return speechRequestProfile(model.operationSchema) === GATEWAY_TTS_REQUEST_PROFILE
+  const profile = speechRequestProfile(model.operationSchema);
+  if (profile === "moyu_mureka_song_v1") return "音乐配乐 · Mureka 歌词生曲";
+  if (profile === "atlascloud_music_v1") return "纯配乐 · Atlas Cloud";
+  if (profile === "moyu_seed_audio_sfx_v1") return "音效生成 · 魔芋 Seed Audio";
+  if (profile === "moyu_minimax_voice_design_v1") return "音色设计 · 魔芋 MiniMax";
+  if (profile === "elevenlabs_music_v1") return "音乐配乐 · Eleven Music";
+  if (profile === "elevenlabs_sfx_v1") return "音效生成 · ElevenLabs";
+  if (profile === "elevenlabs_voice_design_v1") return "音色生成 · ElevenLabs";
+  if (profile === "elevenlabs_speech_v1") return "配音旁白 · ElevenLabs";
+  return profile === GATEWAY_TTS_REQUEST_PROFILE
     ? "语音合成 · 网关 /v1/tts/create"
     : "语音合成 · 豆包语音 V3";
 }
 
-function initialModelUsage(model: RemoteModelOption): ModelUsage {
-  if (model.hasConfiguredBinding) {
-    return usageFromOperations(model.configuredOperations);
-  }
-  const usage = usageFromOperations(model.suggestedOperations ?? []);
-  return usage.kind === "image" ? { ...usage, imageToImage: true } : usage;
-}
+export type GlobalSettingsSection =
+  | "general"
+  | "notifications"
+  | "canvas"
+  | "agent"
+  | "plugins"
+  | "models"
+  | "computer"
+  | "about";
 
-function usageWithKind(
-  model: RemoteModelOption,
-  usage: ModelUsage,
-  kind: ModelUsage["kind"],
-): ModelUsage {
-  if (kind !== "image" || usage.textToImage || usage.imageToImage) {
-    return { ...usage, kind };
-  }
-  const suggested = usageFromOperations(model.suggestedOperations);
-  if (suggested.kind === "image") return { ...suggested, imageToImage: true };
-  return { ...usage, kind, textToImage: true, imageToImage: true };
-}
+const GLOBAL_SETTINGS_SECTIONS: readonly { readonly id: GlobalSettingsSection; readonly label: string; readonly group: string; readonly icon: ReactNode }[] = [
+  { id: "general", label: "通用", group: "个人", icon: <SettingsIcon size={20} aria-hidden="true" /> },
+  { id: "notifications", label: "通知", group: "个人", icon: <Bell size={20} aria-hidden="true" /> },
+  { id: "canvas", label: "画布设置", group: "高级工具", icon: <LayoutGrid size={20} aria-hidden="true" /> },
+  { id: "agent", label: "创作Agent", group: "高级工具", icon: <Sparkles size={20} aria-hidden="true" /> },
+  { id: "plugins", label: "插件扩展", group: "高级工具", icon: <Puzzle size={20} aria-hidden="true" /> },
+  { id: "models", label: "模型管理", group: "高级工具", icon: <Box size={20} aria-hidden="true" /> },
+  { id: "computer", label: "操作电脑", group: "高级工具", icon: <Monitor size={20} aria-hidden="true" /> },
+  { id: "about", label: "关于无限画布", group: "其他", icon: <Info size={20} aria-hidden="true" /> },
+];
 
 export function ProviderSettingsDialog({
   open,
   onClose,
   onCatalogChanged,
+  initialSection,
+  firstModelSetup = false,
+  initialModelProviderId,
+  initialAdapterId,
   activeAssetProviderId = null,
   onAssetProviderChanged = () => undefined,
   onAssetLibraryLoaded = () => undefined,
@@ -299,6 +308,10 @@ export function ProviderSettingsDialog({
   readonly open: boolean;
   readonly onClose: () => void;
   readonly onCatalogChanged: () => Promise<void> | void;
+  readonly initialSection?: GlobalSettingsSection | undefined;
+  readonly firstModelSetup?: boolean | undefined;
+  readonly initialModelProviderId?: string | undefined;
+  readonly initialAdapterId?: string | undefined;
   readonly activeAssetProviderId?: string | null;
   readonly onAssetProviderChanged?: (providerConnectionId: string) => void;
   readonly onAssetLibraryLoaded?: (
@@ -317,30 +330,38 @@ export function ProviderSettingsDialog({
   const samiAppkeyRef = useRef<HTMLInputElement | null>(null);
   const samiTokenRef = useRef<HTMLInputElement | null>(null);
   const modelSearchRef = useRef<HTMLInputElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const savedModelsRequestRef = useRef(0);
+  const modelListScopeRef = useRef<{ providerId: string; tokenGroup: string | null } | null>(null);
   const apiKeyRequestRef = useRef(0);
+  const apiKeyEditedRef = useRef(false);
+  const initialAssetProviderId = useRef(activeAssetProviderId);
+  const focusModelsOnOpen = useRef(initialModelProviderId !== undefined);
+  const availabilityOnly = initialModelProviderId !== undefined;
+  const initialCatalogTokenGroup = availabilityOnly ? null : "";
+  const [settingsSection, setSettingsSection] = useState<GlobalSettingsSection>(() =>
+    initialSection ??
+    ((initialModelProviderId !== undefined || firstModelSetup || initialAdapterId !== undefined) ? "models" : "general"),
+  );
+  const [computerSubView, setComputerSubView] = useState<"overview" | "browser">("overview");
   const [providers, setProviders] = useState<ProviderConnection[]>([]);
   const [assetTokenProviderId, setAssetTokenProviderId] = useState<string | null>(
     activeAssetProviderId,
   );
   const [draft, setDraft] = useState<ProviderDraft>(() => emptyProviderDraft());
   const [remoteModels, setRemoteModels] = useState<RemoteModelOption[]>([]);
-  const [modelUsage, setModelUsage] = useState<Record<string, ModelUsage>>({});
   const [modelSearch, setModelSearch] = useState("");
   const [modelTypeFilter, setModelTypeFilter] = useState<ModelTypeFilter>("all");
-  const [tokenGroups, setTokenGroups] = useState<ProviderTokenGroup[]>([]);
-  /** 每个模型使用的令牌分组（null = 供应商默认令牌），供保存绑定与回显。 */
-  const [modelTokenGroups, setModelTokenGroups] = useState<Record<string, string | null>>({});
-  /** 拉取模型时使用的令牌分组列表（空字符串 "" 表示默认令牌）。 */
-  const [pullTokenGroups, setPullTokenGroups] = useState<string[]>([""]);
+  const [availabilityFilter, setAvailabilityFilter] = useState<ModelAvailabilityFilter>("all");
+  const [tokenGroupsByProvider, setTokenGroupsByProvider] = useState<Record<string, readonly ProviderTokenGroup[]>>({});
+  const tokenGroups = tokenGroupsByProvider[draft.id] ?? [];
+  // The empty string selects the connection's default API key.
+  const [pullTokenGroup, setPullTokenGroup] = useState("");
+  const pullTokenName = pullTokenGroup || "默认令牌";
   const [busyAction, setBusyAction] = useState<BusyAction>("loading-connections");
   // 存原始错误对象：摘要、展开与复制统一交给 ErrorAlert，界面不再自己拼 JSON。
   const [rawError, setRawError] = useState<ErrorAlertNotice | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [testNotice, setTestNotice] = useState<{
-    readonly ok: boolean;
-    readonly message: string;
-  } | null>(null);
 
   /**
    * 记录一次失败：原始 payload 只进日志，界面上交给 ErrorAlert 出人话摘要。
@@ -353,25 +374,20 @@ export function ProviderSettingsDialog({
     setRawError({ label, error });
   }, []);
 
-  // 已保存的模型配置从本地数据库恢复（不走网络），供应商连接与其模型分类在每次打开
-  // 设置时原样重现，无需重新拉取或重新配置。请求序号防止快速切换供应商时旧响应覆盖新选择。
+  // 已保存的模型从本地恢复。请求序号防止旧响应覆盖新选择。
   const restoreSavedModels = useCallback(
-    async (providerId: string) => {
+    async (providerId: string, tokenGroup: string | null) => {
+      modelListScopeRef.current = { providerId, tokenGroup };
       const requestId = ++savedModelsRequestRef.current;
+      setRemoteModels([]);
       setBusyAction("restoring-models");
       try {
-        const models = await client.listSavedProviderModels(providerId);
+        const models = await client.listSavedProviderModels(providerId, tokenGroup);
         if (requestId !== savedModelsRequestRef.current) return;
         setRemoteModels(models);
-        setModelUsage(
-          Object.fromEntries(models.map((model) => [model.id, initialModelUsage(model)])),
-        );
-        setModelTokenGroups(
-          Object.fromEntries(models.map((model) => [model.id, model.tokenGroup ?? null])),
-        );
-        setPullTokenGroups([""]);
         setModelSearch("");
         setModelTypeFilter("all");
+        setAvailabilityFilter("all");
       } catch (error: unknown) {
         if (requestId !== savedModelsRequestRef.current) return;
         showFailure(error);
@@ -395,10 +411,10 @@ export function ProviderSettingsDialog({
       try {
         const secret = await client.getCredential(provider.apiKeyRef);
         if (requestId !== apiKeyRequestRef.current) return;
-        if (apiKeyRef.current) apiKeyRef.current.value = secret ?? "";
+        if (!apiKeyEditedRef.current && apiKeyRef.current) apiKeyRef.current.value = secret ?? "";
       } catch {
         if (requestId !== apiKeyRequestRef.current) return;
-        if (apiKeyRef.current) apiKeyRef.current.value = "";
+        if (!apiKeyEditedRef.current && apiKeyRef.current) apiKeyRef.current.value = "";
       }
       if (provider.adapterId === DOUBAO_VOICE_ADAPTER_ID) {
         const refs = doubaoSamiCredentialRefs(provider.id);
@@ -420,12 +436,26 @@ export function ProviderSettingsDialog({
     [client],
   );
 
-  // 关键修复：子组件 ProviderTokenGroupSettings 的 reload 依赖 onTokenGroupsChanged 的引用身份。
-  // 如果这里传入内联箭头函数，每次渲染都会生成新引用 → reload 重建 → effect 重跑 → 徽标
-  // 「读取中/未配置」无限闪烁。用 useCallback 固定引用即可断开这个循环。
-  const handleTokenGroupsChanged = useCallback((groups: readonly ProviderTokenGroup[]) => {
-    setTokenGroups(Array.from(groups));
+  const handleTokenGroupsChanged = useCallback((
+    providerId: string,
+    groups: readonly ProviderTokenGroup[],
+  ) => {
+    setTokenGroupsByProvider((current) => ({ ...current, [providerId]: groups }));
   }, []);
+
+  const handleTokenGroupKeyChanged = useCallback(async (providerId: string, removedGroup?: string) => {
+    const scope = modelListScopeRef.current;
+    if (scope?.providerId !== providerId) return;
+    const removedSelectedGroup = scope.tokenGroup === removedGroup;
+    if (removedSelectedGroup) setPullTokenGroup("");
+    setSuccessMessage(null);
+    await restoreSavedModels(providerId, removedSelectedGroup ? "" : scope.tokenGroup);
+    try {
+      await onCatalogChanged();
+    } catch (error) {
+      showFailure(error, "读取模型启用状态失败");
+    }
+  }, [onCatalogChanged, restoreSavedModels, showFailure]);
 
   const handleAssetProviderChanged = useCallback((providerConnectionId: string) => {
     setAssetTokenProviderId(providerConnectionId);
@@ -434,17 +464,29 @@ export function ProviderSettingsDialog({
   useEffect(() => {
     if (!open) return;
     let active = true;
+    setPullTokenGroup("");
     client
       .listProviderConnections()
       .then(async (connections) => {
         if (!active) return;
         setProviders(connections);
+        const preferredConnection = connections.find((provider) => provider.adapterId === initialAdapterId);
+        const preferredPreset = PROVIDER_PRESETS.find((preset) => preset.adapterId === initialAdapterId);
+        if (preferredPreset && !preferredConnection) {
+          setDraft(applyProviderPreset(emptyProviderDraft(), preferredPreset));
+          return;
+        }
         const initialProvider =
-          connections.find((provider) => provider.id === activeAssetProviderId) ?? connections[0];
+          connections.find((provider) => provider.id === initialModelProviderId) ??
+          preferredConnection ??
+          connections.find((provider) => provider.id === initialAssetProviderId.current) ??
+          (initialModelProviderId === undefined ? undefined :
+            connections.find((provider) => provider.enabled || provider.paused)) ??
+          connections[0];
         setAssetTokenProviderId(initialProvider?.id ?? null);
         if (initialProvider) {
           setDraft(providerDraft(initialProvider));
-          await restoreSavedModels(initialProvider.id);
+          await restoreSavedModels(initialProvider.id, initialCatalogTokenGroup);
           await loadApiKey(initialProvider);
         }
       })
@@ -460,7 +502,17 @@ export function ProviderSettingsDialog({
       savedModelsRequestRef.current += 1;
       window.cancelAnimationFrame(animationFrame);
     };
-  }, [activeAssetProviderId, client, open, restoreSavedModels, loadApiKey]);
+  }, [client, initialModelProviderId, initialAdapterId, initialCatalogTokenGroup, open, restoreSavedModels, loadApiKey, showFailure]);
+
+  useEffect(() => {
+    if (!open || !focusModelsOnOpen.current || busyAction !== null) return;
+    focusModelsOnOpen.current = false;
+    const search = modelSearchRef.current;
+    const picker = search?.closest(".model-picker");
+    const body = bodyRef.current;
+    if (picker && body) body.scrollTop += picker.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    search?.focus({ preventScroll: true });
+  }, [busyAction, open]);
 
   // 素材库令牌只对实现了云端素材库的连接有意义：RD API 这类网关没有素材库
   // 接口，令牌与素材请求都无从落地，因此不出现在这里（该连接仍可正常用于模型生成）。
@@ -471,51 +523,51 @@ export function ProviderSettingsDialog({
     assetTokenProviders[0] ??
     null;
 
+  const modelsByAvailability = useMemo(() => ({
+    all: remoteModels,
+    enabled: remoteModels.filter((model) => model.enabled),
+    disabled: remoteModels.filter((model) => !model.enabled),
+  }), [remoteModels]);
+  const modelsInFilter = modelsByAvailability[availabilityFilter];
   const visibleModels = useMemo(() => {
     const query = modelSearch.trim().toLocaleLowerCase();
-    return remoteModels.filter((model) => {
-      const usage = modelUsage[model.id] ?? emptyModelUsage();
-      if (modelTypeFilter !== "all" && usage.kind !== modelTypeFilter) return false;
-      if (!query) return true;
-      return `${model.displayName} ${model.id} ${model.ownedBy ?? ""}`
+    return modelsInFilter.filter((model) => {
+      if (modelTypeFilter !== "all" && !matchesModelType(model, modelTypeFilter)) return false;
+      return !query || `${model.displayName} ${model.id} ${model.ownedBy ?? ""}`
         .toLocaleLowerCase()
         .includes(query);
     });
-  }, [modelSearch, modelTypeFilter, modelUsage, remoteModels]);
+  }, [modelSearch, modelTypeFilter, modelsInFilter]);
 
-  // 所有分类计数统一从 remoteModels 列表 + modelUsage 推导，保证顶部标签与下方列表数量完全一致。
-  // 不再单独用 Object.values(modelUsage) 统计，避免出现孤立条目或与列表不同步的情况。
   const modelTypeCounts = useMemo(() => {
-    let image = 0;
-    let video = 0;
-    let text = 0;
-    let speech = 0;
-    for (const model of remoteModels) {
-      const usage = modelUsage[model.id] ?? emptyModelUsage();
-      if (usage.kind === "image") image += 1;
-      else if (usage.kind === "video") video += 1;
-      else if (usage.kind === "text") text += 1;
-      else if (usage.kind === "speech") speech += 1;
+    const counts = { all: modelsInFilter.length, image: 0, video: 0, text: 0, speech: 0 };
+    const types = Object.keys(OPERATIONS_BY_TYPE) as ModelType[];
+    for (const model of modelsInFilter) {
+      for (const type of types) {
+        if (matchesModelType(model, type)) counts[type] += 1;
+      }
     }
-    return { all: remoteModels.length, image, video, text, speech };
-  }, [remoteModels, modelUsage]);
+    return counts;
+  }, [modelsInFilter]);
 
   if (!open) return null;
 
   const selectProvider = (providerId: string) => {
+    apiKeyRequestRef.current += 1;
+    apiKeyEditedRef.current = false;
     if (apiKeyRef.current) apiKeyRef.current.value = "";
     if (samiAppkeyRef.current) samiAppkeyRef.current.value = "";
     if (samiTokenRef.current) samiTokenRef.current.value = "";
     setRemoteModels([]);
-    setModelUsage({});
     setModelSearch("");
     setModelTypeFilter("all");
-    setModelTokenGroups({});
-    setPullTokenGroups([""]);
+    setAvailabilityFilter("all");
+    setPullTokenGroup("");
     setRawError(null);
     setSuccessMessage(null);
-    setTestNotice(null);
     if (providerId === NEW_PROVIDER_ID) {
+      modelListScopeRef.current = null;
+      savedModelsRequestRef.current += 1;
       setDraft(emptyProviderDraft());
       setAssetTokenProviderId(null);
       if (apiKeyRef.current) apiKeyRef.current.value = "";
@@ -526,19 +578,92 @@ export function ProviderSettingsDialog({
       setDraft(providerDraft(provider));
       setAssetTokenProviderId(provider.id);
       onAssetProviderChanged(provider.id);
-      void restoreSavedModels(provider.id);
+      void restoreSavedModels(provider.id, initialCatalogTokenGroup);
       void loadApiKey(provider);
     }
   };
 
-  const isNewProvider = !providers.some((provider) => provider.id === draft.id);
+  const selectedProvider = providers.find((provider) => provider.id === draft.id);
+  const isNewProvider = !selectedProvider;
   const isVolcengineArkConnection = isArkAdapter(draft.adapterId);
   const isBailianConnection = isBailianAdapter(draft.adapterId);
   const isDoubaoVoiceConnection = draft.adapterId === DOUBAO_VOICE_ADAPTER_ID;
+  const isMediaKitConnection = draft.adapterId === MEDIAKIT_ADAPTER_ID;
+  const hasRemoteModelCatalog = draft.adapterId === MOYU_ADAPTER_ID || draft.adapterId === FZY_ADAPTER_ID
+    || isVolcengineArkConnection || isBailianConnection;
+
+  const selectPullTokenGroup = (group: string) => {
+    setPullTokenGroup(group);
+    setRawError(null);
+    setSuccessMessage(null);
+    if (selectedProvider) void restoreSavedModels(selectedProvider.id, group);
+  };
+
+  const changeModelAvailability = async (
+    model: RemoteModelOption,
+    enabled: boolean,
+    tokenGroup = model.tokenGroup,
+  ) => {
+    if (!selectedProvider || busyAction !== null) return;
+    const changedKey = tokenGroup !== model.tokenGroup;
+    const label = changedKey ? "切换模型令牌" : enabled ? "启用模型" : "停用模型";
+    setRawError(null);
+    setBusyAction("changing-availability");
+    try {
+      const binding = await client.setProviderModelEnabled(selectedProvider.id, model, enabled, tokenGroup);
+      setRemoteModels((current) => current.map((item) => item.id === model.id
+        ? { ...item, modelDefinitionId: binding.modelDefinitionId, enabled: binding.enabled, tokenGroup: binding.tokenGroup }
+        : item));
+      await onCatalogChanged();
+      toast.success(changedKey
+        ? `${model.displayName} 已切换令牌，可手动启用`
+        : `已${label} ${model.displayName}`);
+      if (enabled !== model.enabled && availabilityFilter !== "all") {
+        window.requestAnimationFrame(() => modelSearchRef.current?.focus({ preventScroll: true }));
+      }
+    } catch (error) {
+      showFailure(error, `${label}失败`);
+      window.requestAnimationFrame(() =>
+        dialogRef.current?.querySelector(".error-alert")?.scrollIntoView({ block: "nearest" }),
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const changeProviderAvailability = async () => {
+    if (!selectedProvider || busyAction !== null) return;
+    const paused = !selectedProvider.paused;
+    const label = paused ? "停用供应商" : "恢复供应商";
+    setRawError(null);
+    setBusyAction("changing-availability");
+    try {
+      await client.setGenerationPaused(selectedProvider.id, null, paused);
+      setProviders((current) => current.map((provider) =>
+        provider.id === selectedProvider.id ? { ...provider, paused, enabled: !paused } : provider,
+      ));
+      toast.success(`已${label} ${selectedProvider.displayName}`);
+    } catch (error) {
+      showFailure(error, `${label}失败`);
+      window.requestAnimationFrame(() =>
+        dialogRef.current?.querySelector(".error-alert")?.scrollIntoView({ block: "nearest" }),
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const providerAvailabilityAction = selectedProvider && (selectedProvider.enabled || selectedProvider.paused) ? (
+    <button type="button" className="provider-availability-action"
+      aria-disabled={busyAction !== null}
+      onClick={() => { void changeProviderAvailability(); }}>
+      {selectedProvider.paused ? "恢复供应商" : "停用供应商"}
+    </button>
+  ) : null;
 
   const validateConnectionDraft = (): { readonly apiKey: string } | null => {
     const existingProvider = providers.some((provider) => provider.id === draft.id);
-    const apiKey = apiKeyRef.current?.value ?? "";
+    const apiKey = apiKeyEditedRef.current ? apiKeyRef.current?.value ?? "" : "";
     if (!draft.displayName.trim()) {
       setRawError({ error: "供应商名称不能为空。" });
       return null;
@@ -576,6 +701,7 @@ export function ProviderSettingsDialog({
     });
     if (apiKey) {
       await client.setCredential({ credentialRef: provider.apiKeyRef, secret: apiKey });
+      if (apiKeyRef.current?.value === apiKey) apiKeyEditedRef.current = false;
     }
     if (provider.adapterId === DOUBAO_VOICE_ADAPTER_ID) {
       const refs = doubaoSamiCredentialRefs(provider.id);
@@ -607,7 +733,8 @@ export function ProviderSettingsDialog({
     setBusyAction("saving-connection");
     try {
       const provider = await persistConnection(connectionInput.apiKey);
-      await restoreSavedModels(provider.id);
+      const scope = modelListScopeRef.current;
+      await restoreSavedModels(provider.id, scope?.providerId === provider.id ? scope.tokenGroup : initialCatalogTokenGroup);
       await onCatalogChanged();
       setSuccessMessage(`已保存 ${provider.displayName} 的连接信息。`);
     } catch (error) {
@@ -618,138 +745,38 @@ export function ProviderSettingsDialog({
   };
 
   const handleFetchModels = async () => {
+    if (selectedProvider?.paused) return;
     setRawError(null);
     setSuccessMessage(null);
     const connectionInput = validateConnectionDraft();
     if (!connectionInput) return;
 
+    const requestId = ++savedModelsRequestRef.current;
+    modelListScopeRef.current = { providerId: draft.id, tokenGroup: pullTokenGroup };
+    setRemoteModels([]);
     setBusyAction("fetching-models");
     try {
       const provider = await persistConnection(connectionInput.apiKey);
-      // 多分组令牌并行拉取，按 model.id 合并去重
-      const results = await Promise.all(
-        pullTokenGroups.map((group) =>
-          client.fetchProviderModels(provider.id, group === "" ? null : group),
-        ),
-      );
-      const merged = new Map<string, RemoteModelOption>();
-      for (const models of results) {
-        for (const model of models) {
-          if (!merged.has(model.id)) {
-            merged.set(model.id, model);
-          }
-        }
-      }
-      const models = Array.from(merged.values());
+      if (requestId !== savedModelsRequestRef.current) return;
+      const models = await client.fetchProviderModels(provider.id, pullTokenGroup || null);
+      if (requestId !== savedModelsRequestRef.current) return;
       setRemoteModels(models);
-      setModelUsage(
-        Object.fromEntries(models.map((model) => [model.id, initialModelUsage(model)])),
-      );
-      setModelTokenGroups(
-        Object.fromEntries(models.map((model) => [model.id, model.tokenGroup ?? null])),
-      );
       setModelSearch("");
       setModelTypeFilter("all");
-      const groupLabels = pullTokenGroups.map((g) => (g === "" ? "默认令牌" : g));
-      setSuccessMessage(
-        `已保存连接，并从 ${provider.displayName}（${groupLabels.join("、")}）拉取 ${models.length} 个模型。`,
-      );
+      setAvailabilityFilter("all");
+      setSuccessMessage(hasRemoteModelCatalog
+        ? `使用「${pullTokenName}」从 ${provider.displayName} 拉取了 ${models.length} 个模型。`
+        : `已加载 ${provider.displayName} 的 ${models.length} 个预置模型。`);
       window.requestAnimationFrame(() => modelSearchRef.current?.focus());
     } catch (error) {
-      showFailure(error, "拉取模型列表失败");
+      if (requestId === savedModelsRequestRef.current) showFailure(error, "拉取模型列表失败");
     } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const handleSaveModels = async () => {
-    setRawError(null);
-    setSuccessMessage(null);
-    setTestNotice(null);
-    const incompleteImageModel = remoteModels.find((model) => {
-      const usage = modelUsage[model.id] ?? emptyModelUsage();
-      return usage.kind === "image" && !usage.textToImage && !usage.imageToImage;
-    });
-    if (incompleteImageModel) {
-      setRawError({ error: `${incompleteImageModel.displayName} 至少需要启用一种图片生成能力。` });
-      return;
-    }
-    setBusyAction("saving-models");
-    try {
-      const selections = remoteModels.map((model) => {
-        const usage = modelUsage[model.id] ?? emptyModelUsage();
-        const enabledOperations = operationsFromUsage(usage);
-        return {
-          // 不信任来源数据中的 modelDefinitionId（历史 DB 可能存裸远程模型 ID），
-          // 按后端规范 `remote::{provider}::{remote_model_id}` 构造，杜绝作用域校验失败。
-          modelDefinitionId: providerScopedModelDefinitionId(draft.id, model.id),
-          displayName: model.displayName,
-          remoteModelId: model.id,
-          enabled: enabledOperations.length > 0,
-          enabledOperations,
-          operationSchema: model.operationSchema ?? {},
-          tokenGroup: modelTokenGroups[model.id] ?? null,
-        };
-      });
-      const bindings = await client.replaceProviderModelBindings(draft.id, selections);
-      await onCatalogChanged();
-      /*
-       * 后端以**最终契约**为准收窄启用能力（例如 Atlas Cloud 的文生图成员没有
-       * 参考图形态）。这里把被收窄的部分讲清楚，别让它变成「勾了却没生效」的
-       * 静默降级。
-       */
-      const narrowed = remoteModels.flatMap((model) => {
-        const requested = selections.find(
-          (selection) => selection.remoteModelId === model.id,
-        );
-        const saved = bindings.find(
-          (binding) => binding.remoteModelId === model.id,
-        );
-        if (!requested || !saved) return [];
-        const dropped = requested.enabledOperations.filter(
-          (operation) => !saved.enabledOperations.includes(operation),
-        );
-        return dropped.length === 0
-          ? []
-          : [`${model.displayName}（${dropped
-              .map((operation) => OPERATION_LABELS[operation] ?? operation)
-              .join("、")}该模型不支持，已按模型能力保存）`];
-      });
-      setSuccessMessage(
-        [
-          `已保存 ${modelTypeCounts.image} 个图片模型、${modelTypeCounts.video} 个视频模型、${modelTypeCounts.text} 个文本模型、${modelTypeCounts.speech} 个语音模型。`,
-          ...narrowed,
-        ].join(" "),
-      );
-      // 保存成功后自动做一次真实请求的连通性测试；无论结果如何都提示用户。
-      // 测试失败不影响已保存的配置，因此失败只降级为提示而不是错误。
-      setBusyAction("testing-connection");
-      try {
-        const result = await client.testConnection(draft.id);
-        setTestNotice({
-          ok: result.ok,
-          message: describeConnectivityTest(result, `供应商 ${draft.displayName} `),
-        });
-      } catch (error) {
-        // 连通性测试失败降级为提示：摘要走 backendErrorMessage，原始 payload 只进日志。
-        frontendLog(
-          "error",
-          `[settings] 供应商 ${draft.displayName} 连通性测试失败：${formatRawBackendError(error)}`,
-        );
-        setTestNotice({
-          ok: false,
-          message: `供应商 ${draft.displayName} 连通性测试失败：${backendErrorMessage(error)}`,
-        });
-      }
-    } catch (error) {
-      showFailure(error, "保存模型绑定失败");
-    } finally {
-      setBusyAction(null);
+      if (requestId === savedModelsRequestRef.current) setBusyAction(null);
     }
   };
 
   const handleDialogKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === "Escape") {
+    if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing && event.keyCode !== 229) {
       event.preventDefault();
       onClose();
       return;
@@ -791,13 +818,56 @@ export function ProviderSettingsDialog({
         aria-busy={busyAction !== null}
         onKeyDown={handleDialogKeyDown}
       >
+        <aside className="settings-dialog__sidebar">
+          <nav aria-label="设置分类">
+            {["个人", "高级工具", "其他"].map((group) => (
+              <div className="settings-nav-group" key={group}>
+                <p className="settings-nav-group-title">{group}</p>
+                {GLOBAL_SETTINGS_SECTIONS.filter((entry) => entry.group === group).map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    className={"settings-nav-item" + (settingsSection === entry.id ? " settings-nav-item--active" : "")}
+                    aria-label={entry.label}
+                    aria-current={settingsSection === entry.id ? "page" : undefined}
+                    onClick={() => {
+                      setSettingsSection(entry.id);
+                      setComputerSubView("overview");
+                    }}
+                  >
+                    <span className="settings-nav-icon" aria-hidden="true">{entry.icon}</span>
+                    <span>{entry.label}</span>
+                  </button>
+                ))}
+              </div>
+            ))}
+          </nav>
+        </aside>
         <header className="settings-dialog__header">
-          <span className="settings-dialog__eyebrow">
-            <Icon name="gear-six" aria-hidden="true" size="sm" />
-            全局设置
-          </span>
-          <h2 id="provider-settings-title">供应商连接与模型</h2>
-          <p>保存公司接口地址与密钥，然后从接口读取实际可用模型。</p>
+          <div className="settings-dialog__header-copy">
+            {settingsSection === "computer" && computerSubView === "browser" ? (
+              <div className="settings-dialog__back-row">
+                <button
+                  type="button"
+                  className="settings-dialog__back-btn"
+                  aria-label="返回操作电脑"
+                  onClick={() => setComputerSubView("overview")}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M15 6L9 12L15 18" />
+                  </svg>
+                </button>
+                <h1 id="provider-settings-title">浏览器权限</h1>
+              </div>
+            ) : (
+              <>
+                <h1 id="provider-settings-title">{GLOBAL_SETTINGS_SECTIONS.find((entry) => entry.id === settingsSection)?.label ?? "通用"}</h1>
+                {settingsSection === "computer" ? (
+                  <p className="settings-dialog__subtitle">让 Agent 在你的电脑上看屏幕、点鼠标、敲键盘，并使用你的 Chrome</p>
+                ) : null}
+              </>
+            )}
+          </div>
           <button
             type="button"
             className="settings-dialog__close"
@@ -808,7 +878,8 @@ export function ProviderSettingsDialog({
           </button>
         </header>
 
-        <div className="settings-dialog__body">
+        {settingsSection === "models" ? (
+        <div className="settings-dialog__body" ref={bodyRef}>
           <form
             className="provider-form"
             onSubmit={(event) => {
@@ -833,19 +904,24 @@ export function ProviderSettingsDialog({
                       : NEW_PROVIDER_ID
                   }
                   onChange={(event) => selectProvider(event.target.value)}
+                  disabled={busyAction !== null}
                 >
                   {providers.map((provider) => (
                     <option key={provider.id} value={provider.id}>
-                      {provider.displayName}
+                      {provider.displayName}{provider.paused ? "（已停用）" : provider.enabled ? "" : "（未启用）"}
                     </option>
                   ))}
                   <option value={NEW_PROVIDER_ID}>新建连接</option>
                 </select>
-                <button type="button" onClick={() => selectProvider(NEW_PROVIDER_ID)}>
+                <button type="button" disabled={busyAction !== null} onClick={() => selectProvider(NEW_PROVIDER_ID)}>
                   <Icon name="plus" aria-hidden="true" size="md" />
                   新建
                 </button>
+                {!availabilityOnly || remoteModels.length === 0 ? providerAvailabilityAction : null}
               </div>
+              {selectedProvider?.paused ? (
+                <small className="provider-availability-hint">供应商已停用。恢复后可继续使用原有模型和令牌。</small>
+              ) : null}
             </div>
 
             <div className="provider-field-grid">
@@ -933,14 +1009,17 @@ export function ProviderSettingsDialog({
                   <small id="base-url-hint">
                     {isDoubaoVoiceConnection
                       ? "豆包语音官方固定地址。独立于火山方舟模型推理接口。"
+                      : isMediaKitConnection
+                        ? "火山 AI MediaKit 地址；视频高清、去字幕和智能抠像使用专用接口。此服务独立于火山方舟。"
                       : "支持根地址和以 /v1 结尾的地址；模型从 /v1/models 拉取。"}
                   </small>
                 </label>
               )}
               <label className="provider-field--key">
-                <span>{isDoubaoVoiceConnection ? "豆包语音 API Key" : "API Key"}</span>
+                <span>{isDoubaoVoiceConnection ? "豆包语音 API Key" : isMediaKitConnection ? "AI MediaKit API Key" : "API Key"}</span>
                 <input
                   ref={apiKeyRef}
+                  onChange={() => { apiKeyEditedRef.current = true; }}
                   type="text"
                   autoComplete="off"
                   spellCheck={false}
@@ -959,6 +1038,7 @@ export function ProviderSettingsDialog({
                       : isBailianConnection
                         ? "阿里云百炼 API Key（Bearer）。须与业务空间同属华北2（北京）地域。"
                         : "只保存到系统凭据管理器（macOS 钥匙串 / Windows 凭据管理器），不写入数据库、画布或任务日志。"}
+                  更换 Key 后，请重新启用使用该 Key 的模型。
                 </small>
               </label>
               {isDoubaoVoiceConnection ? (
@@ -992,31 +1072,28 @@ export function ProviderSettingsDialog({
                 {busyAction === "saving-connection" ? "正在保存…" : "保存连接"}
               </button>
               <div className="provider-pull-token">
-                <span>拉取令牌</span>
-                <SearchableMultiSelect
-                  options={[
-                    { value: "", label: "默认令牌" },
-                    ...tokenGroups.map((group) => ({
-                      value: group.groupName,
-                      label: group.groupName,
-                    })),
-                  ]}
-                  value={pullTokenGroups}
-                  onChange={(next) => setPullTokenGroups(Array.from(next))}
-                  placeholder="选择拉取令牌分组"
-                  searchPlaceholder="搜索分组…"
+                <span id="provider-pull-token-label">拉取令牌</span>
+                <select
+                  value={pullTokenGroup}
+                  onChange={(event) => selectPullTokenGroup(event.target.value)}
                   disabled={busyAction !== null}
-                  ariaLabel="选择拉取模型的令牌分组"
-                />
+                  aria-labelledby="provider-pull-token-label"
+                  aria-describedby="provider-pull-token-hint"
+                >
+                  <option value="">默认令牌</option>
+                  {tokenGroups.map((group) => (
+                    <option key={group.id} value={group.groupName}>{group.groupName}</option>
+                  ))}
+                </select>
                 <small id="provider-pull-token-hint">
-                  可多选分组令牌并行拉取，合并去重后展示；已保存的模型绑定不会被重新拉取覆盖。
+                  {hasRemoteModelCatalog ? "模型目录由当前所选令牌拉取。" : "此供应商提供预置模型，具体权限以调用结果为准。"}
                 </small>
               </div>
               <button
                 type="button"
                 className="provider-fetch-action"
                 data-state={busyAction === "fetching-models" ? "loading" : undefined}
-                disabled={busyAction !== null}
+                disabled={busyAction !== null || selectedProvider?.paused === true}
                 onClick={() => {
                   void handleFetchModels();
                 }}
@@ -1063,21 +1140,32 @@ export function ProviderSettingsDialog({
             client={client}
             credentialClient={client}
             onTokenGroupsChanged={handleTokenGroupsChanged}
+            onKeyChanged={handleTokenGroupKeyChanged}
           />
 
           {remoteModels.length > 0 ? (
-            <section className="model-picker" aria-labelledby="model-picker-title">
+            <section className="model-picker" data-availability-only={availabilityOnly || undefined} aria-labelledby="model-picker-title">
               <div className="model-picker__header">
                 <div>
                   <span className="settings-step">02</span>
-                  <h3 id="model-picker-title">分类生成模型</h3>
+                  <h3 id="model-picker-title">{availabilityOnly && selectedProvider ? `管理模型 · ${selectedProvider.displayName}` : "管理模型"}</h3>
                   <p>
-                    每个供应商分别保存图片、视频、文本与语音模型；语音合成可以绑定独立的豆包语音连接，也可以启用
-                    OpenAI 兼容网关发布的 /v1/tts/create 语音模型。
+                    {selectedProvider?.paused
+                      ? "供应商已停用。恢复后可继续使用原有模型和令牌。"
+                      : "模型用途自动识别。请逐个启用需要的模型，开关即时保存。"}
                   </p>
                 </div>
+                {availabilityOnly ? providerAvailabilityAction : null}
               </div>
 
+              <div className="model-availability-filter model-type-filter" role="group" aria-label="模型启用状态">
+                {MODEL_AVAILABILITY_FILTERS.map(({ value, label }) => (
+                  <button key={value} type="button" aria-pressed={availabilityFilter === value}
+                    onClick={() => setAvailabilityFilter(value)}>
+                    {label}<span>{modelsByAvailability[value].length}</span>
+                  </button>
+                ))}
+              </div>
               <div className="model-picker__toolbar">
                 <div className="model-type-filter" role="group" aria-label="按模型类型筛选">
                   <button
@@ -1131,7 +1219,7 @@ export function ProviderSettingsDialog({
                 </div>
                 <label className="model-search">
                   <Icon name="magnifying-glass" aria-hidden="true" size="md" />
-                  <span className="sr-only">搜索已拉取模型</span>
+                  <span className="sr-only">搜索模型</span>
                   <input
                     ref={modelSearchRef}
                     type="search"
@@ -1142,212 +1230,102 @@ export function ProviderSettingsDialog({
                 </label>
               </div>
 
-              <div className="model-list" aria-label="已拉取模型">
+              <div className="model-list" aria-label="模型列表">
                 {visibleModels.length > 0 ? (
                   visibleModels.map((model) => {
-                    const usage = modelUsage[model.id] ?? emptyModelUsage();
+                    const canEnable = model.availableOperations.length > 0;
+                    const retiredReason = retiredModelReason(selectedProvider?.adapterId ?? draft.adapterId, model.id);
+                    const unavailableReason = retiredReason ?? "暂未识别可用能力";
+                    const usage = model.availableOperations.map((operation) => operation === "speech_generation"
+                      ? speechModelNote(model)
+                      : OPERATION_LABELS[operation]).join(" · ");
                     return (
                       <article className="model-option" key={model.id}>
                         <div className="model-option__identity">
                           <strong>{model.displayName}</strong>
-                          <code>{model.id}</code>
-                          {model.ownedBy ? <span>{model.ownedBy}</span> : null}
+                          {model.id !== model.displayName ? <code>{model.id}</code> : null}
+                          <span>{usage || unavailableReason}</span>
                         </div>
-                        <div className="model-option__classification">
-                          <div
-                            className="model-option__kind"
-                            role="radiogroup"
-                            aria-label={`${model.displayName}模型类型`}
+                        <div className="model-option__availability">
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-label={`启用模型 ${model.displayName}`}
+                            aria-checked={model.enabled}
+                            aria-disabled={busyAction !== null || (!model.enabled && !canEnable)}
+                            aria-description={canEnable ? undefined : unavailableReason}
+                            onClick={() => {
+                              if (model.enabled || canEnable) void changeModelAvailability(model, !model.enabled);
+                            }}
                           >
-                            {(["none", "image", "video", "text", "speech"] as const).map((kind) => (
-                              <label key={kind}>
-                                <input
-                                  type="radio"
-                                  name={`model-kind-${model.id}`}
-                                  checked={usage.kind === kind}
-                                  onChange={() =>
-                                    setModelUsage((current) => ({
-                                      ...current,
-                                      [model.id]: usageWithKind(model, usage, kind),
-                                    }))
-                                  }
-                                />
-                                {kind === "none" ? (
-                                  "不启用"
-                                ) : kind === "image" ? (
-                                  <>
-                                    <Icon name="image-square" aria-hidden="true" size="sm" />
-                                    图片模型
-                                  </>
-                                ) : kind === "video" ? (
-                                  <>
-                                    <Icon name="video-camera" aria-hidden="true" size="sm" />
-                                    视频模型
-                                  </>
-                                ) : kind === "speech" ? (
-                                  "语音模型"
-                                ) : (
-                                  <>
-                                    <Icon name="text-aa" aria-hidden="true" size="sm" />
-                                    文本模型
-                                  </>
-                                )}
-                              </label>
-                            ))}
-                          </div>
-                          {usage.kind === "image" ? (
-                            <div
-                              className="model-option__uses"
-                              role="group"
-                              aria-label={`${model.displayName}图片能力`}
+                            {model.enabled ? "已启用" : "未启用"}
+                          </button>
+                        </div>
+                        {!availabilityOnly && tokenGroups.length > 0 ? (
+                          <label className="model-option__token">
+                            <span>调用令牌</span>
+                            <select
+                              value={model.tokenGroup ?? ""}
+                                disabled={busyAction !== null || retiredReason !== undefined}
+                              aria-label={`${model.displayName}的调用令牌`}
+                              onChange={(event) => {
+                                void changeModelAvailability(model, false, event.target.value || null);
+                              }}
                             >
-                              <label>
-                                <input
-                                  type="checkbox"
-                                  checked={usage.textToImage}
-                                  onChange={(event) =>
-                                    setModelUsage((current) => ({
-                                      ...current,
-                                      [model.id]: { ...usage, textToImage: event.target.checked },
-                                    }))
-                                  }
-                                />
-                                文生图
-                              </label>
-                              <label>
-                                <input
-                                  type="checkbox"
-                                  checked={usage.imageToImage}
-                                  onChange={(event) =>
-                                    setModelUsage((current) => ({
-                                      ...current,
-                                      [model.id]: { ...usage, imageToImage: event.target.checked },
-                                    }))
-                                  }
-                                />
-                                图片参考生成
-                              </label>
-                            </div>
-                          ) : usage.kind === "video" ? (
-                            <span className="model-option__type-note">
-                              <Icon name="video-camera" aria-hidden="true" size="sm" />
-                              视频生成
-                            </span>
-                          ) : usage.kind === "text" ? (
-                            <span className="model-option__type-note">
-                              <Icon name="text-aa" aria-hidden="true" size="sm" />
-                              对话补全 · 自动适配 OpenAI / Anthropic / Gemini 接口格式
-                            </span>
-                          ) : usage.kind === "speech" ? (
-                            <span className="model-option__type-note">
-                              {speechModelNote(model)}
-                            </span>
-                          ) : null}
-                        </div>
-                        <label className="model-option__token">
-                          <span>调用令牌</span>
-                          <select
-                            value={modelTokenGroups[model.id] ?? ""}
-                            onChange={(event) =>
-                              setModelTokenGroups((current) => ({
-                                ...current,
-                                [model.id]: event.target.value ? event.target.value : null,
-                              }))
-                            }
-                            aria-describedby={`${model.id}-token-hint`}
-                          >
-                            <option value="">默认令牌</option>
-                            {tokenGroups.map((group) => (
-                              <option key={group.id} value={group.groupName}>
-                                {group.groupName}
-                              </option>
-                            ))}
-                          </select>
-                          <small id={`${model.id}-token-hint`}>
-                            {modelTokenGroups[model.id] ?? "默认令牌"}{" "}
-                            调用该模型；不同分组令牌可访问不同模型。
-                          </small>
-                        </label>
+                              <option value="">默认令牌</option>
+                              {tokenGroups.map((group) => (
+                                <option key={group.id} value={group.groupName}>{group.groupName}</option>
+                              ))}
+                            </select>
+                          </label>
+                        ) : null}
                       </article>
                     );
                   })
                 ) : (
                   <div className="model-list__empty">
                     <Icon name="magnifying-glass" aria-hidden="true" size="xl" />
-                    <strong>没有匹配的模型</strong>
+                    <strong>{!modelSearch.trim() && modelsInFilter.length === 0 && availabilityFilter === "enabled"
+                      ? "暂无已启用的模型" : "没有匹配的模型"}</strong>
                     <span>
                       {modelSearch.trim()
                         ? "尝试缩短名称或直接搜索模型 ID。"
-                        : "当前分类暂无模型，可以切换到其他类型或全部模型。"}
+                        : "可以切换筛选条件或拉取最新模型。"}
                     </span>
                   </div>
                 )}
               </div>
 
-              <footer className="model-picker__footer">
-                <div className="model-picker__summary" aria-live="polite">
-                  <span>
-                    <Icon name="image-square" aria-hidden="true" size="sm" />
-                    图片模型 {modelTypeCounts.image}
-                  </span>
-                  <span>
-                    <Icon name="video-camera" aria-hidden="true" size="sm" />
-                    视频模型 {modelTypeCounts.video}
-                  </span>
-                  <span>
-                    <Icon name="text-aa" aria-hidden="true" size="sm" />
-                    文本模型 {modelTypeCounts.text}
-                  </span>
-                  <span>语音模型 {modelTypeCounts.speech}</span>
-                </div>
-                <button
-                  type="button"
-                  className="model-save-action"
-                  data-state={
-                    busyAction === "saving-models" || busyAction === "testing-connection"
-                      ? "loading"
-                      : undefined
-                  }
-                  disabled={busyAction !== null}
-                  onClick={() => {
-                    void handleSaveModels();
-                  }}
-                >
-                  {busyAction === "saving-models" || busyAction === "testing-connection" ? (
-                    <Icon name="circle-notch" aria-hidden="true" size="md" />
-                  ) : (
-                    <Icon name="check-circle" aria-hidden="true" size="md" />
-                  )}
-                  {busyAction === "saving-models"
-                    ? "正在保存…"
-                    : busyAction === "testing-connection"
-                      ? "正在测试连通性…"
-                      : "保存模型绑定"}
-                </button>
-              </footer>
-
-              {testNotice ? (
-                testNotice.ok ? (
-                  <p className="settings-success" role="status">
-                    <Icon name="check-circle" aria-hidden="true" size="md" />
-                    {testNotice.message}
-                  </p>
-                ) : (
-                  <ErrorAlert error={testNotice.message} hint="请核对地址与令牌后重试。" />
-                )
-              ) : null}
             </section>
           ) : busyAction == null ? (
             <div className="model-picker-placeholder">
               <span className="settings-step">02</span>
               <strong>模型会显示在这里</strong>
-              <p>已保存的模型在打开设置时自动恢复；拉取模型可从接口刷新最新列表。</p>
+              <p>拉取模型后，可以启用你需要的模型。</p>
             </div>
           ) : null}
 
           <TosStagingSettings client={tosClient} />
-          <AppUpdateSettings />
+          <CanvasMcpSettings />
         </div>
+        ) : settingsSection === "general" ? (
+          <GeneralSettingsPanel />
+        ) : settingsSection === "notifications" ? (
+          <NotificationSettingsPanel />
+        ) : settingsSection === "canvas" ? (
+          <CanvasSettingsPanel />
+        ) : settingsSection === "agent" ? (
+          <AgentSettingsPanel />
+        ) : settingsSection === "plugins" ? (
+          <PluginExtensionsSettings />
+        ) : settingsSection === "computer" ? (
+          <ComputerUseSettingsPanel
+            browserView={computerSubView === "browser"}
+            onBrowserViewChange={(open) => setComputerSubView(open ? "browser" : "overview")}
+          />
+        ) : (
+          <AboutSettingsPanel />
+        )}
       </section>
     </div>,
     document.body,

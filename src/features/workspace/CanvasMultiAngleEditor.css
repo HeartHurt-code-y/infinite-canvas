@@ -1,0 +1,309 @@
+.canvas-angle-editor {
+  --angle-muted: #999;
+  --angle-line: #929ba3;
+  --angle-brand: var(--nt-text-brand, #08b8dc);
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: var(--z-node-menu, 300);
+  box-sizing: border-box;
+  width: min(600px, calc(100vw - 16px));
+  max-height: calc(100dvh - 124px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 8px 8px;
+  border: 1px solid #343434;
+  border-radius: 12px;
+  background: #262626;
+  color: #f7f7f7;
+  box-shadow: 0 8px 28px #0002;
+  transform: translate3d(max(8px, calc(50vw - 300px)), max(52px, calc(50vh - 193px)), 0);
+}
+
+.canvas-angle-editor:focus { outline: none; }
+.canvas-angle-editor button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.canvas-angle-editor button:disabled { opacity: .5; cursor: default; }
+.canvas-angle-editor :is(button, input, textarea, .canvas-angle-scene):focus-visible {
+  outline: 2px solid var(--angle-brand);
+  outline-offset: 2px;
+}
+.canvas-angle-editor > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 24px;
+  padding: 0 8px;
+  flex: none;
+}
+.canvas-angle-editor h2 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+.canvas-angle-editor > header button { width: 24px; height: 24px; color: var(--angle-muted); border-radius: 8px; }
+.canvas-angle-editor > header button:hover:not(:disabled) { color: #f7f7f7; background: #ffffff0d; }
+
+.canvas-angle-presets {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  overflow-x: auto;
+  flex: none;
+  scrollbar-width: thin;
+}
+.canvas-angle-presets button {
+  flex: none;
+  height: 28px;
+  padding: 4px 12px;
+  border: 1px solid #363636;
+  border-radius: 6px;
+  color: var(--angle-muted);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.canvas-angle-presets button:hover:not(:disabled) { color: #f7f7f7; background: #ffffff0f; }
+.canvas-angle-presets button[aria-pressed="true"] { color: #f7f7f7; background: #ffffff26; font-weight: 500; }
+.canvas-angle-presets button:focus-visible { outline-offset: -2px; }
+
+.canvas-angle-body { display: flex; gap: 8px; padding-left: 8px; min-height: 240px; flex: none; }
+.canvas-angle-controls { flex: 1; min-width: 0; }
+.canvas-angle-scene {
+  position: relative;
+  flex: none;
+  width: 240px;
+  height: 240px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #363636;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.canvas-angle-scene.is-dragging { cursor: grabbing; }
+.canvas-angle-scene[aria-disabled="true"] { cursor: default; }
+.canvas-angle-loading { display: grid; place-items: center; color: var(--angle-muted); font-size: 12px; cursor: default; }
+
+.canvas-angle-globe {
+  position: absolute;
+  inset: 45px;
+  pointer-events: none;
+  transform-style: preserve-3d;
+}
+.canvas-angle-grid { position: absolute; inset: 0; transform-style: preserve-3d; }
+.canvas-angle-grid__meridian, .canvas-angle-grid__parallel {
+  position: absolute;
+  border: 1px solid #ffffff26;
+  border-radius: 50%;
+}
+.canvas-angle-grid__meridian { inset: 0; }
+.canvas-angle-grid__parallel { top: 50%; left: 50%; }
+.canvas-angle-grid__axis, .canvas-angle-grid__level { position: absolute; background: #ffffff14; }
+.canvas-angle-grid__axis { top: 0; bottom: 0; left: 50%; width: 1px; }
+.canvas-angle-grid__level { left: 50%; height: 1px; transform: translate(-50%, -.5px); }
+
+.canvas-angle-reference, .canvas-angle-camera-orbit {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  pointer-events: none;
+  transform-style: preserve-3d;
+}
+.canvas-angle-reference { z-index: 2; }
+.canvas-angle-reference__cube {
+  position: absolute;
+  inset: -24px auto auto -24px;
+  width: 48px;
+  height: 48px;
+  transform-style: preserve-3d;
+}
+.canvas-angle-reference__cube > div {
+  position: absolute;
+  inset: 0;
+  border: 1px solid #ffffff24;
+  border-radius: 5px;
+  background: #292929;
+  backface-visibility: hidden;
+}
+.canvas-angle-reference__cube .canvas-angle-reference__front { transform: translateZ(24px); background: #333; }
+.canvas-angle-reference__front img { width: 100%; height: 100%; display: block; border-radius: 4px; object-fit: cover; }
+.canvas-angle-reference__back { transform: rotateY(180deg) translateZ(24px); }
+.canvas-angle-reference__left { transform: rotateY(-90deg) translateZ(24px); }
+.canvas-angle-reference__right { transform: rotateY(90deg) translateZ(24px); }
+.canvas-angle-reference__top { transform: rotateX(90deg) translateZ(24px); }
+.canvas-angle-reference__bottom { transform: rotateX(-90deg) translateZ(24px); }
+
+.canvas-angle-camera { position: absolute; transform: translateZ(75px); transform-style: preserve-3d; }
+.canvas-angle-camera > div {
+  position: absolute;
+  width: 24px;
+  height: 18px;
+  border: 1px solid #ffffff33;
+  border-radius: 4px;
+  background: #252525;
+  backface-visibility: hidden;
+}
+.canvas-angle-camera .canvas-angle-camera__front {
+  transform: translate(-50%, -50%) translateZ(-8px) rotateY(180deg);
+  background: #1a1a1a;
+}
+.canvas-angle-camera__front i, .canvas-angle-camera__front b, .canvas-angle-camera__top i {
+  position: absolute;
+  border-radius: 50%;
+}
+.canvas-angle-camera__front i {
+  top: 50%;
+  left: 50%;
+  width: 14px;
+  height: 14px;
+  transform: translate(-50%, -50%);
+  border: 2px solid #858585;
+  box-shadow: inset 0 0 0 1px #bababa;
+  background: #0a0a0a;
+}
+.canvas-angle-camera__front b { top: 2px; right: 2px; width: 3px; height: 3px; background: #ff4444; }
+.canvas-angle-camera__back { transform: translate(-50%, -50%) translateZ(8px); }
+.canvas-angle-camera__screen {
+  position: absolute;
+  inset: 2px;
+  border: 1px solid #292929;
+  border-radius: 2px;
+  background: #0f0f14;
+  overflow: hidden;
+}
+.canvas-angle-camera__screen img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.canvas-angle-camera .canvas-angle-camera__top, .canvas-angle-camera .canvas-angle-camera__bottom { height: 16px; background: #1f1f1f; }
+.canvas-angle-camera__top { transform: translate(-50%, -50%) rotateX(90deg) translateZ(9px); }
+.canvas-angle-camera__bottom { transform: translate(-50%, -50%) rotateX(-90deg) translateZ(9px); }
+.canvas-angle-camera__top i { width: 5px; height: 5px; right: 3px; top: 3px; background: #444; border: 1px solid #555; }
+.canvas-angle-camera .canvas-angle-camera__left, .canvas-angle-camera .canvas-angle-camera__right { width: 16px; background: #1c1c1c; }
+.canvas-angle-camera__left { transform: translate(-50%, -50%) rotateY(-90deg) translateZ(12px); }
+.canvas-angle-camera__right { transform: translate(-50%, -50%) rotateY(90deg) translateZ(12px); }
+.canvas-angle-camera .canvas-angle-camera__mount {
+  width: 10px;
+  height: 6px;
+  transform: translate(-50%, -15px) translateZ(2px);
+  border-radius: 4px 4px 0 0;
+  background: #1a1a1a;
+  backface-visibility: visible;
+}
+.canvas-angle-camera__mount i { position: absolute; inset: 1px 1px auto; height: 2px; border-radius: 2px; background: #0a0a0a; }
+.canvas-angle-camera__ray, .canvas-angle-camera__guide {
+  position: absolute;
+  width: 2px;
+  height: 69px;
+  background: #ffffff99;
+  transform-origin: top;
+  transform: translateX(-50%) translateZ(-8px) rotateX(-90deg);
+}
+.canvas-angle-camera__guide { width: 1px; background: #d9a74b9c; }
+.canvas-angle-camera__guide.is-left { transform: translateX(-50%) translateZ(-8px) rotateZ(-18deg) rotateX(-83deg); }
+.canvas-angle-camera__guide.is-right { transform: translateX(-50%) translateZ(-8px) rotateZ(18deg) rotateX(-83deg); }
+
+.canvas-angle-editor .canvas-angle-direction {
+  position: absolute;
+  z-index: 4;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--angle-muted);
+}
+.canvas-angle-editor .canvas-angle-direction:hover:not(:disabled) { background: #ffffff0d; color: #f7f7f7; }
+.canvas-angle-direction.is-up { top: 8px; left: calc(50% - 16px); }
+.canvas-angle-direction.is-down { bottom: 8px; left: calc(50% - 16px); }
+.canvas-angle-direction.is-left { top: calc(50% - 16px); left: 8px; }
+.canvas-angle-direction.is-right { top: calc(50% - 16px); right: 8px; }
+.canvas-angle-direction.is-up svg { rotate: 180deg; }
+.canvas-angle-direction.is-left svg { rotate: 90deg; }
+.canvas-angle-direction.is-right svg { rotate: -90deg; }
+
+.canvas-angle-sliders { display: grid; gap: 8px; }
+.canvas-angle-slider { display: flex; align-items: center; gap: 16px; height: 32px; padding: 0 8px; }
+.canvas-angle-slider > span { flex: 0 0 60px; font-size: 13px; color: var(--angle-muted); white-space: nowrap; }
+.canvas-angle-slider input {
+  appearance: none;
+  flex: 1;
+  min-width: 24px;
+  height: 4px;
+  margin: 0;
+  border-radius: 999px;
+  cursor: pointer;
+  background: linear-gradient(to right,
+    var(--angle-line) 0% var(--angle-fill-start),
+    var(--angle-brand) var(--angle-fill-start) var(--angle-fill-end),
+    var(--angle-line) var(--angle-fill-end) 100%);
+}
+.canvas-angle-slider input::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px #0003;
+}
+.canvas-angle-slider input::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: #fff; }
+.canvas-angle-slider input:disabled { opacity: .5; cursor: default; }
+.canvas-angle-slider output { flex: 0 0 36px; color: #f7f7f7; font-size: 13px; text-align: right; white-space: nowrap; }
+
+.canvas-angle-prompt { display: grid; gap: 8px; margin-top: 8px; padding: 0 8px; }
+.canvas-angle-prompt__switch { display: flex; align-items: center; gap: 4px; height: 32px; color: var(--angle-muted); font-size: 13px; }
+.canvas-angle-prompt__switch button {
+  justify-content: start;
+  width: 25px;
+  height: 14px;
+  border-radius: 11px;
+  background: #ffffff40;
+  padding: 2px;
+}
+.canvas-angle-prompt__switch i { width: 10px; height: 10px; border-radius: 50%; background: #202020; transition: transform 120ms ease; }
+.canvas-angle-prompt__switch button[aria-checked="true"] { background: #f7f7f7; }
+.canvas-angle-prompt__switch button[aria-checked="true"] i { transform: translateX(11px); }
+.canvas-angle-prompt__box { border: 1px solid #444; border-radius: 8px; padding: 8px 12px; background: #303030; }
+.canvas-angle-prompt textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 62px;
+  resize: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 20.8px;
+}
+.canvas-angle-prompt textarea::placeholder { color: var(--angle-muted); }
+
+.canvas-angle-editor > footer { display: flex; align-items: center; gap: 12px; height: 36px; padding: 4px 8px 0; flex: none; }
+.canvas-angle-editor .canvas-angle-reset { gap: 4px; color: var(--angle-muted); font-size: 13px; height: 32px; padding: 6px 12px; border-radius: 8px; }
+.canvas-angle-editor .canvas-angle-reset:hover:not(:disabled) { color: #f7f7f7; background: #ffffff0d; }
+.canvas-angle-cost { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; color: var(--angle-muted); font-size: 12px; }
+.canvas-angle-editor .canvas-angle-submit { width: 32px; height: 32px; flex: none; border-radius: 8px; background: #fff; color: #171717; }
+.canvas-angle-editor .canvas-angle-submit:hover:not(:disabled) { filter: brightness(.92); }
+.canvas-angle-error { margin: 0; padding: 0 8px; font-size: 12px; line-height: 18px; color: #ffb7ad; }
+.canvas-angle-spinner { width: 14px; height: 14px; border: 2px solid #999; border-top-color: #171717; border-radius: 50%; animation: canvas-angle-spin 800ms linear infinite; }
+
+@keyframes canvas-angle-spin { to { transform: rotate(360deg); } }
+@media (max-width: 562px) {
+  .canvas-angle-body { flex-direction: column; padding: 0 8px; }
+  .canvas-angle-scene { align-self: center; max-width: 100%; }
+  .canvas-angle-globe { inset: calc(50% - 75px) auto auto calc(50% - 75px); width: 150px; height: 150px; }
+  .canvas-angle-presets { gap: 4px; }
+  .canvas-angle-presets button { padding-inline: 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .canvas-angle-prompt__switch i { transition: none; }
+  .canvas-angle-spinner { animation: none; }
+}

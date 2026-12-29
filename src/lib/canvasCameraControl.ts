@@ -93,7 +93,7 @@ export function canvasCameraSummary(value: CanvasCameraControl | undefined): str
 }
 
 export function cameraControlImageUrl(item: CanvasCameraItem): string | undefined {
-  return item.image ? `${import.meta.env.BASE_URL}camera-control/${item.image}` : undefined;
+  return item.image ? `/camera-control/${item.image}` : undefined;
 }
 
 export function cameraControlLocked(config: { readonly panoramaEnabled?: boolean; readonly imagePreset?: { readonly scene: string } | undefined }): boolean {

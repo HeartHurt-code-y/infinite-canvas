@@ -1,8 +1,10 @@
+import { canUseVideoSearch, supportsVideoMaterialVerification, videoSearchCapability, videoVerificationLibraries, videoVerificationProvider } from "../../lib/videoAdvancedSettings";
 import { ImageLightbox } from "../../components/ImageLightbox";
 import { copyTextToClipboard } from "../../lib/clipboard";
 import { CanvasSelect } from "../../components/CanvasSelect";
-import { Navigation, Workflow } from "lucide-react";
-import { applyImageNodeResult, imageNodePreview, imageResultFromOutput, restoreImageNodeGeneration } from "./imageNodeResults";
+import { containCanvasGroupMembers } from "../canvas/canvasGroups";
+import { Copy, Download, LibraryBig, Navigation } from "lucide-react";
+import { applyImageNodeResult, imageLayerInfo, imageNodePreview, imageResultFromOutput, restoreImageNodeGeneration } from "./imageNodeResults";
 import { CanvasContentNode, type NodeEditingProps } from "./CanvasContentNode";
 import { usePromptAttachmentCount, usePromptSummary } from "./useNodePromptSummary";
 import { Icon } from "../../components/Icon";
@@ -12,79 +14,135 @@ import {
   useEscapeHandler,
 } from "../../components/escapeArbiter";
 import { AppUpdateBanner } from "./AppUpdateBanner";
-import { CanvasBottomDock, CanvasChromeControls } from "./CanvasChromeControls";
-import { CanvasAllFeaturesDialog } from "./CanvasAllFeaturesDialog";
-import type { ListFeatureAssets } from "./CanvasFeatureAssetPicker";
+import { CanvasChromeControls } from "./CanvasChromeControls";
+import { CANVAS_ADD_NODE_DRAWER_ID, CanvasAddNodeDrawer } from "./CanvasAddNodeDrawer";
+import { CanvasEmptyHome, CanvasMainRail, type CanvasMainHoverTool, type CanvasMainTool } from "./CanvasMainRail";
+import { createSidebarTrajectoryTracker, SIDEBAR_HOVER_SWITCH_DELAY_MS } from "./canvasRailHover";
+import { CanvasCreationSquare } from "./CanvasCreationSquare";
+import type { SquareCharacterEditor, SquareItem } from "./creationSquareCatalog";
+import type { SquareGuidanceKind } from "./creationSquareGuidance";
+import { CanvasExportSettings } from "./CanvasExportSettings";
+import { CanvasTabs, type CanvasTabsProps } from "./CanvasTabs";
+import type { CanvasToolMode } from "./CanvasPointerTool";
+import { CANVAS_ALL_FEATURES_ID, CanvasAllFeaturesDialog, readCanvasFeatureWidth } from "./CanvasAllFeaturesDialog";
+import { CanvasGroupPresets, type GroupPresetCapture } from "./CanvasGroupPresets";
+import { CanvasLayerComposition } from "./CanvasLayerComposition";
+import type { CanvasToolboxPreset } from "./canvasToolboxPresets";
+import type { ListFeatureAssets, VideoPromptLibrary } from "./CanvasFeatureAssetPicker";
 import { CanvasReferenceLibraryContext } from "./canvasReferenceLibrary";
 import { loadCanvasGenerationTasks } from "./canvasGenerationTasks";
 import { CanvasReferencePickingContext, useCanvasReferencePicking } from "./canvasReferencePicking";
 import { CanvasImageMarkingBar, CanvasImageMarkingContext, useCanvasImageMarking } from "./CanvasImageMarking";
+import { addImageMarkReferences } from "./imageMarkGeneration";
 import "./CanvasReferencePicking.css";
-import { CanvasTextImagePicker, CanvasTextReading, CanvasTextResource } from "./CanvasTextResource";
+import { CanvasTextImagePicker, CanvasTextReading, CanvasTextResource, canvasTextBackground } from "./CanvasTextResource";
+import { CanvasImageToolbar } from "./CanvasImageToolbar";
+import { CanvasPanoramaPreview } from "./CanvasPanoramaPreview";
+import { CanvasPanoramaSourceDialog, type CanvasPanoramaSource } from "./CanvasPanoramaSourceDialog";
 import { ErrorAlert } from "../../components/ErrorAlert";
-import { canvasFeatureMediaType, type CanvasFeatureAction, type CanvasFeatureTarget, type CanvasInlineFeatureRequest } from "./canvasFeatureCatalog";
-import { CanvasFeatureMediaEditor, type CanvasFeatureMediaSession } from "./CanvasFeatureMediaEditor";
-import type { VideoOpeningDraft } from "./CanvasVideoOpeningEditor";
-import { canPromoteSeedanceDraft, seedanceDraftPromotionProblem } from "../../lib/seedanceDraft";
+import { canvasFeatureMediaType, VIDEO_ELEMENT_REPLACE_ACTION, VIDEO_PROMPT_REVERSE_ACTION, type CanvasFeatureAction, type CanvasFeatureTarget, type CanvasFeatureUtility, type CanvasInlineFeatureRequest } from "./canvasFeatureCatalog";
+import { IMAGE_PROMPT_REVERSE_INSTRUCTION, IMAGE_PROMPT_REVERSE_TITLE, imagePromptReverseModel } from "./canvasImagePromptReverse";
+import { VIDEO_PROMPT_REVERSE_INSTRUCTION, VIDEO_PROMPT_REVERSE_TITLE, type VideoPromptReverseSetup } from "./canvasVideoPromptReverse";
+import { CanvasVideoPromptReverseDialog } from "./CanvasVideoPromptReverseDialog";
+import type { CanvasFeatureMediaSession } from "./CanvasFeatureMediaEditor";
+import { CanvasVideoOpeningContext } from "./CanvasVideoOpeningContext";
+import { CanvasVideoElementReplaceContext, CanvasVideoReversePromptContext } from "./CanvasVideoResultActions";
+import { CanvasVideoSwitchNode } from "./CanvasVideoSwitchNode";
+import { videoSwitchDirection, videoSwitchDurationIssue, videoSwitchModels, videoSwitchSourceParameters, VIDEO_SWITCH_MODES, VIDEO_SWITCH_SIZE } from "./videoSwitch";
+import type { StartElementEdit } from "./imageElementEdit";
+import { canPromoteSeedanceDraft, seedanceDraftPromotionProblem, type SeedanceDraftFinalResolution } from "../../lib/seedanceDraft";
 import { CanvasAtlasToolDialog, type CanvasAtlasToolOptions, type CanvasAtlasToolSession } from "./CanvasAtlasToolDialog";
 import { invokeDesktop } from "../../lib/ipc";
+import { ARK_ADAPTER_ID, DOUBAO_TTS_REQUEST_PROFILE, isSpokenAudioSchema, MEDIAKIT_ADAPTER_ID, speechRequestProfile } from "../../lib/providerAdapters";
 import * as v from "valibot";
-import { canvasImagePreset, selectCanvasImagePreset } from "../../lib/canvasImagePresets";
-import { editableCanvasCameraControl } from "../../lib/canvasCameraControl";
+import { canvasImagePreset, canvasImageParameterPreset, canvasStoryboardPreset, selectCanvasImagePreset, storyboardImageParameterValues, storyboardPresetInputIssue, storyboardPromptInput } from "../../lib/canvasImagePresets";
+import type { MultiAngleRequest, StartMultiAngle } from "./CanvasMultiAngleEditor";
+import type { RelightRequest, StartRelight } from "./CanvasRelightEditor";
+import { imageRelightFromHistory, relightReferenceInput } from "../../lib/imageRelight";
+import { multiAngleSettingsFromHistory } from "../../lib/multiAngle";
 import { CanvasChromeIcon } from "./CanvasChromeIcons";
-import { CanvasAssetDrawerHost } from "./CanvasAssetDrawerHost";
-import { CanvasCharacterStudio, type CharacterGenerationDraft } from "./CanvasCharacterStudio";
-import { CanvasTvDirector } from "./CanvasTvDirector";
+import { CanvasAssetDrawerHost, canvasDrawerOutput } from "./CanvasAssetDrawerHost";
+import { CanvasLocalFolders } from "./CanvasLocalFolders";
+import type { CanvasAssetDrawerSubView, CanvasAssetDrawerTab } from "./CanvasAssetDrawer";
+import {
+  listConnectedLocalFolders,
+  pickAndAttachLocalFolder,
+  type ConnectedLocalFolder,
+} from "../../lib/localFolders";
+import { ShareProductionAssetDialog, SharedProductionAssetPicker } from "../../components/SharedProductionAssetsDialog";
+import { sharedProductionAssetLabels, type SharedProductionAsset, type SharedProductionAssetDraft } from "../../lib/sharedProductionAssets";
+import { CanvasCharacterStudio, selectCharacterForCanvas, type CharacterCanvasSelection, type CharacterGenerationDraft, type CharacterImageModelChoice } from "./CanvasCharacterStudio";
+import { audioStudioModels } from "./audioStudio";
+import { CanvasTvDirector, type HomeDirectorLaunchRequest } from "./CanvasTvDirector";
+import type { HomeComposerSubmitPayload } from "../home/DesktopHomePluginCatalog";
 import { CanvasDirectorNode } from "./CanvasDirectorNode";
+import { CanvasShotBreakdownNode, CanvasShotBreakdownPicking } from "./CanvasShotBreakdown";
+import { CanvasShotBreakdownActionContext, CanvasShotBreakdownContext, useShotBreakdown } from "./useShotBreakdown";
+import { CanvasVideoDepthProvider } from "./CanvasVideoDepth";
+import { depthNodeDimensions } from "../../lib/videoDepth";
+import { BREAKDOWN_DIMENSIONS, SHOT_BREAKDOWN_SIZE } from "./shotBreakdown";
 import type { DirectorMediaCapture, DirectorMotionRequest } from "./CanvasDirectorEditor";
 import { DIRECTOR_NODE_SIZE, directorMotionRequest, directorSceneRequest, emptyDirectorScene, parseDirectorMotion, type DirectorScene } from "./directorScene";
 import { directorImagePrompt, mergeDirectorLayout, parseDirectorLayout, type DirectorImageRequest } from "./directorSceneImport";
-import { importDirectorMedia } from "./directorMedia";
+import { importCanvasMediaCaptures } from "./directorMedia";
+import { importVideoFramePreset, VIDEO_FRAME_PRESETS, type VideoFramePreset } from "./videoFramePresets";
+import imageUpscaleSample from "../../assets/image-node/upscale-sample.png";
 import { CanvasStoryboardAssets, StoryboardResizeHandle } from "./CanvasStoryboardAssets";
 import { StoryboardScriptDialog } from "./StoryboardScriptDialog";
 import { LibTVMediaIcon } from "./LibTVMediaIcon";
 import { readStoryboardLayout, storyboardFilmSource, storyboardProjectAssets,
   type StoryboardAsset, type StoryboardFilmSource, type StoryboardLayout } from "./storyboardProject";
-import { directorDraftKey, directorHdParameter, isDirectorMediaKind, type DirectorCanvasContext, type DirectorJob, type DirectorTurn } from "./tvDirector";
-import { characterPrompt, characterSourceFromAsset, characterVersionInfo, withCharacterSourcePaths, type CharacterMediaSource } from "./characterStudioModel";
-import type { BrandModelSelection } from "../../lib/brandModels";
+import {
+  describeDirectorRequest, describeDirectorTextModel, directorDraftKey, directorHdParameter, directorModelForDraft, directorNodeKey, isDirectorMediaKind,
+  type DirectorCanvasContext, type DirectorJob, type DirectorMediaModelOption, type DirectorRequestDetails,
+  type DirectorRunOptions, type DirectorRunPreview, type DirectorTurn,
+} from "./tvDirector";
+import { characterPresetUrl, characterPrompt, characterSourceFromAsset, characterVersionInfo, withCharacterSourcePaths, type CharacterMediaSource } from "./characterStudioModel";
 import { CanvasImageStyleMarket } from "./CanvasImageStyleMarket";
 import { VideoEffectTemplatePanel } from "./VideoEffectTemplatePanel";
 import { CanvasLibraryResourceCard } from "./CanvasLibraryResourceCard";
 import {
+  canvasLibraryResourceLabel,
   canvasLibraryResourcePreview,
+  canvasLibraryResourceTargets,
   generationWithLibraryResources,
   libraryResourceConnectionIssue,
   type CanvasLibraryKind,
   type CanvasLibraryResource,
 } from "./canvasLibraryResources";
-import { MAX_VIDEO_EFFECTS } from "../../lib/videoEffectTemplates";
-import type { CanvasAssetDrawerTab } from "./CanvasAssetDrawer";
+import { MAX_VIDEO_EFFECTS, rememberVideoEffect } from "../../lib/videoEffectTemplates";
+import type { CanvasNodeListAction } from "./CanvasNodeList";
 import { CanvasOnboardingGuide } from "./CanvasOnboardingGuide";
-import { readOnboardingSeen } from "./canvasOnboarding";
+import { CanvasManuscriptGuide, hasSeenManuscriptGuide, markManuscriptGuideSeen } from "./CanvasManuscriptGuide";
 import { CanvasZoomMenu } from "./CanvasZoomMenu";
 import { CanvasShortcutsDialog } from "./CanvasShortcutsDialog";
 import { canvasShortcutFor } from "./canvasShortcuts";
 import { CanvasContextMenu, type CanvasContextMenuItem } from "./CanvasContextMenu";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { longVideoClient, resolveLongVideoSettings, resolveLongVideoSegmentSeconds, LONG_VIDEO_RESULTS_REQUEST_EVENT, type LongVideoJob } from "../../lib/longVideo";
+import { filmGuidanceInstruction } from "../../lib/filmGuidance";
+import { selectClipSpeechRecognizer } from "./clipSubtitleRecognition";
 import { prepareVideoStoryboard } from "../../lib/videoStoryboard";
 import { prepareVideoPromptForMode, videoCameraPresetsMuted, videoPromptForMode, hasVideoCameraPreset, VIDEO_CAMERA_EFFECT_CONFLICT } from "../../lib/videoCameraPresets";
 import { useLongVideoJobs } from "./useLongVideoJobs";
-import { VideoClipTimeline } from "./VideoClipTimeline";
 import { clipRenderClient, clipJobActive, type ClipEdit, type ClipRenderJob, type StartClipRender, type ClipAgentModels, type ClipAgentModelOption, type ClipTimelineSettings } from "../../lib/videoClipEditing";
-import { canvasImageClient, IMAGE_REGION_EDIT_BINDING, resolveImageUpscaler } from "../../lib/canvasImage";
-import { planCanvasDerivedImage, stageCanvasRegionImages } from "./canvasDerivedImage";
+import { clipMixCanvas, clipMixCanvasBounds, clipMixGroupId } from "./clipMixCanvas";
+import { canvasImageClient, canvasImageParameterCapabilities, normalizeCanvasImageParameters, resolveImageUpscaler } from "../../lib/canvasImage";
+import { findCanvasLocalEditSource, planCanvasDerivedImage, stageCanvasRegionImages, stagePortraitRoleCrops, type CanvasLocalEditSource } from "./canvasDerivedImage";
+import { emotionEditPrompt, PORTRAIT_EMOTIONS, PORTRAIT_NODE_GAP, resolvePortraitEdit, type StartPortraitEmotion } from "./portraitEmotion";
 import type { StartImageRegionEdit } from "./CanvasImageRegionEditor";
 import {
   Background,
   BackgroundVariant,
   MiniMap,
+  NodeToolbar,
+  Position,
   ReactFlow,
   SelectionMode,
   type Connection,
   type EdgeChange,
   type NodeChange,
+  type NodeDimensionChange,
   type OnConnectEnd,
   type OnConnectStart,
   type OnNodeDrag,
@@ -127,14 +185,17 @@ import {
   isDesktopRuntime,
   loadProviderCatalog,
   pickLocalMediaFiles,
-  pickPromptMultimodalFiles,
   promptNodeClient,
+  textGenerationClient,
   translateCanvasTextClient,
   subscribeGenerationEvents,
+  subscribeProviderCatalogChanged,
   subscribeStagingEvents,
   toMediaSrc,
   tosStagingClient,
   localBase64AssetClient,
+  liblibHistoryClient,
+  liblibToolboxClient,
   LOCAL_ASSET_UNGROUPED_GROUP_ID,
   workspaceUiClient,
   type CloudAsset,
@@ -153,6 +214,7 @@ import {
   type LocalBase64AssetGroupRecord,
   type LocalBase64AssetRecord,
   type MediaReferenceTarget,
+  type PromptReferenceInput,
   type PromptOptimizationContextEntry,
   type PromptMultimodalInput,
   type PromptVisionImageInput,
@@ -162,10 +224,18 @@ import {
   type StagingJobRecord,
   type StartGenerationCommand,
   type TosStagingConfig,
+  getHighPerformanceCanvasEnabled,
+  subscribeHighPerformanceCanvas,
 } from "../../lib/backend";
-import { artifactFileName, resultDisplayName } from "./artifactNames";
-import { exportArtifactToDesktop } from "./desktopActions";
-import { canvasImageActionTarget, copyCanvasImage, downloadCanvasImage, duplicateCanvasImage } from "./canvasImageActions";
+import { artifactFileName, resultDisplayName, validateArtifactName } from "./artifactNames";
+import { downloadArtifactToDesktop, exportArtifactWithResult, exportAssetFilesToDesktop, exportCanvasGroupArchive } from "./desktopActions";
+import { canvasImageActionTarget, copyCanvasImage, downloadCanvasImage } from "./canvasImageActions";
+import {
+  exportSuccessToastMessage,
+  IMAGE_EXPORT_FORMATS,
+  VIDEO_GIF_PRESETS,
+  type MediaExportSelection,
+} from "../../lib/mediaExport";
 import {
   registerArtifactNameSync,
   publishArtifactNameChange,
@@ -175,27 +245,54 @@ import {
 import { exportArtifactDeliveryToDesktop } from "./artifactDelivery";
 import type { VideoPreparationSource } from "./VideoPreparationDialog";
 import { CanvasVideoFrameCropContext, type VideoFrameCropSession } from "./CanvasVideoFrameCrop";
+import { CanvasVideoSegmentTrim, CanvasVideoSegmentTrimContext, type VideoSegmentTrimSession } from "./CanvasVideoSegmentTrim";
+import { CanvasVideoContinuationContext, type VideoContinuationSession } from "./CanvasVideoContinuation";
+import { CONTINUATION_SOURCE_CHANGED, CONTINUATION_SOURCE_MISSING, continuationMaterials, continuationModelCatalog, continuationRangeValid,
+  prepareContinuationClip, type VideoContinuationDraft } from "../../lib/videoContinuation";
+import { CanvasVideoFrameCaptureContext, useCanvasVideoFrameCapture } from "./CanvasVideoFrameCapture";
+import type { VideoFrameKind } from "./canvasVideoFrames";
+import { CanvasSubtitleEraseActionsContext, CanvasVideoSubtitleEraseContext, type VideoSubtitleEraseSession } from "./canvasSubtitleEraseContext";
+import { subtitleEraseLabel, type SubtitleEraseMode } from "../../lib/subtitleErase";
+import { DEFAULT_VIDEO_UPSCALE, videoUpscaleAdapter, videoUpscaleName } from "../../lib/videoUpscale";
+import { CanvasVideoUpscaleActionContext } from "./canvasVideoUpscaleContext";
+import { CanvasVideoSeparationContext } from "./CanvasVideoSeparationMenu";
+import { useAvSeparation } from "./useAvSeparation";
+import type { AvSeparationMode } from "../../lib/avSeparation";
+import { CanvasVideoRetakeContext } from "./CanvasVideoRetake";
+import { CanvasVideoSubjectEdit, CanvasVideoSubjectEditContext, type VideoSubjectEditSession } from "./CanvasVideoSubjectEdit";
+import { subjectEditModels, subjectMode, type VideoSubjectMode } from "../../lib/videoSubjectEdit";
+import { videoRetakeClient, retakeRangeDocuments, retakeRangeIssue, retakeSourceResolution, type VideoRetakeJob } from "../../lib/videoRetake";
+import { CanvasVideoMattingActionContext, CanvasVideoMattingContext, type VideoMattingSession } from "./canvasVideoMattingContext";
 import {
   videoPreparationClient,
   type VideoPreparationJob,
   type VideoPreparationOutput,
 } from "../../lib/videoPreparation";
 import {
-  assetLibraryProviders,
-  providerSupportsAssetLibrary,
+  assetAccountProviderId,
   isDeletableCloudAssetGroupId,
-  resolveActiveAssetLibraryProvider,
+  qualifyAssetLibraryAccount,
+  resolveAssetLibraryAccount,
+  useAssetLibraryAccounts,
 } from "../../lib/assetLibrarySupport";
 import {
   generationParameters,
   isSeedance25VideoModel,
+  isWan30VideoModel,
+  isHappyWanVideoModel,
+  happyWanVideoParameters,
   modelParameterCapabilities,
+  parameterValueIssue,
   type ModelParameterCapability,
   type ModelParameterOption,
+  moyuKlingLongSkill,
   type ModelParameterValue,
 } from "../../lib/modelCapabilities";
-import { compileCanvasVideoMode } from "../../lib/canvasVideoMode";
-import { verifyGenerationMaterials } from "../../lib/generationMaterialVerification";
+import { canvasVideoModeRestriction, compileCanvasVideoMode, usesMixedReferenceOrder, veoRequiresEightSeconds, VEO_DURATION_RESTRICTION } from "../../lib/canvasVideoMode";
+import { modelOperationRestriction, videoModelCapabilities } from "../../lib/canvasModelCapabilities";
+import { PIXVERSE_PROFILE, pixverseRequestRestriction } from "../../lib/pixverse";
+import { isMoyuKling45DraftPromotion } from "../../lib/klingV4";
+import { isGenerationMaterialVerificationError, verifyGenerationMaterials } from "../../lib/generationMaterialVerification";
 import { perTaskVideoUrlConnection, perTaskVideoUrlIssue } from "../../lib/perTaskVideo";
 import type {
   PromptContentConnection,
@@ -206,10 +303,9 @@ import type {
 import {
   cleanGeneratedPrompt,
   createPromptContentModule,
+  createPromptContentEditorSession,
   promptContentDocumentMapsEqual,
 } from "../../lib/promptContent";
-import { parseCinematicDialogueResponse } from "./cinematicDialogueResponse";
-import type { CinematicDialogueGuard } from "./cinematicDialogueValidator";
 import {
   useCanvas,
   useCanvasCommands,
@@ -226,12 +322,14 @@ import {
   type CanvasNodesById,
   type CanvasNodesByType,
   type CanvasReadModel,
+  type CanvasReferenceRemovalReconciler,
   type CanvasStoreNodeChange,
 } from "../canvas/canvasStore";
 import {
   useCanvasDocumentPersistence,
   type CanvasSessionServices,
 } from "../canvas/useCanvasDocumentPersistence";
+import { useActiveCanvasEditor } from "./useCanvasMcpEditor";
 import { useDeferredSessionState } from "./useDeferredSessionState";
 import { buildInputOrderByEdge } from "../canvas/connectionIndex";
 import {
@@ -243,15 +341,20 @@ import {
   type ResolvedCanvasInputs,
 } from "./canvasInputs";
 
-import { CanvasFlowEdgeView, CanvasFlowNodeView } from "./CanvasFlowViews";
-import { ConnectionQuickAddMenu, type QuickAddSearchNode } from "./ConnectionQuickAddMenu";
+import { CanvasFlowEdgeView, CanvasFlowNodeView, CanvasFlowViewportScale } from "./CanvasFlowViews";
+import { ConnectionQuickAddMenu } from "./ConnectionQuickAddMenu";
+import { CanvasHistoryPicker, type CanvasHistorySelection } from "./CanvasHistoryPicker";
+import { registerBoxMediaReceiver } from "../threeBox/boxCanvasBridge";
+import { receiveCreateToolCanvasResults, type CreateToolCanvasResult } from "../../lib/createToolCanvasBridge";
+import { pickCanvasUploadFiles, isCanvasUploadText, readCanvasUploadText } from "./canvasResourceUpload";
 import {
   CANVAS_QUICK_ADD_CHOICES,
-  EMPTY_CANVAS_SHORTCUTS,
   quickAddNodeDimensions,
   type CanvasQuickAddKind,
 } from "./canvasQuickAddCatalog";
-import { AssetPanel } from "./AssetPanelViews";
+import { AssetPanel, type AssetPanelKind } from "./AssetPanelViews";
+import { CanvasAssetLibrary } from "./CanvasAssetLibrary";
+import type { LibraryItem } from "./CanvasAssetCollectionViews";
 import {
   AssetGroupCreateDialog,
   AssetSourceDialog,
@@ -260,9 +363,16 @@ import {
   ProviderSettingsDialog,
   RealPersonAssetDialog,
 } from "./deferredDialogs";
-import { preloadHistoryDialog, preloadProviderSettingsDialog } from "./deferredDialogLoaders";
-import { copyTextToDesktopClipboard, saveMarkdownDocumentToDesktop } from "./desktopActions";
-import { CanvasDocumentSkillNode, CanvasPromptNode } from "./DocumentNodeViews";
+import { preloadProviderSettingsDialog } from "./deferredDialogLoaders";
+import type { GlobalSettingsSection } from "../settings/ProviderSettingsDialog";
+import { CanvasModelManagementContext } from "./canvasModelManagement";
+import { copyTextToDesktopClipboard, saveManuscriptArchiveToDesktop, saveTextDocumentToDesktop } from "./desktopActions";
+import { CanvasScreenplayEditor, CanvasScreenplayManuscript } from "./CanvasScreenplayManuscript";
+import {
+  MANUSCRIPT_HEIGHT, MANUSCRIPT_WIDTH, manuscriptArchive, manuscriptTitle, parseManuscriptRewrite, screenplayManuscript,
+  type ManuscriptAction, type ManuscriptRewrite,
+} from "./screenplayManuscript";
+import { CanvasPromptNode } from "./DocumentNodeViews";
 import {
   IMAGE_TO_PROMPT_NODE_PROMPT,
   TEXT_TO_MUSIC_PROMPT,
@@ -275,20 +385,26 @@ import {
   type CanvasTextGeneratorModelOption,
 } from "./CanvasTextGeneratorPanel";
 import { CanvasTextTryActions } from "./CanvasTextTryActions";
+import { CanvasTextReferences } from "./CanvasTextReferences";
 import {
+  CanvasLegacyScriptResult,
   CanvasScriptTryActions,
   ScriptReferenceToolbar,
+  ScriptTargetDuration,
   scriptModelOptions,
 } from "./CanvasScriptGenerator";
 import {
   emptyScriptGenerator,
   emptyScriptShot,
+  scriptMediaPrompt,
   matchingScriptAssets,
   parseScriptComposition,
   parseScriptGeneration,
   replaceScriptTable,
+  scriptCsv,
   scriptDocument,
   scriptSourceSignature,
+  validScriptTargetSeconds,
   type ScriptBatchFrame,
   type ScriptBatchItem,
   type ScriptBatchRun,
@@ -304,12 +420,15 @@ import {
   CanvasResultNode,
 } from "./MediaNodeViews";
 import { CanvasAudioNode } from "./CanvasAudioNode";
+import { ATLAS_SEED_AUDIO_PROFILE, audioStudioParameters, audioStudioSelection, ELEVEN_SPEECH_PROFILE } from "./audioStudio";
 import { VideoClipNode } from "./VideoClipNode";
-import { AssetGroupFrame, CanvasMarqueeSelectionReader } from "./AssetGroupFrame";
+import { AssetGroupFrame, CanvasMarqueeSelectionReader, CanvasSelectionGroupControls } from "./AssetGroupFrame";
 import { classifyExternalMediaPaths, nativeDropClientPoint } from "./canvasExternalMediaDrop";
 import {
   captureCanvasNodes,
   pasteCanvasNodes,
+  readStoredCanvasClipboard,
+  storeCanvasClipboard,
   type CanvasNodeClipboard,
 } from "./canvasNodeClipboard";
 import {
@@ -335,8 +454,8 @@ import { prepareGreenScreenGeneration } from "../../lib/greenScreen";
 import { greenScreenPreparationOutputs, greenScreenNodeSignature } from "./greenScreenPreparation";
 import { prefetchLocalAssetMedia, resetLocalAssetMediaRegistry } from "./localAssetMedia";
 import { prepareWhiteModelGeneration } from "../../lib/whiteModelControl";
-import { preferredPanoramaParameters, preparePanoramaGeneration } from "../../lib/panorama";
-import { appendVideoLocalEditPrompt, resolveVideoEditFrameTarget } from "../../lib/videoLocalEdit";
+import { isPanoramaRequest, preferredPanoramaParameters, preparePanoramaGeneration } from "../../lib/panorama";
+import { appendVideoLocalEditPrompt, prepareCanvasMediaSource, resolveVideoEditFrameTarget } from "../../lib/videoLocalEdit";
 import { sameMediaReferenceTarget } from "../../lib/promptReferenceTarget";
 import type {
   VideoLocalEditFrameResolution,
@@ -363,8 +482,8 @@ import type {
   GenerationMediaInput,
   ImageNodeConfig,
   MentionCandidate,
+  NodeModelSelection,
   NodeModelSelections,
-  OutputLayerInfo,
   OutputNodeData,
   PromptNodeConfig,
   RetryInfo,
@@ -383,11 +502,12 @@ import {
 } from "./unavailableAssetRepair";
 import {
   ASSETS,
-  ASSET_KIND_LABELS,
   ASSET_NODE_HEIGHT,
   ASSET_NODE_WIDTH,
   ASSET_PAGE_SIZE,
   CANVAS_CONNECTION_RADIUS,
+  CANVAS_SNAP_GRID,
+  DEFAULT_CANVAS_ASSET_TAGS,
   DEFAULT_NODE_MODEL_SELECTIONS,
   DEFAULT_ZOOM,
   DEMO_PROVIDER_CATALOG,
@@ -400,10 +520,6 @@ import {
   MIN_ZOOM,
   RESULT_NODE_HEIGHT,
   RESULT_NODE_WIDTH,
-  resolvePromptOptimizationMode,
-  SCREENPLAY_NODE_COARSE_HEIGHT,
-  SCREENPLAY_NODE_HEIGHT,
-  SCREENPLAY_NODE_WIDTH,
   SCRIPT_GENERATOR_NODE_SIZE,
   UPLOAD_ABANDONED_MS,
   UPLOAD_POLL_INTERVAL_MS,
@@ -420,11 +536,12 @@ import {
   createPromptNodeConfig,
   createScreenplayNodeConfig,
   createVideoNodeConfig,
-  documentSkillRoleLabel,
   fileNameFromPath,
   firstTextModelSelection,
+  pausedCanvasModelName,
   formatTaskRawResponse,
   genNodeDimensions,
+  imageDraftDimensions,
   genNodeKey,
   generationInputMentionCandidate,
   getNodeDescriptor,
@@ -438,6 +555,7 @@ import {
   isTerminalTaskStatus,
   isTextGenerationModel,
   isImageGenerationModel,
+  allowsConcurrentNodeGeneration,
   localAssetToItem,
   localPathFileName,
   markdownDocumentExportName,
@@ -464,14 +582,12 @@ import {
   promptMessageId,
   readActiveAssetProviderId,
   readAssetLibrarySource,
+  reconcileNodeModelSelection,
   reconcileNodeModelSelections,
   resolveGenerationSelection,
   resolvePendingDocumentNodeConfig,
   resolvePendingGenerationNodeConfig,
-  screenplayMessageId,
-  screenplayMaterialId,
   screenplayNodeKey,
-  usesCoarsePointer,
   videoClipNodeKey,
   videoClipNodeName,
   VIDEO_CLIP_NODE_HEIGHT,
@@ -491,6 +607,9 @@ import {
 
 const CANVAS_FLOW_NODE_TYPES = { canvas: CanvasFlowNodeView };
 const EMPTY_CANVAS_FLOW_NODES: CanvasFlowNode[] = [];
+const CanvasToolboxDialog = lazy(() => import("./CanvasToolboxDialog").then(module => ({ default: module.CanvasToolboxDialog })));
+const CanvasFeatureMediaEditor = lazy(() => import("./CanvasFeatureMediaEditor").then(module => ({ default: module.CanvasFeatureMediaEditor })));
+const VideoClipTimeline = lazy(() => import("./VideoClipTimeline").then(module => ({ default: module.VideoClipTimeline })));
 const VideoLocalEditDialog = lazy(() =>
   import("./VideoLocalEditDialog").then((module) => ({ default: module.VideoLocalEditDialog })),
 );
@@ -641,7 +760,7 @@ interface CanvasNodeLayoutFields {
   readonly x: number;
   readonly y: number;
   readonly measured?: { readonly width: number; readonly height: number };
-  readonly assetGroupId?: string;
+  readonly parentId?: string;
 }
 
 /**
@@ -661,7 +780,7 @@ function canvasNodeLayoutToken(
     node.measured?.height ?? "",
     selected ? 1 : 0,
     node.groupId ?? "",
-    node.assetGroupId ?? "",
+    node.parentId ?? "",
     extra,
   ].join("\u0001");
 }
@@ -722,7 +841,7 @@ function mediaInputsToken(inputs: readonly ConnectedAssetInput[]): string {
   return inputs
     .map(
       (input) =>
-        `${input.key}\u0002${input.name}\u0002${input.previewUrl ?? ""}\u0002${input.edgeId}`,
+        `${input.key}\u0002${input.name}\u0002${input.previewUrl ?? ""}\u0002${input.edgeId}\u0002${JSON.stringify(input.target)}`,
     )
     .join("\u0003");
 }
@@ -764,7 +883,7 @@ function videoClipInputsFor(state: CanvasReadModel, key: string): readonly Video
         : "video",
     edgeId: input.edgeId,
     previewUrl: input.previewUrl ?? null,
-    ...(input.target ? { target: input.target } : {}),
+    ...(input.target ? { target: { ...input.target, canvasNodeKey: input.key } } : {}),
   }));
   const texts: VideoClipInput[] = resolved.texts.map((input) => ({
     key: input.key,
@@ -814,6 +933,30 @@ function generationPreviewToken(output: OutputNodeData | null): string {
   return output == null
     ? ""
     : `${output.key}\u0002${output.finalPath ?? ""}\u0002${output.previewSrc ?? ""}`;
+}
+
+const emptyMediaHistory: readonly OutputNodeData[] = [];
+const mediaHistoryIndex = new WeakMap<readonly OutputNodeData[], ReadonlyMap<string, readonly OutputNodeData[]>>();
+function mediaHistoryFor(state: CanvasReadModel, key: string): readonly OutputNodeData[] {
+  const kind = state.nodeByKey.gen.get(key)?.kind;
+  if (kind !== "video" && kind !== "audio") return emptyMediaHistory;
+  let index = mediaHistoryIndex.get(state.nodes.output);
+  if (!index) {
+    const groups = new Map<string, OutputNodeData[]>();
+    for (const output of state.nodes.output) {
+      if ((output.mediaType !== "video" && output.mediaType !== "audio") || output.standalone || (!output.finalPath && !output.previewSrc)) continue;
+      const key = `${output.mediaType}:${output.sourceNodeId}`;
+      const group = groups.get(key);
+      if (group) group.push(output);
+      else groups.set(key, [output]);
+    }
+    index = groups;
+    mediaHistoryIndex.set(state.nodes.output, index);
+  }
+  return index.get(`${kind}:${key}`) ?? emptyMediaHistory;
+}
+function videoHistoryToken(outputs: readonly OutputNodeData[]): string {
+  return outputs.map(output => `${generationPreviewToken(output)}\u0002${output.name ?? ""}`).join("\u0003");
 }
 
 /** 某生成节点的 @ 候选：直连素材 + 随提示词继承的参考图。 */
@@ -890,7 +1033,7 @@ type AssetNodeCardSlotProps = Omit<
   "node" | "edgeCount" | "dragging"
 > & {
   readonly nodeKey: string;
-  readonly onReplaceLibraryResource: (key: string, kind: CanvasLibraryKind) => void;
+  readonly onReplaceLibraryResource: (key: string, resource: CanvasLibraryResource) => void;
 };
 const CanvasAssetNodeCardSlot = memo(function CanvasAssetNodeCardSlot(
   props: AssetNodeCardSlotProps,
@@ -902,7 +1045,7 @@ const CanvasAssetNodeCardSlot = memo(function CanvasAssetNodeCardSlot(
   const resource = entry.data.libraryResource;
   if (resource) {
     return <CanvasLibraryResourceCard resource={resource} name={entry.data.name}
-      onReplace={() => onReplaceLibraryResource(nodeKey, resource.kind)} />;
+      onReplace={() => onReplaceLibraryResource(nodeKey, resource)} />;
   }
   return (
     <>
@@ -988,22 +1131,37 @@ const CanvasResultNodeCardSlot = memo(function CanvasResultNodeCardSlot(
 
 const ignoreEditorSizeChange = () => {};
 
-type ScriptReferencePick = { readonly nodeKey: string; readonly assetId?: string; readonly character?: boolean };
+type ScriptReferencePick = {
+  readonly nodeKey: string;
+  readonly assetId?: string;
+  readonly character?: boolean;
+  readonly kind?: "image" | "video";
+};
 
-type DocumentNodeCardSlotProps = Omit<
-  ComponentProps<typeof CanvasDocumentSkillNode>,
-  "node" | "selected" | "dragging" | "sourceInputs" | "connectedMedia"
-> &
-  NodeEditingProps & {
+type DocumentNodeCardSlotProps = Omit<NodeEditingProps, "onEdit"> & {
     readonly nodeKey: string;
+    readonly onEdit: (key: string, openStoryboard?: boolean) => void;
     readonly canvasId: string;
+    readonly onExport: (key: string, format?: "csv") => Promise<void>;
     readonly selected: boolean;
+    readonly running: boolean;
+    readonly error: string | null;
+    readonly providerCatalog: readonly ProviderCatalogEntry[];
+    readonly onSelect: (key: string) => void;
+    readonly onSizeChange: (key: string, size: CanvasNodeDimensions) => void;
+    readonly onRemoveMaterial: (key: string, id: string) => void;
+    readonly onUnlink: (edgeId: string) => void;
+    readonly onSend: (key: string) => void;
     readonly onScriptUpdate: (key: string, update: (config: ScreenplayNodeConfig) => ScreenplayNodeConfig) => void;
     readonly onScriptStory: (key: string) => void;
+    readonly onManuscriptChat: (action: ManuscriptAction) => void;
+    readonly onManuscriptRewrite: (key: string, document: string, selected: string, instruction: string) => Promise<ManuscriptRewrite>;
     readonly onScriptPickReference: (request: ScriptReferencePick) => void;
     readonly onScriptTranslate: (key: string) => void;
     readonly scriptTranslating: boolean;
     readonly scriptEditorOpen: boolean;
+    readonly scriptEditorSection?: string | undefined;
+    readonly initialStoryboard: boolean;
     readonly onScriptCreateMedia: (key: string, shotId: string, kind: "image" | "video") => void;
     readonly onScriptCreateAsset: (key: string, assetId: string) => void;
     readonly onScriptSmartCompose: (key: string, shotIds: readonly string[]) => void;
@@ -1023,10 +1181,13 @@ function CanvasDocumentNodeCardSlot(props: DocumentNodeCardSlotProps) {
     onCloseEditor,
     onScriptUpdate,
     onScriptStory,
+    onManuscriptChat,
+    onManuscriptRewrite,
     onScriptPickReference,
     onScriptTranslate,
     scriptTranslating,
     scriptEditorOpen,
+    initialStoryboard,
     onScriptCreateMedia,
     onScriptCreateAsset,
     onScriptSmartCompose,
@@ -1040,53 +1201,102 @@ function CanvasDocumentNodeCardSlot(props: DocumentNodeCardSlotProps) {
   const sourceInputs = useCanvasNodeDerived(nodeKey, documentInputsFor, documentInputsToken);
   const connectedMedia = useCanvas((state) => sharedCanvasInputResolver(state)(nodeKey).media);
   if (entry == null || entry.type !== "screenplay") return null;
-  const script = entry.data.config.scriptGenerator;
-  if (script) {
-    const node = entry.data;
+  const node = entry.data;
+  const script = node.config.scriptGenerator ?? emptyScriptGenerator("legacy", node.config.currentDocument);
+  const onUpdate = (update: (config: ScreenplayNodeConfig) => ScreenplayNodeConfig) =>
+    onScriptUpdate(nodeKey, update);
+  const onPick = (key: string) => onScriptPickReference({ nodeKey: key });
+  if (screenplayManuscript(node)) {
+    if (presentation === "editor") {
+      return editorOpen && scriptEditorOpen ? <CanvasScreenplayEditor node={node} initialSection={card.scriptEditorSection}
+        onClose={onCloseEditor} onChat={onManuscriptChat} onRewrite={onManuscriptRewrite}
+        onSave={document => onUpdate(current => ({ ...current, currentDocument: document,
+          scriptGenerator: current.scriptGenerator ? { ...current.scriptGenerator, sourceDocument: document } : emptyScriptGenerator("legacy", document),
+        }))} /> : null;
+    }
+    return <CanvasScreenplayManuscript node={node} selected={selected} onEdit={onEdit} onSizeChange={card.onSizeChange}
+      onChat={onManuscriptChat} onExport={card.onExport} />;
+  }
+  if (presentation === "editor") {
+    return editorOpen && scriptEditorOpen ? <StoryboardScriptDialog canvasId={canvasId} node={node} active
+        initialStoryboard={initialStoryboard}
+        running={card.running} batchRunning={scriptBatchRunning}
+        error={card.error} providerCatalog={card.providerCatalog}
+        sourceInputs={sourceInputs} connectedMedia={connectedMedia} onUpdate={onUpdate} onRun={card.onSend}
+        onPick={onPick} onPickAsset={(key, assetId) => onScriptPickReference({ nodeKey: key, assetId })}
+        onRemoveMaterial={card.onRemoveMaterial} onUnlink={card.onUnlink}
+        onExport={card.onExport} onCreateMedia={onScriptCreateMedia} onCreateAsset={onScriptCreateAsset} onSmartCompose={onScriptSmartCompose}
+        onStartBatch={onScriptBatchStart} onResumeBatch={onScriptBatchResume} onFilm={onScriptFilm} onClose={onCloseEditor} /> : null;
+  }
+  const legacy = script.variant === "legacy";
+  const tryActions = <CanvasScriptTryActions
+    onStory={() => onScriptStory(nodeKey)}
+    onVideo={legacy ? () => {
+      card.onSelect(nodeKey);
+      onScriptPickReference({ nodeKey, kind: "video" });
+    } : undefined}
+    onCharacter={() => {
+      card.onSelect(nodeKey);
+      onScriptPickReference({ nodeKey, character: true });
+    }}
+    onManual={legacy ? undefined : () => {
+      onUpdate((current) => {
+        if (!current.scriptGenerator || current.scriptGenerator.shots.length) return current;
+        const next = { ...current.scriptGenerator, step: "confirm-shots" as const, shots: [emptyScriptShot()] };
+        return { ...current, scriptGenerator: next, currentDocument: scriptDocument(next) };
+      });
+      card.onSelect(nodeKey);
+      onEdit(nodeKey);
+    }} />;
+  let floatingPanel: ReactNode;
+  if (selected && (!legacy || !script.shots.length || card.error)) {
     const options = scriptModelOptions(card.providerCatalog);
     const modelValue = `${node.config.modelSelection.providerId}::${node.config.modelSelection.modelDefinitionId}`;
     const modelOptions = options.some((option) => option.value === modelValue) ? options : [
       { value: modelValue, label: node.config.modelSelection.modelDefinitionId || "请选择文本模型" },
       ...options,
     ];
-    const onUpdate = (update: (config: ScreenplayNodeConfig) => ScreenplayNodeConfig) =>
-      onScriptUpdate(nodeKey, update);
-    const onPick = (key: string) => onScriptPickReference({ nodeKey: key });
-    const onRemoveMaterial = card.onRemoveMaterial ?? (() => {});
-    if (presentation === "editor") {
-      return editorOpen && scriptEditorOpen ? <StoryboardScriptDialog canvasId={canvasId} node={node} active
-        running={card.running} batchRunning={scriptBatchRunning}
-        error={card.error} providerCatalog={card.providerCatalog}
-        sourceInputs={sourceInputs} connectedMedia={connectedMedia} onUpdate={onUpdate} onRun={card.onSend}
-        onPick={onPick} onPickAsset={(key, assetId) => onScriptPickReference({ nodeKey: key, assetId })}
-        onRemoveMaterial={onRemoveMaterial} onUnlink={card.onUnlink}
-        onExport={card.onExport} onCreateMedia={onScriptCreateMedia} onCreateAsset={onScriptCreateAsset} onSmartCompose={onScriptSmartCompose}
-        onStartBatch={onScriptBatchStart} onResumeBatch={onScriptBatchResume} onFilm={onScriptFilm} onClose={onCloseEditor} /> : null;
-    }
-    const toolbar = <ScriptReferenceToolbar node={node} inputs={[...sourceInputs, ...connectedMedia]}
-      running={card.running} onPick={onPick} onRemove={onRemoveMaterial} onUnlink={card.onUnlink} />;
-    return (
+    const toolbar = <>
+      <ScriptReferenceToolbar node={node} inputs={[...sourceInputs, ...connectedMedia]}
+        running={card.running} onPick={onPick} onRemove={card.onRemoveMaterial} onUnlink={card.onUnlink} />
+      <ScriptTargetDuration seconds={script.targetSeconds} disabled={card.running}
+        onChange={targetSeconds => onUpdate(current => ({
+          ...current, scriptGenerator: { ...(current.scriptGenerator ?? script), targetSeconds },
+        }))} />
+    </>;
+    floatingPanel = <CanvasTextGeneratorPanel
+      className="canvas-text-generator--text canvas-text-generator--script nodrag nowheel nopan" value={node.config.composer}
+      onValueChange={(value) => onUpdate((current) => ({ ...current, composer: value }))}
+      modelOptions={modelOptions} canChooseModel={options.length > 0} modelValue={modelValue}
+      modelReady={options.some(option => option.value === modelValue)}
+      onModelChange={(value) => {
+        const separator = value.indexOf("::");
+        if (separator <= 0) return;
+        onUpdate((current) => ({ ...current, modelSelection: {
+          providerId: value.slice(0, separator), modelDefinitionId: value.slice(separator + 2),
+        } }));
+      }}
+      onTranslate={() => onScriptTranslate(nodeKey)} translating={scriptTranslating}
+      onSubmit={() => card.onSend(nodeKey)} submitting={card.running} disabled={card.running}
+      allowEmpty={Boolean(script.sourceDocument?.trim()) || sourceInputs.some((input) => input.document.trim()) ||
+        connectedMedia.length > 0 || (node.config.materials?.length ?? 0) > 0}
+      submitLabel={script.shots.length ? "重新生成分镜脚本" : "生成分镜脚本"}
+      modelLabel="脚本生成模型" toolbar={toolbar}
+      placeholder="描述剧情或添加角色参考、视频参考等，为你生成分镜脚本" />;
+  }
+  return (
       <CanvasContentNode node={node} kindLabel="脚本生成器" icon="book-open-text" selected={selected} scriptCard
         editorOpen={editorOpen && scriptEditorOpen}
         onEdit={onEdit} onCloseEditor={onCloseEditor}
-        onSelect={card.onSelect} onRemove={card.onRemove} onSizeChange={card.onSizeChange}
+        onSelect={card.onSelect} onSizeChange={card.onSizeChange}
         summary="" metadata="" status=""
         busy={card.running} error={card.error}
-        cardBody={!script.shots.length && !card.running && !card.error ? <CanvasScriptTryActions
-          onStory={() => onScriptStory(nodeKey)}
-          onCharacter={() => {
-            card.onSelect(nodeKey);
-            onScriptPickReference({ nodeKey, character: true });
-          }}
-          onManual={() => {
-            onUpdate((current) => {
-              if (!current.scriptGenerator || current.scriptGenerator.shots.length) return current;
-              const next = { ...current.scriptGenerator, step: "confirm-shots" as const, shots: [emptyScriptShot()] };
-              return { ...current, scriptGenerator: next, currentDocument: scriptDocument(next) };
-            });
-            card.onSelect(nodeKey);
-            onEdit(nodeKey);
-          }} /> : <div className="canvas-text-card__body nowheel">
+        canEdit={script.shots.length > 0}
+        editActionLabel={script.shots.length ? "查看分镜" : undefined}
+        cardBody={legacy && script.shots.length && !card.error ? <CanvasLegacyScriptResult
+          state={script} running={card.running} onRegenerate={() => card.onSend(nodeKey)}
+          onStoryboard={() => onEdit(nodeKey, true)} onExport={() => { void card.onExport(nodeKey, "csv"); }} />
+          : !script.shots.length && !card.running && !card.error ? tryActions : <div className="canvas-text-card__body nowheel">
           {card.running ? <span role="status" className="canvas-text-card__status">正在生成分镜脚本…</span> : null}
           {card.error ? <ErrorAlert id={`node-preview-error-${nodeKey}`} error={card.error} /> : null}
           {script.shots.length ? <>
@@ -1095,72 +1305,7 @@ function CanvasDocumentNodeCardSlot(props: DocumentNodeCardSlotProps) {
               <li key={shot.id}>{shot.duration ? `${shot.duration} 秒 · ` : ""}{shot.plot.trim().slice(0, 120) || "待填写画面描述"}</li>)}</ol>
           </> : null}
         </div>}
-        floatingPanel={selected ? <CanvasTextGeneratorPanel
-          className="canvas-text-generator--text canvas-text-generator--script nodrag nowheel nopan" value={node.config.composer}
-          onValueChange={(value) => onUpdate((current) => ({ ...current, composer: value }))}
-          modelOptions={modelOptions} canChooseModel={options.length > 0} modelValue={modelValue}
-          modelReady={options.some(option => option.value === modelValue)}
-          onModelChange={(value) => {
-            const separator = value.indexOf("::");
-            if (separator <= 0) return;
-            onUpdate((current) => ({ ...current, modelSelection: {
-              providerId: value.slice(0, separator), modelDefinitionId: value.slice(separator + 2),
-            } }));
-          }}
-          onTranslate={() => onScriptTranslate(nodeKey)} translating={scriptTranslating}
-          onSubmit={() => card.onSend(nodeKey)} submitting={card.running} disabled={card.running}
-          allowEmpty={sourceInputs.some((input) => input.document.trim()) || connectedMedia.length > 0 || (node.config.materials?.length ?? 0) > 0}
-          submitLabel="生成分镜脚本" modelLabel="脚本生成模型" toolbar={toolbar}
-          placeholder="描述剧情片段、故事，为你生成分镜脚本" /> : undefined} />
-    );
-  }
-  const kindLabel = "剧本创作与优化";
-  return (
-    <>
-      <CanvasContentNode
-        node={entry.data}
-        kindLabel={kindLabel}
-        icon="book-open-text"
-        selected={selected}
-        presentation={presentation}
-        editorOpen={editorOpen}
-        onEdit={onEdit}
-        onCloseEditor={onCloseEditor}
-        onSelect={card.onSelect}
-        onRemove={card.onRemove}
-        onSizeChange={card.onSizeChange}
-        summary={
-          card.streamingText?.trim()
-            ? card.streamingText
-            : entry.data.config.currentDocument.trim()
-              ? entry.data.config.currentDocument
-              : entry.data.config.composer
-        }
-        metadata={`${sourceInputs.length} 份上游文本 · ${connectedMedia.length + (entry.data.config.materials?.length ?? 0)} 项参考 · ${entry.data.config.currentDocument.length} 字`}
-        status={
-          card.running
-            ? "正在生成"
-            : card.error
-              ? "需要处理"
-              : entry.data.config.currentDocument.trim()
-                ? "稿件已就绪"
-                : "等待创作"
-        }
-        busy={card.running}
-        error={card.error}
-      >
-        <CanvasDocumentSkillNode
-          node={entry.data}
-          selected={selected}
-          dragging={false}
-          sourceInputs={sourceInputs}
-          connectedMedia={connectedMedia}
-          {...card}
-          onSizeChange={ignoreEditorSizeChange}
-        />
-      </CanvasContentNode>
-      {presentation === "card" ? <CanvasNodeInputBadge nodeKey={nodeKey} /> : null}
-    </>
+        floatingPanel={floatingPanel} />
   );
 }
 
@@ -1218,9 +1363,8 @@ type GenNodeCardSlotProps = {
   readonly presentation?: "card" | "editor";
   readonly editorOpen: boolean;
   readonly onRename: (key: string, name: string) => void;
-  readonly onSelectImageResult: (key: string, resultKey: string) => void;
+  readonly onSelectImageResult: GenNodeCardProps["onSelectImageResult"];
   readonly onPreviewImage: (key: string) => void;
-  readonly onEnhanceImage: GenNodeCardProps["onEnhanceImage"];
   readonly onEditImageRegion: StartImageRegionEdit;
   readonly nodeKey: string;
   readonly selected: boolean;
@@ -1231,9 +1375,10 @@ type GenNodeCardSlotProps = {
   readonly latestTask: GenerationTaskSummary | null;
   readonly nodeTasks: readonly GenerationTaskSummary[];
   readonly onOpenGenerationTask: (taskId: string) => void;
-  readonly onPromoteSeedanceDraft: (taskId: string) => Promise<string>;
+  readonly onPromoteSeedanceDraft: (taskId: string, resolution: SeedanceDraftFinalResolution) => Promise<string>;
   readonly descriptorContext: Parameters<typeof getNodeDescriptor>[1];
   readonly providerCatalog: readonly ProviderCatalogEntry[];
+  readonly defaultPromptModel: GenNodeCardProps["defaultPromptModel"];
   readonly promptContents: ReturnType<typeof createPromptContentModule>;
   readonly aliveCanvasNodeKeys: ReadonlySet<string>;
   readonly onSelect: NonNullable<GenNodeCardProps["onSelect"]>;
@@ -1272,6 +1417,9 @@ type GenNodeCardSlotProps = {
   readonly onPromptFocusRequest: (nodeKey: string) => void;
   readonly onPromptFocusHandled: (nodeKey: string) => void;
   readonly onImageConfigChange: NonNullable<GenNodeCardProps["onImageConfigChange"]>;
+  readonly onStoryboardPresetSelect: GenNodeCardProps["onStoryboardPresetSelect"];
+  readonly onVideoFramePreset: GenNodeCardProps["onVideoFramePreset"];
+  readonly onImageTryAction: GenNodeCardProps["onImageTryAction"];
   readonly onOpenCharacterStudio: (key: string) => void;
   readonly onVideoConfigChange: NonNullable<GenNodeCardProps["onVideoConfigChange"]>;
   /** 音频节点配置（模型 / 语种 / 采样率 / 输出格式 / 三档滑杆）。 */
@@ -1345,6 +1493,7 @@ function CanvasGenNodeCardSlot(props: GenNodeCardSlotProps) {
     latestGenerationPreviewFor,
     generationPreviewToken,
   );
+  const videoHistory = useCanvasNodeDerived(nodeKey, mediaHistoryFor, videoHistoryToken);
   const connectedInputs = useCanvasNodeDerived(nodeKey, genConnectedInputsFor, mediaInputsToken);
   const libraryResources = useCanvas((state) => sharedCanvasInputResolver(state)(nodeKey).libraryResources);
   const mentionCandidates = useCanvasNodeDerived(
@@ -1357,15 +1506,6 @@ function CanvasGenNodeCardSlot(props: GenNodeCardSlotProps) {
     nodeKey,
     promptSourceTextsFor,
     promptSourceTextsToken,
-  );
-  const mediaSlots = useCanvasNodeDerived(
-    nodeKey,
-    (state, key) => {
-      const resolved = sharedCanvasInputResolver(state)(key);
-      return resolved.mediaSlotCount === 0 ? null : resolved.mediaPosition;
-    },
-    (value) =>
-      value == null ? "" : [...value.entries()].map(([k, p]) => `${k}:${p}`).join("\u0003"),
   );
   const greenScreenConfig =
     entry?.type === "gen" && entry.data.kind === "video" ? entry.data.config : null;
@@ -1484,9 +1624,13 @@ function CanvasGenNodeCardSlot(props: GenNodeCardSlotProps) {
           : undefined,
   );
   if (isPrompt) {
+    const reverse = node.config.imagePromptReverse ?? node.config.videoPromptReverse;
+    const reversing = reverse != null && !reverse.error;
+    const textRunning = running || reversing;
+    const textError = reverse?.error ?? error;
     const promptEmpty =
-      !running &&
-      !error &&
+      !textRunning &&
+      !textError &&
       !node.config.textResource &&
       !node.config.generatedPrompt.trim() &&
       !promptSummary.trim() &&
@@ -1499,27 +1643,31 @@ function CanvasGenNodeCardSlot(props: GenNodeCardSlotProps) {
     const cardBody = promptEmpty ? <CanvasTextTryActions compact onAction={action => {
       if (action === "writeText") onPromptFocusRequest(nodeKey);
       onTextTryAction(nodeKey, action);
-    }} /> : <div className="canvas-text-card__body">
-      {running ? <div className="canvas-text-card__status" role="status">
-        <Icon name="circle-notch" className="spin-icon" size="sm" />正在生成正文…
+    }} /> : <div className={hasBody && !textRunning && !textError ? "canvas-text-card__body canvas-text-card__body--resource" : "canvas-text-card__body"}>
+      {textRunning ? <div className="canvas-text-card__status" role="status">
+        <Icon name="circle-notch" className="spin-icon" size="sm" />{reversing
+          ? node.config.imagePromptReverse ? "正在反推图片提示词…" : "正在反推视频提示词…"
+          : "正在生成正文…"}
       </div> : null}
-      {running && streamingText ? <CanvasTextReading text={streamingText} /> :
-        hasBody && selected && !editorOpen && !running ? <CanvasTextResource
+      {textRunning && streamingText ? <CanvasTextReading text={streamingText} /> :
+        hasBody && !editorOpen && !textRunning && !reverse?.error ? <CanvasTextResource
           editor={{ nodeKey, candidates: mentionCandidates, aliveCanvasNodeKeys, registerInput: registerPromptInput,
-            onTextChange: generatedPrompt => onPromptFieldChange(nodeKey, { generatedPrompt, textResource: true, cinematicDialogueValidated: false }) }}
-          text={bodyText} contents={promptContents} focus={autoFocusOutput ?? false} onFocusHandled={onPromptFocusHandled}
+            onTextChange: generatedPrompt => onPromptFieldChange(nodeKey, { generatedPrompt }) }}
+          text={bodyText} contents={promptContents} active={selected} focus={autoFocusOutput ?? false} onFocusHandled={onPromptFocusHandled}
+          title={node.name ?? "文本节点"} background={node.config.textBackground}
+          onBackgroundChange={textBackground => onPromptFieldChange(nodeKey, { textBackground })}
         /> : bodyText ? <CanvasTextReading text={bodyText} /> :
-          !running && !error ? <div className="canvas-text-card__placeholder">
+          !textRunning && !textError ? <div className="canvas-text-card__placeholder">
             <LibTVMediaIcon name="list-detail" size={90} />
-            {connectedInputs.length > 0 ? <span>已连接 {connectedInputs.length} 项参考素材</span> : null}
           </div> : null}
-      {error ? <ErrorAlert id={`node-preview-error-${nodeKey}`} error={error} /> : null}
+      {textError ? <ErrorAlert id={`node-preview-error-${nodeKey}`} error={textError} /> : null}
     </div>;
     return (
       <>
         <CanvasContentNode
           node={node}
           kindLabel="文本节点"
+          canEdit={false}
           icon="file-text"
           selected={selected}
           presentation={presentation}
@@ -1541,19 +1689,20 @@ function CanvasGenNodeCardSlot(props: GenNodeCardSlotProps) {
           }
           metadata={`${connectedInputs.length} 项参考 · ${promptTargets.length} 个下游节点 · ${(promptSummary || node.config.generatedPrompt).length} 字`}
           status={
-            running
-              ? "正在生成"
-              : error
+            textRunning
+              ? reversing ? "正在反推" : "正在生成"
+              : textError
                 ? "需要处理"
                 : node.config.generatedPrompt.trim()
                   ? "输出已就绪"
                   : "等待创作"
           }
-          busy={running}
-          error={error}
+          busy={textRunning}
+          error={textError}
           cardBody={presentation === "card" ? cardBody : undefined}
+          surfaceColor={canvasTextBackground(node.config.textBackground)}
           floatingPanel={
-            presentation === "card" && selected && textGenerator ? (
+            presentation === "card" && selected && textGenerator && !node.config.textResource ? (
               <CanvasTextGeneratorPanel
                 className="canvas-text-generator--text nodrag nowheel nopan"
                 value={textGenerator.value}
@@ -1570,6 +1719,9 @@ function CanvasGenNodeCardSlot(props: GenNodeCardSlotProps) {
                 disabled={running}
                 allowEmpty={connectedInputs.length > 0 || promptSourceTexts.length > 0}
                 placeholder={textGenerator.placeholder}
+                toolbar={connectedInputs.length ? <CanvasTextReferences inputs={connectedInputs} disabled={running}
+                  onUnlink={onUnlink} onSelect={onSelect}
+                  onReorder={(sourceKey, targetKey) => onReorderInput(nodeKey, sourceKey, targetKey)} /> : undefined}
               />
             ) : undefined
           }
@@ -1579,9 +1731,9 @@ function CanvasGenNodeCardSlot(props: GenNodeCardSlotProps) {
             descriptor={descriptor}
             selected={selected}
             dragging={false}
-            running={running}
+            running={textRunning}
             streamingText={streamingText}
-            error={error}
+            error={textError}
             providerCatalog={providerCatalog}
             sourceConnections={connectedInputs}
             targetConnections={promptTargets}
@@ -1637,10 +1789,21 @@ function CanvasGenNodeCardSlot(props: GenNodeCardSlotProps) {
           onCloseEditor={onCloseEditor}
           promptContents={promptContents}
           previewOutput={previewOutput}
+          historyOutputs={videoHistory}
         />
         {presentation === "card" ? <CanvasNodeInputBadge nodeKey={nodeKey} /> : null}
       </>
     );
+  }
+  if (node.kind === "video" && node.config.videoSwitch) {
+    return presentation === "card" ? <CanvasVideoSwitchNode
+      node={node} providerCatalog={providerCatalog} connectedInputs={connectedInputs}
+      mentionCandidates={mentionCandidates} aliveCanvasNodeKeys={aliveCanvasNodeKeys}
+      registerPromptInput={registerPromptInput} onUnlink={onUnlink} onReorderInput={onReorderInput}
+      onStartGeneration={onStartGeneration} onVideoConfigChange={onVideoConfigChange} onSelect={onSelect}
+      selected={selected} starting={running} activeTask={activeTask} latestTask={latestTask}
+      onOpenTask={props.onOpenGenerationTask} startError={error} onRename={onRename}
+    /> : null;
   }
   return (
     <>
@@ -1652,9 +1815,9 @@ function CanvasGenNodeCardSlot(props: GenNodeCardSlotProps) {
         editorOpen={editorOpen}
         onCloseEditor={onCloseEditor}
         previewOutput={previewOutput}
+        videoHistory={videoHistory}
         onSelectImageResult={props.onSelectImageResult}
         onPreviewImage={props.onPreviewImage}
-        onEnhanceImage={props.onEnhanceImage}
         onEditImageRegion={props.onEditImageRegion}
         promptContents={promptContents}
         node={node}
@@ -1670,7 +1833,6 @@ function CanvasGenNodeCardSlot(props: GenNodeCardSlotProps) {
         connectedInputs={connectedInputs}
         libraryResources={libraryResources}
         inheritedInputs={[]}
-        {...(mediaSlots != null ? { inputSlotPositions: mediaSlots } : {})}
         mentionCandidates={mentionCandidates}
         aliveCanvasNodeKeys={aliveCanvasNodeKeys}
         promptSourceName={
@@ -1678,6 +1840,7 @@ function CanvasGenNodeCardSlot(props: GenNodeCardSlotProps) {
         }
         registerPromptInput={registerPromptInput}
         providerCatalog={providerCatalog}
+        defaultPromptModel={props.defaultPromptModel}
         onSelect={onSelect}
         onEdit={onEdit}
         onNodeDragStart={onNodeDragStart}
@@ -1686,6 +1849,9 @@ function CanvasGenNodeCardSlot(props: GenNodeCardSlotProps) {
         onReorderInput={onReorderInput}
         onSizeChange={onSizeChange}
         onImageConfigChange={onImageConfigChange}
+        onStoryboardPresetSelect={props.onStoryboardPresetSelect}
+        onVideoFramePreset={props.onVideoFramePreset}
+        onImageTryAction={props.onImageTryAction}
         onOpenCharacterStudio={onOpenCharacterStudio}
         onRename={onRename}
         onVideoConfigChange={onVideoConfigChange}
@@ -1735,6 +1901,7 @@ function edgeOrderIndexFor(state: CanvasReadModel): ReadonlyMap<string, number> 
 }
 
 const CANVAS_NODE_TYPE_KEYS = [
+  "shotBreakdown",
   "asset",
   "gen",
   "screenplay",
@@ -1811,12 +1978,25 @@ function LiveCanvasFlow({
 }: ReactFlowProps<CanvasFlowNode, CanvasFlowEdge>) {
   const [liveNodes, setLiveNodes, applyLiveNodeChanges] =
     useNodesState<CanvasFlowNode>(upstreamNodes);
-  const liveNodesRef = useRef(liveNodes);
-  // 渲染期不写 ref：事件处理器读的是上一次提交后的最新节点，
-  // 效果在提交后刷新，下一次交互前一定已经落定。
+  const dimensionFrame = useRef(0);
+  const measuredChanges = useRef(new Map<string, NodeDimensionChange>());
+  const flushMeasuredChanges = useEffectEvent(() => {
+    dimensionFrame.current = 0;
+    const pending = [...measuredChanges.current.values()];
+    measuredChanges.current.clear();
+    if (pending.length) {
+      applyLiveNodeChanges(pending);
+      onNodesChange?.(pending);
+    }
+  });
   useEffect(() => {
-    liveNodesRef.current = liveNodes;
-  }, [liveNodes]);
+    const measurements = measuredChanges.current;
+    return () => {
+      cancelAnimationFrame(dimensionFrame.current);
+      dimensionFrame.current = 0;
+      measurements.clear();
+    };
+  }, []);
 
   useEffect(() => {
     setLiveNodes((currentNodes) => {
@@ -1835,30 +2015,20 @@ function LiveCanvasFlow({
 
   const handleNodesChange = useCallback(
     (changes: NodeChange<CanvasFlowNode>[]) => {
-      const explicitKeys = new Set(
-        changes.filter((change) => change.type === "position").map((change) => change.id),
-      );
-      const memberChanges: NodeChange<CanvasFlowNode>[] = [];
+      // React Flow reports measured dimensions inside ResizeObserver. Apply them on the
+      // next frame so a controlled node update cannot resize that same observer batch.
+      if (changes.length > 0 && changes.every((change): change is NodeDimensionChange =>
+        change.type === "dimensions" && change.resizing === undefined)) {
+        for (const change of changes) measuredChanges.current.set(change.id, change);
+        if (!dimensionFrame.current) dimensionFrame.current = requestAnimationFrame(() => flushMeasuredChanges());
+        return;
+      }
       for (const change of changes) {
-        if (change.type !== "position" || !change.position) continue;
-        const groupNode = liveNodesRef.current.find((node) => node.id === change.id);
-        if (!groupNode?.data.groupMemberKeys) continue;
-        for (const memberKey of groupNode.data.groupMemberKeys) {
-          if (explicitKeys.has(memberKey)) continue;
-          const member = liveNodesRef.current.find((node) => node.id === memberKey);
-          if (!member) continue;
-          memberChanges.push({
-            type: "position",
-            id: memberKey,
-            position: {
-              x: member.position.x + change.position.x - groupNode.position.x,
-              y: member.position.y + change.position.y - groupNode.position.y,
-            },
-            ...(change.dragging === undefined ? {} : { dragging: change.dragging }),
-          });
+        if (change.type === "dimensions" || change.type === "remove" || change.type === "replace") {
+          measuredChanges.current.delete(change.id);
         }
       }
-      applyLiveNodeChanges([...changes, ...memberChanges]);
+      applyLiveNodeChanges(changes);
       onNodesChange?.(changes);
     },
     [applyLiveNodeChanges, onNodesChange],
@@ -1880,8 +2050,8 @@ function canvasNodeKeyFromEventTarget(target: EventTarget | null): string | null
   return id != null && id !== "" ? id : null;
 }
 
-/** Clipboard is shared by canvas sessions in this window, without changing the OS text clipboard. */
-let canvasNodeClipboard: CanvasNodeClipboard | null = null;
+/** The canvas clipboard is independent of the operating system text clipboard. */
+let canvasNodeClipboard = readStoredCanvasClipboard();
 let canvasNodePasteCount = 0;
 const canvasNodeClipboardListeners = new Set<() => void>();
 
@@ -1897,10 +2067,14 @@ function hasCanvasNodeClipboard(): boolean {
 function writeCanvasNodeClipboard(copied: CanvasNodeClipboard): void {
   canvasNodeClipboard = copied;
   canvasNodePasteCount = 0;
+  storeCanvasClipboard(copied);
   for (const listener of canvasNodeClipboardListeners) listener();
 }
 
 function promptContentIssueMessage(issue: PromptContentIssue): string {
+  if (issue.kind === "unbound_ordinal_reference") {
+    return `提示词中的「${issue.text}」没有对应的参考素材（当前该类可引用 ${issue.candidateCount} 份）。请检查编号或使用 @ 重新选择。`;
+  }
   if (issue.kind === "pending_reference") {
     return `提示词中的 @${issue.displayText} 匹配到 ${issue.candidateCount} 个同名对象。请点击黄色“待确认”引用并选择具体素材后再生成。`;
   }
@@ -1942,6 +2116,7 @@ function canvasNodeLabel(entry: CanvasNodeEntry | null): string {
     case "videoClip":
       return entry.data.name ?? "智能剪辑节点";
     case "director":
+    case "shotBreakdown":
       return entry.data.name;
     case "result":
       return "结果节点";
@@ -1959,18 +2134,17 @@ function liveCanvasNodeRect(entry: CanvasNodeEntry): CanvasNodeRect {
       fallback = genNodeDimensions(entry.data.kind);
       break;
     case "screenplay":
-      fallback = entry.data.config.scriptGenerator ? {
-        width: SCRIPT_GENERATOR_NODE_SIZE, height: SCRIPT_GENERATOR_NODE_SIZE,
-      } : {
-        width: SCREENPLAY_NODE_WIDTH,
-        height: usesCoarsePointer() ? SCREENPLAY_NODE_COARSE_HEIGHT : SCREENPLAY_NODE_HEIGHT,
-      };
+      fallback = screenplayManuscript(entry.data) ? { width: MANUSCRIPT_WIDTH, height: MANUSCRIPT_HEIGHT } :
+        { width: SCRIPT_GENERATOR_NODE_SIZE, height: SCRIPT_GENERATOR_NODE_SIZE };
       break;
     case "videoClip":
       fallback = { width: VIDEO_CLIP_NODE_WIDTH, height: VIDEO_CLIP_NODE_HEIGHT };
       break;
     case "director":
       fallback = { width: DIRECTOR_NODE_SIZE, height: DIRECTOR_NODE_SIZE };
+      break;
+    case "shotBreakdown":
+      fallback = SHOT_BREAKDOWN_SIZE;
       break;
     case "result":
       fallback = { width: RESULT_NODE_WIDTH, height: RESULT_NODE_HEIGHT };
@@ -1982,6 +2156,20 @@ function liveCanvasNodeRect(entry: CanvasNodeEntry): CanvasNodeRect {
   const measured = data.measured;
   const size = measured && measured.width > 0 && measured.height > 0 ? measured : fallback;
   return { x: data.x, y: data.y, width: size.width, height: size.height };
+}
+
+function canvasFlowNodeGeometry(
+  node: { readonly data: Pick<CanvasFlowNode["data"], "hasSourceHandle" | "hasTargetHandle">; readonly measured?: CanvasFlowNode["measured"] },
+  size: CanvasNodeDimensions,
+) {
+  // React Flow mounts every node without handle bounds once, including off-screen nodes.
+  // These ports are zero-sized and centered on the card edges in CanvasNodeCard.css.
+  const measured = node.measured?.width && node.measured.height ? node.measured : size;
+  const { width = size.width, height = size.height } = measured;
+  const handles: NonNullable<CanvasFlowNode["handles"]> = [];
+  if (node.data.hasTargetHandle) handles.push({ id: "target", type: "target", position: Position.Left, x: 0, y: height / 2, width: 0, height: 0 });
+  if (node.data.hasSourceHandle) handles.push({ id: "source", type: "source", position: Position.Right, x: width, y: height / 2, width: 0, height: 0 });
+  return { measured, handles };
 }
 
 function currentOutputSource<K extends CanvasNodeType>(
@@ -2004,17 +2192,43 @@ function screenplayMultimodalInputs(
   }));
 }
 
+function serializeScriptBatchFingerprint(value: unknown): string {
+  return JSON.stringify(value, (_key, entry: unknown) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+    return Object.fromEntries(Object.keys(entry).sort().map(key => [key, (entry as Record<string, unknown>)[key]]));
+  });
+}
+
+function matchesScriptBatchFingerprint(current: string | null, saved: string): boolean {
+  if (current === saved) return true;
+  if (!current || !saved) return false;
+  // Earlier canvases stored a fingerprint in the original object key order.
+  try { return current === serializeScriptBatchFingerprint(JSON.parse(saved)); }
+  catch { return false; }
+}
+
 function scriptBatchShotFingerprint(script: ScriptGeneratorState, shotId: string): string | null {
   const shot = script.shots.find((item) => item.id === shotId);
-  return shot ? JSON.stringify({ shot, assets: matchingScriptAssets(shot, script.assets) }) : null;
+  return shot ? serializeScriptBatchFingerprint({ shot, assets: matchingScriptAssets(shot, script.assets) }) : null;
 }
 
 function scriptBatchNodeFingerprint(document: CanvasDocumentV2, nodeKey: string): string | null {
   const node = document.genNodes.find((item) => item.key === nodeKey);
   if (!node || node.kind === "prompt") return null;
   const inputs = createCanvasInputResolver(canvasNodesByKeyFromDocument(document), document.assetEdges)(nodeKey);
-  return JSON.stringify({ kind: node.kind, config: generationWithLibraryResources(node, inputs.libraryResources).config, prompt: document.promptContents[nodeKey] ?? null,
+  return serializeScriptBatchFingerprint({ kind: node.kind, config: generationWithLibraryResources(node, inputs.libraryResources).config, prompt: document.promptContents[nodeKey] ?? null,
     media: inputs.media.map((input) => ({ key: input.key, target: input.target })) });
+}
+
+function scriptBatchItemForNode(document: CanvasDocumentV2, nodeKey: string) {
+  for (const owner of document.screenplayNodes ?? []) {
+    const script = owner.config.scriptGenerator;
+    for (const batch of script?.batches ?? []) {
+      const item = batch.items.find(candidate => candidate.nodeKey === nodeKey);
+      if (script && item) return { ownerKey: owner.key, script, batchId: batch.id, item };
+    }
+  }
+  return null;
 }
 
 /**
@@ -2047,35 +2261,7 @@ function scriptShotDurationValue(
   }
   if (capability.type !== "integer" && capability.type !== "number") return null;
   const value = capability.type === "integer" ? Math.round(seconds) : seconds;
-  if (capability.minimum != null && value < capability.minimum) return null;
-  if (capability.maximum != null && value > capability.maximum) return null;
-  return { value, note: null };
-}
-
-/**
- * 批量首帧的来源节点：画布上已有的图片，或上一批生成出来的产物卡片。
- *
- * 产物按 `taskId#resultIndex` 精确定位：同一批多出几张图时不会连错那一张。
- * 找不到（节点被删、产物尚未保存）时返回 null，调用方不提交这一镜。
- */
-function scriptBatchFrameSourceKey(frame: ScriptBatchFrame, document: CanvasDocumentV2): string | null {
-  const outputs = document.outputNodes ?? [];
-  if (frame.kind === "canvas") {
-    const exists = document.assetNodes.some((node) => node.key === frame.sourceKey) ||
-      outputs.some((node) => node.key === frame.sourceKey);
-    return exists ? frame.sourceKey : null;
-  }
-  const resultKey = `${frame.taskId}#${frame.resultIndex}`;
-  const output = outputs.find((node) => node.taskId === frame.taskId && node.resultKey === resultKey);
-  return output && output.mediaType === "image" && output.finalPath ? output.key : null;
-}
-
-function screenplayConversationUserMessage(
-  userPrompt: string,
-  materials: ScreenplayNodeConfig["materials"],
-): string {
-  if (!materials?.length) return userPrompt;
-  return `${userPrompt}\n\n> 参考素材：${materials.map((material) => material.displayName).join("、")}`;
+  return { value, note: value === seconds ? null : `镜头时长 ${seconds} 秒已按模型的整数要求取为 ${value} 秒` };
 }
 
 /**
@@ -2108,11 +2294,12 @@ function selectCanvasViewModel(state: CanvasReadModel) {
 }
 type CanvasViewModel = ReturnType<typeof selectCanvasViewModel>;
 
-function nextTextNodeName(nodes: readonly GenNodeData[]) {
-  const names = new Set(nodes.filter(node => node.kind === "prompt").map(node => node.name));
+function nextNamedGenerator(nodes: readonly { readonly kind: string; readonly name?: string | undefined }[], kind: CanvasGenNodeKind) {
+  const prefix = { prompt: "文本节点", audio: "音频节点", video: "视频节点", image: "图片节点" }[kind];
+  const names = new Set(nodes.filter(node => node.kind === kind).map(node => node.name));
   let index = 1;
-  while (names.has(`文本节点 ${index}`)) index += 1;
-  return `文本节点 ${index}`;
+  while (names.has(`${prefix} ${index}`)) index += 1;
+  return `${prefix} ${index}`;
 }
 
 export function WorkspaceApp({
@@ -2123,20 +2310,41 @@ export function WorkspaceApp({
   canvasCatalog,
   onSelectCanvas,
   onCreateCanvas,
+  projectName,
+  featuresRequest = 0,
+  settingsRequest = 0,
+  homeLaunchRequest = null,
+  onHomeLaunchHandled,
   assetDrawerTab,
   onAssetDrawerTabChange,
+  assetSourceNodeId,
+  onShowAssetSource,
+  onAssetSourceShown,
 }: {
   readonly canvasId: string;
   readonly active: boolean;
   readonly services: CanvasSessionServices;
-  readonly canvasNavigation?: ReactNode;
+  readonly canvasNavigation: CanvasTabsProps | null;
   /** 工作区里的画布清单，用于资产管理侧栏的画布切换。 */
   readonly canvasCatalog?: readonly { readonly id: string; readonly name: string }[];
   /** 从资产管理抽屉切换画布。 */
   readonly onSelectCanvas?: (id: string) => void;
   readonly onCreateCanvas?: () => void;
+  readonly projectName: string;
+  readonly featuresRequest?: number;
+  readonly settingsRequest?: number;
+  readonly homeLaunchRequest?: {
+    readonly id: string;
+    readonly prompt?: string;
+    readonly files?: readonly string[];
+    readonly homePayload?: HomeComposerSubmitPayload;
+  } | null;
+  readonly onHomeLaunchHandled?: (id: string) => void;
   readonly assetDrawerTab: CanvasAssetDrawerTab | null;
   readonly onAssetDrawerTabChange: (tab: CanvasAssetDrawerTab | null) => void;
+  readonly assetSourceNodeId: string | null;
+  readonly onShowAssetSource: (canvasId: string, nodeId: string) => boolean;
+  readonly onAssetSourceShown: () => void;
 }) {
   // 非活跃画布的降载开关：后台事件回调与 store 订阅读 ref，激活态变化驱动缓冲回放。
   const activeRef = useRef(active);
@@ -2145,36 +2353,112 @@ export function WorkspaceApp({
     useState<AssetLibrarySource>(readAssetLibrarySource);
   const [cloudCollection, setCloudCollection] = useState<"library" | "object_storage">("library");
   const [workspaceUiHydrated, setWorkspaceUiHydrated] = useState(() => !isDesktopRuntime());
-  const [assetKind, setAssetKind] = useState<AssetKind>("image");
+  const [assetKind, setAssetKind] = useState<AssetPanelKind>("all");
+  const [railPanel, setRailPanel] = useState<"square" | "nodes" | "features" | null>(null);
+  const [squareReplacement, setSquareReplacement] = useState<{ key: string; category: SquareGuidanceKind; id: string; scope?: "lib" } | null>(null);
+  const railTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [helpMenu, setHelpMenu] = useState<{ x: number; y: number } | null>(null);
+  const [addNodeOpening, setAddNodeOpening] = useState<"hover" | "click" | "keyboard">("click");
+  const [addNodePinned, setAddNodePinned] = useState(false);
+  const [assetProjectOnly, setAssetProjectOnly] = useState(true);
+  const [assetDockedWidth, setAssetDockedWidth] = useState<number | null>(null);
+  const [nodeListOpenedFromPointer, setNodeListOpenedFromPointer] = useState(false);
+  const closeTransientNodeList = useCallback(() => {
+    setNodeListOpenedFromPointer(false);
+    onAssetDrawerTabChange(null);
+  }, [onAssetDrawerTabChange]);
+  const assetProjectOnlyRef = useRef(true);
+  const assetReferenceQueryRef = useRef(false);
+  const [creatingDefaultAssetGroups, setCreatingDefaultAssetGroups] = useState(false);
+  const creatingDefaultGroupsRef = useRef(false);
+  const [downloadingPickedAssets, setDownloadingPickedAssets] = useState(false);
+  const downloadingPickedAssetsRef = useRef(false);
   const [assetSearch, setAssetSearch] = useState("");
   const [assetMultiSelect, setAssetMultiSelect] = useState(false);
   const [pickedAssets, setPickedAssets] = useState<readonly AssetItem[]>([]);
   const [nodeMarquee, setNodeMarquee] = useState(false);
-  const [handTool, setHandTool] = useState(false);
+  const [canvasToolMode, setCanvasToolMode] = useState<CanvasToolMode>("move");
+  const [spacePanHeld, setSpacePanHeld] = useState(false);
   const lastCanvasPointer = useRef<{ x: number; y: number } | null>(null);
   const marqueeGesture = useRef<Set<string> | null>(null);
   /*
    * 画布视图开关：对齐 liblib.tv 左下控件组的「切换小地图 / 隐藏节点连线 /
    * 网格吸附」三项（逆向规格 docs/integrations/liblib-canvas-re.md 第 3 节）。
    * 这三项都是纯前端状态，不进画布文档 —— 它们描述的是「怎么看」而不是
-   * 「画了什么」，持久化会让下次打开时画布外观与上次不符。
+   * 「画了什么」。2026-12-21 对齐 LibTV Desktop：网格吸附默认开启并记在
+   * localStorage（canvas:snapToGrid），其默认值与持久化行为同原站；小地图
+   * 与连线显隐仍只留在内存。
    */
   const [minimapVisible, setMinimapVisible] = useState(false);
   const [edgesVisible, setEdgesVisible] = useState(true);
-  const [snapToGrid, setSnapToGrid] = useState(false);
+  const [snapToGrid, setSnapToGrid] = useState(() => {
+    try {
+      const stored = localStorage.getItem("canvas:snapToGrid");
+      return stored == null ? true : stored === "true";
+    } catch { return true; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem("canvas:snapToGrid", String(snapToGrid)); } catch { /* The view switch still works without storage. */ }
+  }, [snapToGrid]);
   /** 快捷键面板（原站 liblib 的「快捷键」浮层）。 */
   const [shortcutsAnchor, setShortcutsAnchor] = useState<HTMLElement | null>(null);
-  const [featuresOpen, setFeaturesOpen] = useState(false);
-  const [characterStudio, setCharacterStudio] = useState<{ readonly targetKey: string | null; readonly open: boolean } | null>(null);
+  const featuresOpen = railPanel === "features";
+  const [featuresOpening, setFeaturesOpening] = useState<"hover" | "click" | "keyboard">("click");
+  const [railPanelInstant, setRailPanelInstant] = useState(false);
+  const [featuresPinned, setFeaturesPinned] = useState(false);
+  const [featuresWidth, setFeaturesWidth] = useState(readCanvasFeatureWidth);
+  const [featuresExpanded, setFeaturesExpanded] = useState(false);
+  const [featuresKeyboardOpen, setFeaturesKeyboardOpen] = useState(false);
+  const railTrajectoryRef = useRef<ReturnType<typeof createSidebarTrajectoryTracker> | null>(null);
+  if (!railTrajectoryRef.current) railTrajectoryRef.current = createSidebarTrajectoryTracker();
+  const railHoverSwitchTimerRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => {
+    window.clearTimeout(railHoverSwitchTimerRef.current);
+    railHoverSwitchTimerRef.current = undefined;
+  }, []);
+  const handledFeaturesRequest = useRef(featuresRequest);
+  useEffect(() => {
+    if (handledFeaturesRequest.current === featuresRequest) return;
+    handledFeaturesRequest.current = featuresRequest;
+    if (active) {
+      setFeaturesOpening("click");
+      setRailPanelInstant(false);
+      setRailPanel("features");
+      setFeaturesExpanded(true);
+      onAssetDrawerTabChange(null);
+    }
+  }, [active, featuresRequest, onAssetDrawerTabChange]);
+  const handledSettingsRequest = useRef(settingsRequest);
+  useEffect(() => {
+    if (handledSettingsRequest.current === settingsRequest) return;
+    handledSettingsRequest.current = settingsRequest;
+    if (active) setSettingsOpen(true);
+  }, [active, settingsRequest]);
+  const [homeDirectorPrompt, setHomeDirectorPrompt] = useState<HomeDirectorLaunchRequest | null>(null);
+  const [toolboxOpen, setToolboxOpen] = useState(false);
+  const [groupPresets, setGroupPresets] = useState<{ capture: GroupPresetCapture | null } | null>(null);
+  const [layerComposition, setLayerComposition] = useState<{ nodeKey: string; source: OutputNodeData } | null>(null);
+  const [screenplayEntry, setScreenplayEntry] = useState<"compose" | "settings" | null>(null);
+  const clearScreenplayEntry = useCallback(() => setScreenplayEntry(null), []);
+  const [characterStudio, setCharacterStudio] = useState<{
+    readonly targetKey: string | null; readonly open: boolean; readonly startAt?: SquareCharacterEditor;
+  } | null>(null);
   const [directorOpen, setDirectorOpen] = useState(false);
+  const [libraryDirectorRequest, setLibraryDirectorRequest] = useState<{
+    readonly id: string;
+    readonly references: readonly PromptReferenceInput[];
+  } | null>(null);
+  const [directorGuide, setDirectorGuide] = useState<{ step: number; asset: StoryboardAsset | null } | null>(null);
+  const [directorManuscript, setDirectorManuscript] = useState<(ManuscriptAction & { id: string; title: string }) | null>(null);
   const [directorEditorKey, setDirectorEditorKey] = useState<string | null>(null);
   const [directorReferenceKey, setDirectorReferenceKey] = useState<string | null>(null);
   const directorEntry = useCanvasNodeEntry(directorEditorKey ?? "");
   const directorInputs = useCanvas(state => directorEditorKey ? sharedCanvasInputResolver(state)(directorEditorKey).media : null);
   const storyboardStorageKey = "canvas-storyboard-layout:v1:" + canvasId;
+  const [storyboardDetailOpen, setStoryboardDetailOpen] = useState(false);
   const [storyboardLayout, setStoryboardLayout] = useState(() => readStoryboardLayout(storyboardStorageKey));
-  const [storyboardReference, setStoryboardReference] = useState<{ id: string; asset: StoryboardAsset } | null>(null);
-  const [textReferenceKey, setTextReferenceKey] = useState<string | null>(null);
+  const [openEmptyStoryboardAssets, setOpenEmptyStoryboardAssets] = useState(false);
+  const [storyboardReference, setStoryboardReference] = useState<{ id: string; assets: readonly StoryboardAsset[] } | null>(null);
   const [scriptReferencePick, setScriptReferencePick] = useState<ScriptReferencePick | null>(null);
   const [textEditorKey, setTextEditorKey] = useState<string | null>(null);
   const [storyboardScriptKey, setStoryboardScriptKey] = useState<string | null>(null);
@@ -2188,9 +2472,16 @@ export function WorkspaceApp({
     setCharacterStudio({ targetKey, open: true });
   }, []);
   const [libraryDialog, setLibraryDialog] = useState<{ readonly kind: CanvasLibraryKind; readonly replaceKey?: string } | null>(null);
+  const [sharedAssetPickerOpen, setSharedAssetPickerOpen] = useState(false);
+  const [sharedAssetDraft, setSharedAssetDraft] = useState<{ readonly nodeKey: string; readonly draft: SharedProductionAssetDraft } | null>(null);
   const [featureMedia, setFeatureMedia] = useState<CanvasFeatureMediaSession | null>(null);
+  const closeFeatureMedia = useCallback(() => setFeatureMedia(null), []);
   const [atlasTool, setAtlasTool] = useState<CanvasAtlasToolSession | null>(null);
-  const featureModalOpen = featuresOpen || characterStudio?.open === true || libraryDialog != null || featureMedia != null || atlasTool != null;
+  const [videoReverseSetup, setVideoReverseSetup] = useState<VideoPromptReverseSetup | null>(null);
+  const reverseSubmissions = useRef(new Set<string>());
+  const featureModalOpen = (featuresOpen && featuresExpanded) || toolboxOpen || groupPresets !== null || layerComposition !== null ||
+    characterStudio?.open === true ||
+    libraryDialog != null || featureMedia != null || atlasTool != null || videoReverseSetup != null || sharedAssetPickerOpen || sharedAssetDraft != null;
   const [featureRequest, setFeatureRequest] = useState<CanvasInlineFeatureRequest | null>(null);
   /** 资产管理抽屉（原站 liblib 的左侧可调宽抽屉）。 */
   /** 缩放菜单（liblib 左下控件组里那个「72%」按钮弹出的菜单）。 */
@@ -2201,12 +2492,6 @@ export function WorkspaceApp({
     readonly y: number;
     readonly nodeKey: string;
   } | null>(null);
-  /**
-   * 分组右键菜单。
-   *
-   * 原站的分组只有「彩色框 + 小标签」两件东西，框上没有工具条；组动作（复制整组 /
-   * 折叠 / 添加到素材库 / 解散）因此收在这里——原站的组操作同样走右键菜单。
-   */
   const contextNodeEntry = useCanvasNodeEntry(nodeContextMenu?.nodeKey ?? "");
   const contextPreview = useCanvasNodeDerived(
     nodeContextMenu?.nodeKey ?? "",
@@ -2221,17 +2506,27 @@ export function WorkspaceApp({
   const contextMediaPath = contextImage?.localPath ?? contextOutput?.finalPath;
   const contextMediaName = contextImage?.name ?? contextOutput?.name
     ?? (contextNodeEntry?.type === "gen" || contextNodeEntry?.type === "asset" ? contextNodeEntry.data.name : undefined) ?? "媒体";
-  const [groupContextMenu, setGroupContextMenu] = useState<{
-    readonly x: number;
-    readonly y: number;
-    readonly groupId: string;
-  } | null>(null);
+  const contextLibraryMedia = contextNodeEntry?.type === "asset" && !contextNodeEntry.data.libraryResource &&
+    Boolean(contextNodeEntry.data.assetId) && (contextNodeEntry.data.source === "local" ||
+      Boolean(contextNodeEntry.data.providerConnectionId) && !cloudAssetAwaitingId({ id: contextNodeEntry.data.assetId }));
+  const contextCanShare = isDesktopRuntime() && (contextLibraryMedia || contextHasMedia && Boolean(contextMediaPath) ||
+    contextNodeEntry?.type === "gen" && contextNodeEntry.data.kind === "prompt");
   /** 4 步新手引导（原站首次进入画布时弹一次；浮坞「教程」格可以再次打开）。 */
   const [guideOpen, setGuideOpen] = useState(false);
+  const [assetsSubView, setAssetsSubView] = useState<CanvasAssetDrawerSubView>("library");
+  const [selectedLocalFolderId, setSelectedLocalFolderId] = useState<string | null>(null);
+  const [localFoldersRevision, setLocalFoldersRevision] = useState(0);
+  const [folderPickerFolders, setFolderPickerFolders] = useState<readonly ConnectedLocalFolder[] | null>(null);
+  const [manuscriptGuide, setManuscriptGuide] = useState<{ key: string; step: number } | null>(null);
   const canPasteCanvasNodes = useSyncExternalStore(
     subscribeCanvasNodeClipboard,
     hasCanvasNodeClipboard,
     hasCanvasNodeClipboard,
+  );
+  const highPerformanceCanvas = useSyncExternalStore(
+    subscribeHighPerformanceCanvas,
+    getHighPerformanceCanvasEnabled,
+    getHighPerformanceCanvasEnabled,
   );
   const [marqueeNodeKeys, setMarqueeNodeKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [marqueeSelectionEpoch, setMarqueeSelectionEpoch] = useState(0);
@@ -2272,17 +2567,66 @@ export function WorkspaceApp({
   /** 最近一次请求的计数作用域；晚到的扫描结果只合并增量，不覆盖当前作用域的计数。 */
   const countedAssetScopeKeyRef = useRef<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialSection, setSettingsInitialSection] = useState<GlobalSettingsSection | undefined>(undefined);
+  const [mattingSettingsTrigger, setMattingSettingsTrigger] = useState<HTMLButtonElement | null>(null);
+  const [modelSettingsTarget, setModelSettingsTarget] = useState<{
+    readonly providerId?: string;
+    readonly firstRun?: boolean;
+    readonly returnFocus: HTMLButtonElement | null;
+  } | null>(null);
+  const openModelSettings = useCallback((providerId: string, returnFocus: HTMLButtonElement | null) => {
+    setModelSettingsTarget({ providerId, returnFocus });
+    setSettingsOpen(true);
+  }, []);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyResourceAnchor, setHistoryResourceAnchor] = useState<{ x: number; y: number } | null>(null);
+  const historyResourceReturnFocus = useRef<HTMLElement | null>(null);
   const [historyInitialTaskId, setHistoryInitialTaskId] = useState<string | null>(null);
   const [realPersonDialogOpen, setRealPersonDialogOpen] = useState(false);
   const [videoLocalEdit, setVideoLocalEdit] = useState<{
     readonly nodeKey: string;
     readonly source: VideoLocalEditSource;
     readonly input: GenerationMediaInput;
+    readonly operation: VideoLocalEditResult["operation"];
   } | null>(null);
   const [videoPreparation, setVideoPreparation] = useState<VideoPreparationSource | null>(null);
+  const separationLaunchRef = useRef<((key: string, mode: AvSeparationMode) => void) | null>(null);
+  const launchSeparation = useCallback((key: string, mode: AvSeparationMode) => separationLaunchRef.current?.(key, mode), []);
+  const separationProbeRef = useRef<((key: string) => Promise<import("../../lib/videoPreparation").VideoPreparationProbe | null>) | null>(null);
+  const probeSeparation = useCallback((key: string) => separationProbeRef.current?.(key) ?? Promise.resolve(null), []);
+  const retakeLaunchRef = useRef<((key: string) => void) | null>(null);
+  const launchRetake = useCallback((key: string) => retakeLaunchRef.current?.(key), []);
   const [videoFrameCrop, setVideoFrameCrop] = useState<VideoFrameCropSession | null>(null);
+  const [videoSegmentTrim, setVideoSegmentTrim] = useState<VideoSegmentTrimSession | null>(null);
+  const segmentTrimLaunchRef = useRef<((key: string) => void) | null>(null);
+  const launchSegmentTrim = useCallback((key: string) => segmentTrimLaunchRef.current?.(key), []);
+  const segmentTrimContext = useMemo(() => ({ session: videoSegmentTrim, open: launchSegmentTrim }), [videoSegmentTrim, launchSegmentTrim]);
+  const [videoContinuation, setVideoContinuation] = useState<VideoContinuationSession | null>(null);
+  const [videoSubjectEdit, setVideoSubjectEdit] = useState<VideoSubjectEditSession | null>(null);
+  const subjectIntentRef = useRef(0);
+  const subjectLaunchRef = useRef<((key: string, mode: VideoSubjectMode) => void) | null>(null);
+  const launchSubjectEdit = useCallback((key: string, mode: VideoSubjectMode) => subjectLaunchRef.current?.(key, mode), []);
+  const continuationLaunchRef = useRef<((key: string) => void) | null>(null);
+  const launchContinuation = useCallback((key: string) => continuationLaunchRef.current?.(key), []);
+  const frameCropLaunchRef = useRef<((key: string) => void) | null>(null);
+  const launchFrameCrop = useCallback((key: string) => frameCropLaunchRef.current?.(key), []);
+  const frameCropContext = useMemo(() => ({ session: videoFrameCrop, open: launchFrameCrop }), [videoFrameCrop, launchFrameCrop]);
+  const [videoSubtitleErase, setVideoSubtitleErase] = useState<VideoSubtitleEraseSession | null>(null);
+  const [videoMatting, setVideoMatting] = useState<VideoMattingSession | null>(null);
+  const upscaleLaunchRef = useRef<((key: string) => void) | null>(null);
+  const launchUpscale = useCallback((key: string) => upscaleLaunchRef.current?.(key), []);
+  const mattingLaunchRef = useRef<((key: string) => void) | null>(null);
+  const launchMatting = useCallback((key: string) => mattingLaunchRef.current?.(key), []);
+  const frameCaptureLaunchRef = useRef<((key: string, kind: VideoFrameKind) => void) | null>(null);
+  const launchFrameCapture = useCallback((key: string, kind: VideoFrameKind) => frameCaptureLaunchRef.current?.(key, kind), []);
+  const frameCapture = useCanvasVideoFrameCapture(active, canvasId);
+  const frameCaptureActions = useMemo(() => ({ busy: frameCapture.busy, capture: launchFrameCapture }), [frameCapture.busy, launchFrameCapture]);
+  const subtitleEraseLaunchRef = useRef<((key: string, mode: SubtitleEraseMode) => void) | null>(null);
+  const launchSubtitleErase = useCallback((key: string, mode: SubtitleEraseMode) => subtitleEraseLaunchRef.current?.(key, mode), []);
+  const shotBreakdownLaunchRef = useRef<((key: string) => void) | null>(null);
+  const depthLaunchRef = useRef<((key: string) => void) | null>(null);
+  const launchDepth = useCallback((key: string) => depthLaunchRef.current?.(key), []);
+  const launchShotBreakdown = useCallback((key: string) => shotBreakdownLaunchRef.current?.(key), []);
   const canvasViewRef = useRef<CanvasViewModel | null>(null);
   const { selectedNodeKey, selectedEdgeId, zoom, pan, hasCanvasNodes } = useCanvas(
     useShallow((state) => {
@@ -2318,13 +2662,21 @@ export function WorkspaceApp({
     if (selectedNodeKey != null && canvasNodeKeys.has(selectedNodeKey)) keys.add(selectedNodeKey);
     return keys;
   }, [canvasNodeKeys, marqueeNodeKeys, selectedNodeKey]);
+  const selectedGroupIds = useMemo(() => [...marqueeNodeKeys].flatMap(key => {
+    const id = assetGroupIdFromFlowId(key);
+    return id == null ? [] : [id];
+  }), [marqueeNodeKeys]);
   const selectedGroupableNodeKeys = useMemo(
-    () => [...selectedCanvasNodeKeys],
-    [selectedCanvasNodeKeys],
+    () => [...selectedCanvasNodeKeys, ...selectedGroupIds.map(assetGroupFlowId)],
+    [selectedCanvasNodeKeys, selectedGroupIds],
   );
-  const canGroupSelectedNodes =
-    selectedGroupableNodeKeys.length >= 2 &&
-    selectedGroupableNodeKeys.length === selectedCanvasNodeKeys.size;
+  const canGroupSelectedNodes = selectedGroupableNodeKeys.length >= 2;
+  const selectionCanMakeStoryboard = useCanvas(state => canGroupSelectedNodes && selectedGroupableNodeKeys.length <= 25 &&
+    selectedGroupableNodeKeys.every(key => {
+      const node = state.nodes.asset.find(node => node.key === key) ?? state.nodes.gen.find(node => node.key === key)
+        ?? state.nodes.output.find(node => node.key === key);
+      return node != null && !node.parentId && ("kind" in node ? node.kind === "image" : node.mediaType === "image");
+    }));
   const {
     groupNodes,
     dissolveGroup,
@@ -2334,9 +2686,9 @@ export function WorkspaceApp({
     addOutput,
     patchNode,
     patchNodes,
-    removeNode: removeCanvasNode,
+    removeNode: removeCanvasNodeCommand,
     connect: connectCanvasStateNodes,
-    disconnect: disconnectCanvasEdge,
+    disconnect: disconnectCanvasEdgeCommand,
     reorderGenerationInput,
     applyNodeChanges,
     setView,
@@ -2366,6 +2718,7 @@ export function WorkspaceApp({
   const genNodeLayoutTokens = useCanvasNodeLayoutTokens("gen", selectedCanvasNodeKeys);
   const videoClipNodeLayoutTokens = useCanvasNodeLayoutTokens("videoClip", selectedCanvasNodeKeys);
   const directorNodeLayoutTokens = useCanvasNodeLayoutTokens("director", selectedCanvasNodeKeys);
+  const shotBreakdownLayoutTokens = useCanvasNodeLayoutTokens("shotBreakdown", selectedCanvasNodeKeys);
   const resultNodeLayoutTokens = useCanvasNodeLayoutTokens("result", selectedCanvasNodeKeys);
   // 保存调度与事件期读取共用的 store 句柄：非活跃画布冻结渲染后，后台进度写入不再
   // 触发组件重渲染与 effect 重跑，但断点与画布文档仍必须按时落盘；订阅与渲染解耦。
@@ -2382,6 +2735,11 @@ export function WorkspaceApp({
     <K extends CanvasNodeType>(type: K) => canvasNodesOfState(canvasStore.getState(), type),
     [canvasStore],
   );
+  const selectedCanvasOperationKeys = useCallback((): ReadonlySet<string> => {
+    if (!selectedGroupIds.length) return selectedCanvasNodeKeys;
+    const groups = canvasStore.getState().groups;
+    return new Set([...selectedCanvasNodeKeys, ...selectedGroupIds.flatMap(id => groups[id]?.childNodeIds ?? [])]);
+  }, [canvasStore, selectedCanvasNodeKeys, selectedGroupIds]);
   // 连线集合签名：连接关系变化时驱动依赖边的 effect/派生重建。
   const canvasEdgeSignature = useCanvas((state) =>
     state.graph.edges.map((edge) => edge.id).join(","),
@@ -2440,8 +2798,11 @@ export function WorkspaceApp({
    */
   const [pendingPromptFocusKey, setPendingPromptFocusKey] = useState<string | null>(null);
   const [scriptEditorKey, setScriptEditorKey] = useState<string | null>(null);
+  const [scriptEditorSection, setScriptEditorSection] = useState<string>();
+  const [scriptStoryboardKey, setScriptStoryboardKey] = useState<string | null>(null);
   const mediaSubmissionGuardRef = useRef(new Set<string>());
   const promptSubmissionGuardRef = useRef(new Set<string>());
+  const groupTextSubmissions = useRef(new Map<string, { signal: AbortSignal; taskId?: string }>());
   const textTranslationGuardRef = useRef(new Set<string>());
   const scriptMediaCreationGuardRef = useRef(new Set<string>());
   const scriptBatchSubmissionGuardRef = useRef(new Set<string>());
@@ -2452,7 +2813,8 @@ export function WorkspaceApp({
   );
   const clipSubmissionsRef = useRef(new Set<string>());
   const clipRemoteBusyRef = useRef(new Set<string>());
-  const [clipTimeline, setClipTimeline] = useState<{ key: string; autoStart: boolean } | null>(null);
+  const [clipTimeline, setClipTimeline] = useState<{ key: string; autoStart: boolean; docked?: boolean } | null>(null);
+  const [clipDockHeight, setClipDockHeight] = useState(232);
   const clipRenderJobs = useQuery({
     queryKey: ["clip-renders", canvasId], queryFn: () => clipRenderClient.list(canvasId), enabled: isDesktopRuntime(),
     refetchInterval: query => active && query.state.data?.some(clipJobActive) ? 1500 : false,
@@ -2564,7 +2926,7 @@ export function WorkspaceApp({
   // refreshCloudAssets 是稳定回调（依赖为空），通过 ref 读取当前分组避免重建。
   const selectedAssetGroupIdRef = useRef<string | null>(null);
   // 分页查询稳定回调读取的当前类型 / 防抖搜索词 / 页码。
-  const assetKindRef = useRef<AssetKind>("image");
+  const assetKindRef = useRef<AssetPanelKind>("all");
   const committedAssetSearchRef = useRef("");
   const cloudAssetPageRef = useRef(1);
   const localAssetPageRef = useRef(1);
@@ -2690,6 +3052,19 @@ export function WorkspaceApp({
   const [previewOutputNodeKey, setPreviewOutputNodeKey] = useState<string | null>(null);
   const [previewAssetNodeKey, setPreviewAssetNodeKey] = useState<string | null>(null);
   const [previewAsset, setPreviewAsset] = useState<AssetItem | null>(null);
+  const [panoramaPreviewSource, setPanoramaPreviewSource] = useState<CanvasPanoramaSource | null>(null);
+  useEffect(() => { setPanoramaPreviewSource(null); }, [canvasId]);
+  const [imageToolsBusy, setImageToolsBusy] = useState(false);
+  const [replaceImageSource, setReplaceImageSource] = useState<AssetNodeData | null>(null);
+  const replaceImageOwner = useRef<AssetNodeData | null>(null);
+  const replaceImageAbort = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (active) return;
+    replaceImageOwner.current = null;
+    replaceImageAbort.current?.abort();
+    setReplaceImageSource(null);
+  }, [active]);
+  useEffect(() => () => { replaceImageOwner.current = null; replaceImageAbort.current?.abort(); }, [canvasId]);
   const handleGenNodeSizeChange = useCallback((key: string, dimensions: CanvasNodeDimensions) => {
     setGenNodeSizes((current) => {
       const previous = current[key];
@@ -2711,6 +3086,7 @@ export function WorkspaceApp({
     genNodeLayoutTokens,
     screenplayNodeLayoutTokens,
     directorNodeLayoutTokens,
+    shotBreakdownLayoutTokens,
     resultNodeLayoutTokens,
     outputNodeLayoutTokens,
   ].join("");
@@ -2724,15 +3100,13 @@ export function WorkspaceApp({
       })),
       ...canvasNodesNow("gen").map((node) => ({ ...node, ...genNodeDimensionsFor(node) })),
       ...canvasNodesNow("director").map(node => liveCanvasNodeRect({ type: "director", data: node })),
+      ...canvasNodesNow("shotBreakdown").map(node => liveCanvasNodeRect({ type: "shotBreakdown", data: node })),
       ...canvasNodesNow("screenplay").map((node) => ({
         x: node.x,
         y: node.y,
-        ...(genNodeSizes[node.key] ?? (node.config.scriptGenerator ? {
+        ...(genNodeSizes[node.key] ?? {
           width: SCRIPT_GENERATOR_NODE_SIZE, height: SCRIPT_GENERATOR_NODE_SIZE,
-        } : {
-          width: SCREENPLAY_NODE_WIDTH,
-          height: usesCoarsePointer() ? SCREENPLAY_NODE_COARSE_HEIGHT : SCREENPLAY_NODE_HEIGHT,
-        })),
+        }),
       })),
       ...canvasNodesNow("result").map((node) => ({
         x: node.x,
@@ -2750,6 +3124,58 @@ export function WorkspaceApp({
   const mediaInputTargetKeysRef = useRef<ReadonlySet<string>>(new Set());
   // 提示内容 module 持有 canonical documents 与节点级 handle；视口裁剪不会丢内容。
   const [promptContents] = useState(createPromptContentModule);
+  const removeMixedReferences = useCallback(<T,>(remove: (reconcile?: CanvasReferenceRemovalReconciler) => T): T => {
+    const state = canvasStore.getState();
+    if (!state.assetEdges.length) return remove();
+    const model = canvasReadModelOfState(state);
+    const mixedInputs = new Map<string, ReadonlySet<string>>();
+    for (const node of model.nodes.gen) {
+      if (node.kind !== "video") continue;
+      const selection = node.config.modelSelection;
+      const remote = providerCatalog.find(entry => entry.provider.id === selection.providerId)?.models
+        .find(model => model.definitionId === selection.modelDefinitionId)?.remoteModelId;
+      if (!remote || !isSeedance25VideoModel(remote)) continue;
+      const inputs = model.resolveInputs(node.key).media;
+      if (inputs.length && usesMixedReferenceOrder(
+        node.config.continuation ? "extend" : node.config.videoMode ?? node.config.seedanceTaskMode, inputs, true,
+      )) mixedInputs.set(node.key, new Set(inputs.map(input => input.key)));
+    }
+    if (!mixedInputs.size) return remove();
+
+    const before = promptContents.snapshotAll();
+    state.setPromptDocuments(before);
+    return remove(next => {
+      if (state.assetEdges === next.assetEdges) return {};
+      const model = canvasReadModelOfState(next);
+      let documents: Record<string, PromptContentDocumentV1> | undefined;
+      let nodesById: Record<string, CanvasNodeEntry> | undefined;
+      for (const [key, previousKeys] of mixedInputs) {
+        const entry = next.nodesById[key];
+        if (entry?.type !== "gen" || entry.data.kind !== "video") continue;
+        const remaining = new Set(model.resolveInputs(key).media.map(input => input.key));
+        if ([...previousKeys].every(inputKey => remaining.has(inputKey))) continue;
+
+        // New references follow the remaining visible list instead of reusing a deleted ordinal.
+        const slots = entry.data.config.inputSlots;
+        if (slots?.includes(null)) {
+          (nodesById ??= { ...next.nodesById })[key] = {
+            ...entry, data: { ...entry.data, config: { ...entry.data.config, inputSlots: slots.filter(slot => slot !== null) } },
+          };
+        }
+        const document = before[key];
+        if (!document) continue;
+        const items = document.items.filter(item => item.kind !== "media_reference" ||
+          !previousKeys.has(item.canvasNodeKey) || remaining.has(item.canvasNodeKey));
+        if (items.length === document.items.length) continue;
+        (documents ??= { ...before })[key] = { ...document, items };
+      }
+      return { ...(nodesById && { nodesById }), ...(documents && { promptDocuments: documents }) };
+    });
+  }, [canvasStore, promptContents, providerCatalog]);
+  const removeCanvasNode = useCallback((key: string) =>
+    removeMixedReferences(reconcile => removeCanvasNodeCommand(key, reconcile)), [removeCanvasNodeCommand, removeMixedReferences]);
+  const disconnectCanvasEdge = useCallback((edgeId: string) =>
+    removeMixedReferences(reconcile => disconnectCanvasEdgeCommand(edgeId, reconcile)), [disconnectCanvasEdgeCommand, removeMixedReferences]);
   const programmaticPromptWriteRef = useRef(new Set<string>());
   const replaceGeneratedPrompt = useCallback(
     (nodeKey: string, text: string, candidates: readonly MentionCandidate[]) => {
@@ -2798,24 +3224,6 @@ export function WorkspaceApp({
     new Map<string, { edgeId: string; sourceKey: string; text: string; importedText: string }>(),
   );
   const canvasViewportRef = useRef<HTMLDivElement | null>(null);
-  // 视口裁剪开关：仅在容器有真实布局尺寸时启用 React Flow 的
-  // onlyRenderVisibleElements（画布上大量节点离屏时跳过整棵 DOM 子树）。
-  // 测试环境（jsdom）永不启用：测试会伪造视口 rect 驱动拖拽几何，
-  // 与裁剪所依赖的真实布局互相冲突。
-  const [canvasViewportMeasured, setCanvasViewportMeasured] = useState(false);
-  useEffect(() => {
-    if (!active || import.meta.env.MODE === "test") return;
-    const container = canvasViewportRef.current;
-    if (!container || typeof ResizeObserver === "undefined") return;
-    const measure = () => {
-      const rect = container.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) setCanvasViewportMeasured(true);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(container);
-    return () => observer.disconnect();
-  }, [active]);
   const [externalMediaDropHover, setExternalMediaDropHover] = useState(false);
   // React Flow 实例引用：命令式视口操作（恢复视图/锚点缩放/坐标换算）的唯一入口。
   const flowInstanceRef = useRef<ReactFlowInstance<CanvasFlowNode, CanvasFlowEdge> | null>(null);
@@ -2924,17 +3332,15 @@ export function WorkspaceApp({
         importedPromptSourcesRef.current.clear();
         // 首次挂载时编辑器尚未创建，read() 读不到 pendingRestore 中的存档。
         const restoredPromptDocuments = promptContents.snapshotAll();
-        const restoredInputsFor = createCanvasInputResolver(
-          canvasNodesByKeyFromDocument(document),
-          document.assetEdges,
-        );
-        for (const node of document.genNodes) {
-          if (node.kind === "prompt") continue;
-          const sources = restoredInputsFor(node.key).texts;
-          const hasSavedContent = restoredPromptDocuments[node.key]?.items.some(
-            (item) => item.kind !== "text" || item.text.trim().length > 0,
-          );
-          if (!sources.length || !hasSavedContent) continue;
+        const targets = new Set(document.assetEdges.map(edge => edge.toKey));
+        const candidates = document.genNodes.filter(node => node.kind !== "prompt" && targets.has(node.key) &&
+          restoredPromptDocuments[node.key]?.items.some(item => item.kind !== "text" || item.text.trim().length > 0));
+        const restoredInputsFor = candidates.length ? createCanvasInputResolver(
+          canvasNodesByKeyFromDocument(document), document.assetEdges,
+        ) : null;
+        for (const node of candidates) {
+          const sources = restoredInputsFor!(node.key).texts;
+          if (!sources.length) continue;
           importedPromptSourcesRef.current.set(node.key, {
             edgeId: sources.map((source) => source.edgeId).join("\n"),
             sourceKey: sources.map((source) => source.sourceKey).join("\n"),
@@ -2960,7 +3366,7 @@ export function WorkspaceApp({
   );
 
   const validateCanvasDelete = useCallback(async () => {
-    if (startingNodeKeys.size > 0 || scriptBatchSubmissionGuardRef.current.size > 0) {
+    if (startingNodeKeys.size > 0 || scriptBatchSubmissionGuardRef.current.size > 0 || reverseSubmissions.current.size > 0) {
       throw new Error("此画布仍有任务正在执行，请先暂停工作流或等待任务完成后再删除。");
     }
     if (!isDesktopRuntime()) return;
@@ -2987,7 +3393,6 @@ export function WorkspaceApp({
     hydrated: canvasHydrated,
     flush: flushCanvasDocument,
     schedule: scheduleCanvasSave,
-    documentChanged,
   } = canvasPersistence;
   // 会话控制器动作与视口 input 监听都经 latest-ref 读最新保存调度：提示词编辑器的
   // input 会冒泡触发防抖保存，退订窗口里的那次击键不能丢一次落盘。订阅只跟
@@ -3036,15 +3441,13 @@ export function WorkspaceApp({
 
   useEffect(() => {
     if (!canvasHydrated) return;
-    documentChanged();
     let lastNodes = canvasStore.getState().nodesById;
     let lastEdges = canvasStore.getState().assetEdges;
     let lastGroups = canvasStore.getState().groups;
     let lastZoom = canvasStore.getState().zoom;
     let lastPan = canvasStore.getState().pan;
     return canvasStore.subscribe((state) => {
-      // 分组元数据（名称、折叠态）也是画布文档的一部分：只改分组时同样要排期保存，
-      // 否则存档里的 collapsed 会停在旧值，重开画布就丢掉了这次折叠/展开。
+      // 改名、换色或只改组框尺寸时也要保存画布。
       const contentChanged =
         state.nodesById !== lastNodes ||
         state.assetEdges !== lastEdges ||
@@ -3059,20 +3462,12 @@ export function WorkspaceApp({
       // 用户命令（成组、改名、折叠、粘贴、撤销、拖动提交）立刻落盘：明确的一次操作
       // 不该排在防抖窗口之后，否则紧接着切画布或关窗就会丢掉这次改动。被动测量
       // （尺寸回存、选中同步）、机器批写与视图变化仍走防抖，避免连续写入打爆落盘。
+      scheduleCanvasSaveRef.current();
       if (contentChanged && canvasStore.lastWriteWasUserCommand()) {
         void flushCanvasDocument().catch(() => undefined);
-        return;
       }
-      documentChanged();
     });
-  }, [canvasHydrated, documentChanged, canvasStore, flushCanvasDocument]);
-
-  // 首次进入画布时自动弹 4 步引导；看过之后不再自动弹（浮坞「教程」格仍可打开）。
-  useEffect(() => {
-    if (!canvasHydrated) return;
-    if (readOnboardingSeen()) return;
-    setGuideOpen(true);
-  }, [canvasHydrated]);
+  }, [canvasHydrated, canvasStore, flushCanvasDocument]);
 
   useEffect(() => {
     if (!canvasHydrated || !active) return;
@@ -3141,14 +3536,11 @@ export function WorkspaceApp({
 
   // 只有实现了云端素材库的连接才会出现在素材库来源里：RD API 这类只有生成接口的
   // 网关没有素材库接口，列出来只会让面板把上游 404 当成素材库故障展示。
+  const assetAccounts = useAssetLibraryAccounts(active);
   const availableAssetProviders = useMemo(
-    () =>
-      assetLibraryProviders(
-        providerCatalog.map((entry) => entry.provider).filter((provider) => provider.enabled),
-      ),
-    [providerCatalog],
+    () => (assetAccounts.data ?? []).map(qualifyAssetLibraryAccount),
+    [assetAccounts.data],
   );
-
   const persistWorkspaceUi = useCallback(
     (providerId: string | null, source: AssetLibrarySource) => {
       if (providerId) persistActiveAssetProviderId(providerId);
@@ -3204,10 +3596,10 @@ export function WorkspaceApp({
   }, []);
 
   const assetProvider = useMemo(() => {
-    if (isDesktopRuntime() && !workspaceUiHydrated && !activeAssetProviderId) {
+    if (isDesktopRuntime() && !workspaceUiHydrated) {
       return null;
     }
-    return resolveActiveAssetLibraryProvider(availableAssetProviders, activeAssetProviderId);
+    return resolveAssetLibraryAccount(availableAssetProviders, activeAssetProviderId);
   }, [activeAssetProviderId, availableAssetProviders, workspaceUiHydrated]);
 
   const rememberAssetProvider = useCallback(
@@ -3237,6 +3629,7 @@ export function WorkspaceApp({
       rememberAssetProvider(providerConnectionId);
       setCloudAssets([]);
       setAssetGroups([]);
+      setPickedAssets([]);
       selectedAssetGroupIdRef.current = null;
       setSelectedAssetGroupId(null);
       setGroupsError(null);
@@ -3347,7 +3740,7 @@ export function WorkspaceApp({
           groupId: selectedAssetGroupIdRef.current,
           pageNumber,
           pageSize: ASSET_PAGE_SIZE,
-          kind,
+          kind: kind === "all" ? null : kind,
           name: name || null,
         })
         .then(
@@ -3507,9 +3900,10 @@ export function WorkspaceApp({
     );
     void localBase64AssetClient
       .listAssets({
-        mediaType,
+        mediaType: mediaType === "all" ? null : mediaType,
         name: name || null,
         groupId,
+        ...(assetProjectOnlyRef.current && !assetReferenceQueryRef.current ? { canvasId } : {}),
         page: pageNumber,
         pageSize: ASSET_PAGE_SIZE,
       })
@@ -3540,7 +3934,7 @@ export function WorkspaceApp({
       .finally(() => {
         if (requestId === localAssetsRequestRef.current) setLocalAssetsLoading(false);
       });
-  }, []);
+  }, [canvasId]);
 
   // 本地素材分组：列表拉取保持选中（分组消失时回退「全部素材」），失败不阻塞浏览。
   const refreshLocalAssetGroups = useCallback((): void => {
@@ -3580,33 +3974,24 @@ export function WorkspaceApp({
   }, []);
 
   const handleCreateLocalAssetGroup = useCallback(
-    (name: string) => {
+    async (name: string) => {
       setCreatingLocalGroup(true);
-      void localBase64AssetClient
-        .createGroup({ name })
-        .then(
-          (group) => {
-            setNewLocalGroupDialogOpen(false);
-            frontendLog(
-              "info",
-              `[assets] 本地素材分组已创建: groupId=${group.id}, name=${group.name}`,
-            );
-            selectedLocalAssetGroupIdRef.current = group.id;
-            setSelectedLocalAssetGroupId(group.id);
-            // 本地先插入保证选择器立即可见；后台刷新同步计数。
-            setLocalAssetGroups((current) =>
-              current.some((entry) => entry.id === group.id) ? current : [...current, group],
-            );
-            refreshLocalAssetGroups();
-          },
-          (error: unknown) => {
-            const formatted = formatRawBackendError(error);
-            frontendLog("error", `[assets] 本地素材分组创建失败: 错误: ${formatted}`);
-            // 同名冲突最常见；弹窗挡着面板错误区，直接 toast 给出结论。
-            toast.error("新建本地分组失败", { description: backendErrorMessage(error) });
-          },
-        )
-        .finally(() => setCreatingLocalGroup(false));
+      try {
+        const group = await localBase64AssetClient.createGroup({ name });
+        setNewLocalGroupDialogOpen(false);
+        frontendLog("info", `[assets] 本地素材分组已创建: groupId=${group.id}, name=${group.name}`);
+        selectedLocalAssetGroupIdRef.current = group.id;
+        setSelectedLocalAssetGroupId(group.id);
+        setLocalAssetGroups((current) =>
+          current.some((entry) => entry.id === group.id) ? current : [...current, group],
+        );
+        refreshLocalAssetGroups();
+      } catch (error) {
+        frontendLog("error", `[assets] 本地素材分组创建失败: 错误: ${formatRawBackendError(error)}`);
+        throw error;
+      } finally {
+        setCreatingLocalGroup(false);
+      }
     },
     [refreshLocalAssetGroups],
   );
@@ -3723,7 +4108,7 @@ export function WorkspaceApp({
     setObjectStorageLoading(true);
     void tosStagingClient
       .listLocalAssets({
-        mediaType,
+        mediaType: mediaType === "all" ? null : mediaType,
         name: name || null,
         page: pageNumber,
         pageSize: ASSET_PAGE_SIZE,
@@ -4110,7 +4495,8 @@ export function WorkspaceApp({
         : cloudCollection === "library"
           ? (selectedAssetGroupId ?? "")
           : "";
-    const filterKey = `${assetKind}|${committedAssetSearch}|${groupSegment}`;
+    const scope = assetLibrarySource === "local" && assetProjectOnly ? canvasId : "";
+    const filterKey = `${assetKind}|${committedAssetSearch}|${groupSegment}|${scope}`;
     if (assetQueryFilterKeyRef.current === filterKey) return;
     assetQueryFilterKeyRef.current = filterKey;
     if (!assetQueryFilterArmedRef.current) {
@@ -4135,6 +4521,8 @@ export function WorkspaceApp({
     }
   }, [
     assetKind,
+    assetProjectOnly,
+    canvasId,
     assetLibrarySource,
     cloudCollection,
     assetProvider,
@@ -4190,15 +4578,22 @@ export function WorkspaceApp({
       realPersonGroup?: RealPersonGroup,
       options?: {
         readonly destination?: AssetLibrarySource | "object_storage";
+        readonly targetGroupId?: string | null;
+        readonly kinds?: readonly MediaLibraryKind[];
+        readonly signal?: AbortSignal;
+        readonly onError?: (message: string) => void;
+        readonly alwaysToast?: boolean;
       },
     ): Promise<number> => {
       const destination = realPersonGroup ? "cloud" : (options?.destination ?? assetLibrarySource);
       const uploadOutsideCurrentLibrary = destination !== assetLibrarySource;
+      const showToast = options?.alwaysToast === true || uploadOutsideCurrentLibrary;
       const reportError = (message: string) => {
         if (destination === "cloud") setAssetsError(message);
         else if (destination === "object_storage") setObjectStorageError(message);
         else setLocalAssetsError(message);
-        if (uploadOutsideCurrentLibrary) toast.error(message);
+        if (showToast) toast.error(message);
+        options?.onError?.(message);
       };
       // 非桌面（浏览器预览）环境：文件选择器直接返回空，明确提示而非静默无反应。
       if (!isDesktopRuntime()) {
@@ -4228,7 +4623,8 @@ export function WorkspaceApp({
           return 0;
         }
       }
-      const files = await pickLocalMediaFiles();
+      const files = await pickLocalMediaFiles(options?.kinds);
+      if (options?.signal?.aborted) return 0;
       if (files.length === 0) {
         toast.info("未选择文件，已取消上传。");
         return 0;
@@ -4245,7 +4641,7 @@ export function WorkspaceApp({
       for (const filePath of files) {
         const name = filePath.split(/[\\/]/).pop() ?? filePath;
         const kind = inferMediaKindFromName(filePath);
-        if (!kind) {
+        if (!kind || (options?.kinds && !options.kinds.includes(kind))) {
           unsupportedFiles.push(name);
           continue;
         }
@@ -4286,8 +4682,8 @@ export function WorkspaceApp({
               localPath: candidate.filePath,
               name: candidate.name,
               // 上传目标跟随面板当前选中的本地分组（全部/未分组 = 未分组）。
-              groupId: uploadTargetLocalGroupId(),
-            });
+              groupId: options?.targetGroupId === undefined ? uploadTargetLocalGroupId() : options.targetGroupId,
+            }, canvasId);
             startedCount += 1;
             setAssetUploads((current) =>
               current.map((entry) =>
@@ -4320,6 +4716,7 @@ export function WorkspaceApp({
                     name: candidate.name,
                     // 真人素材上传用平台数值分组 ID；普通上传沿用面板当前选中的分组。
                     groupId:
+                      realPersonGroup == null && options?.targetGroupId !== undefined ? options.targetGroupId :
                       realPersonGroup != null
                         ? String(realPersonGroup.id)
                         : selectedAssetGroupIdRef.current,
@@ -4357,7 +4754,8 @@ export function WorkspaceApp({
           else if (destination === "object_storage")
             setObjectStorageError(backendErrorMessage(error));
           else setLocalAssetsError(backendErrorMessage(error));
-          if (uploadOutsideCurrentLibrary) toast.error("上传失败", { description: backendErrorMessage(error) });
+          if (showToast) toast.error("上传失败", { description: backendErrorMessage(error) });
+          options?.onError?.(backendErrorMessage(error));
         }
       }
       if (unsupportedFiles.length > 0) {
@@ -4365,10 +4763,11 @@ export function WorkspaceApp({
         if (destination === "cloud") setAssetsError(message);
         else if (destination === "object_storage") setObjectStorageError(message);
         else setLocalAssetsError(message);
-        if (uploadOutsideCurrentLibrary) toast.error(message);
+        if (showToast) toast.error(message);
+        options?.onError?.(message);
       }
       if (startedCount > 0 && destination === "local") refreshLocalAssets("upload-finished");
-      if (startedCount > 0 && uploadOutsideCurrentLibrary) {
+      if (startedCount > 0 && showToast) {
         if (destination === "local") toast.success(`已保存 ${startedCount} 项素材到本地素材库`);
         else {
           const target = destination === "object_storage" ? "对象存储" : "云端素材库";
@@ -4384,7 +4783,7 @@ export function WorkspaceApp({
       }
       return startedCount;
     },
-    [assetLibrarySource, assetProvider, refreshLocalAssets, uploadTargetLocalGroupId],
+    [assetLibrarySource, assetProvider, canvasId, refreshLocalAssets, uploadTargetLocalGroupId],
   );
 
   /** 把已保存的图片/视频产物写入明确选择的目标。 */
@@ -4732,7 +5131,7 @@ export function WorkspaceApp({
         }
         toast.success("已保存到对象存储，可在云端素材的对象存储列表查看");
       } else if (assetLibrarySource === "cloud" && reachedLibrary) {
-        if (assetProvider) {
+        if (assetProvider && payload.job?.importTarget?.providerConnectionId === assetProvider.id) {
           void refreshCloudAssets(assetProvider.id, "upload-finished");
           refreshAssetGroups(assetProvider.id);
           // 云端上传完成后按素材类型增量更新角标：不做全库重扫（那是「面板打开时扫一次」的成本）。
@@ -5041,13 +5440,14 @@ export function WorkspaceApp({
   /** 各创建入口共用模型默认值与落点避让；由调用方提交节点或完整子图。 */
   const createGenNode = useCallback(
     (kind: CanvasGenNodeKind, x: number, y: number) => {
-      const { width, height } = genNodeDimensions(kind);
+      const { width, height } = kind === "image" ? imageDraftDimensions() : genNodeDimensions(kind);
       const position = dropPosition(x, y, width, height);
       const node: GenNodeData =
         kind === "video"
           ? {
               key: genNodeKey(),
               kind,
+              name: nextNamedGenerator(canvasNodesOfState(canvasStore.getState(), "gen"), "video"),
               config: createVideoNodeConfig(nodeModelSelections.video, providerCatalogLoaded),
               ...position,
             }
@@ -5055,6 +5455,7 @@ export function WorkspaceApp({
             ? {
                 key: genNodeKey(),
                 kind,
+                name: nextNamedGenerator(canvasNodesOfState(canvasStore.getState(), "gen"), "audio"),
                 config: createAudioNodeConfig(nodeModelSelections.audio, providerCatalogLoaded),
                 ...position,
               }
@@ -5062,13 +5463,17 @@ export function WorkspaceApp({
               ? {
                   key: genNodeKey(),
                   kind,
-                  name: nextTextNodeName(canvasNodesOfState(canvasStore.getState(), "gen")),
+                  name: nextNamedGenerator(canvasNodesOfState(canvasStore.getState(), "gen"), "prompt"),
                   config: createPromptNodeConfig(nodeModelSelections.prompt, providerCatalogLoaded),
                   ...position,
                 }
               : {
                   key: genNodeKey(),
                   kind,
+                  name: nextNamedGenerator([
+                    ...canvasNodesOfState(canvasStore.getState(), "gen"),
+                    ...canvasNodesOfState(canvasStore.getState(), "asset"),
+                  ], "image"),
                   config: createImageNodeConfig(nodeModelSelections.image, providerCatalogLoaded),
                   ...position,
                 };
@@ -5087,16 +5492,15 @@ export function WorkspaceApp({
 
   /** 创建独立剧本节点；复用全局文本模型连接。 */
   const createScreenplayNode = useCallback(
-    (x: number, y: number, legacy = false) => {
-      const position = dropPosition(x, y, legacy ? SCREENPLAY_NODE_WIDTH : SCRIPT_GENERATOR_NODE_SIZE,
-        legacy ? SCREENPLAY_NODE_HEIGHT : SCRIPT_GENERATOR_NODE_SIZE);
+    (x: number, y: number, variant?: "legacy") => {
+      const position = dropPosition(x, y, SCRIPT_GENERATOR_NODE_SIZE, SCRIPT_GENERATOR_NODE_SIZE);
       const node: ScreenplayNodeData = {
         key: screenplayNodeKey(),
         kind: "screenplay",
         ...position,
         config: {
           ...createScreenplayNodeConfig(nodeModelSelections.prompt, providerCatalogLoaded),
-          ...(!legacy ? { scriptGenerator: emptyScriptGenerator() } : {}),
+          scriptGenerator: emptyScriptGenerator(variant),
         },
       };
       return node;
@@ -5127,6 +5531,20 @@ export function WorkspaceApp({
     [canvasStore, dropPosition],
   );
 
+  const createVideoSwitchNode = (position: { x: number; y: number }): Extract<GenNodeData, { kind: "video" }> => {
+    const models = videoSwitchModels(providerCatalog);
+    const preferred = models.find(model => model.selection.providerId === nodeModelSelections.video.providerId &&
+      model.selection.modelDefinitionId === nodeModelSelections.video.modelDefinitionId) ?? models[0];
+    return {
+      key: genNodeKey(), kind: "video", name: "元素替换", ...position, measured: VIDEO_SWITCH_SIZE,
+      config: {
+        ...createVideoNodeConfig(preferred?.selection ?? { providerId: "", modelDefinitionId: "" }, true),
+        videoSwitch: "swap", videoMode: "reference", seedanceTaskMode: "reference", autoLink: false,
+        generationCount: 1, parameterValues: { resolution: preferred?.defaultResolution ?? "720p" },
+      },
+    };
+  };
+
   /** 先准备完整节点，再由菜单将节点和可选连线一次写入。 */
   const createQuickAddEntry = (kind: CanvasQuickAddKind, x: number, y: number): CanvasNodeEntry => {
     switch (kind) {
@@ -5136,12 +5554,14 @@ export function WorkspaceApp({
         return { type: "gen", data: createGenNode("image", x, y) };
       case "video":
         return { type: "gen", data: createGenNode("video", x, y) };
+      case "video_switch":
+        return { type: "gen", data: createVideoSwitchNode(dropPosition(x, y, VIDEO_SWITCH_SIZE.width, VIDEO_SWITCH_SIZE.height)) };
       case "audio":
         return { type: "gen", data: createGenNode("audio", x, y) };
       case "screenplay":
         return { type: "screenplay", data: createScreenplayNode(x, y) };
       case "screenplay_legacy":
-        return { type: "screenplay", data: createScreenplayNode(x, y, true) };
+        return { type: "screenplay", data: createScreenplayNode(x, y, "legacy") };
       case "video_clip":
         return { type: "videoClip", data: createVideoClipNode(x, y) };
       case "director":
@@ -5156,6 +5576,11 @@ export function WorkspaceApp({
           previewUrl: null,
         } };
       case "shot_breakdown":
+        return { type: "shotBreakdown", data: {
+          key: `shot-breakdown-${crypto.randomUUID()}`, kind: "shot_breakdown", name: "逐帧拉片",
+          ...dropPosition(x, y, SHOT_BREAKDOWN_SIZE.width, SHOT_BREAKDOWN_SIZE.height),
+          dimensions: BREAKDOWN_DIMENSIONS.map(d => d.key),
+        } };
       case "reference":
         // 原站有、本项目后端尚未提供的节点类型：入口在菜单里已给出说明。
         throw new Error("该节点类型后端暂未接入");
@@ -5253,9 +5678,9 @@ export function WorkspaceApp({
   }, [selectNode]);
 
   /** 打开本地剪辑时间轴，剪辑决策按节点持久化。 */
-  const handleOpenVideoClipEditor = useCallback((key: string) => {
+  const handleOpenVideoClipEditor = useCallback((key: string, docked = false) => {
     closeNodeEditor();
-    setClipTimeline({ key, autoStart: false });
+    setClipTimeline({ key, autoStart: false, docked });
   }, [closeNodeEditor]);
 
   const submitClipRender = useCallback(async (key: string, body: Omit<StartClipRender, "requestId">) => {
@@ -5278,6 +5703,7 @@ export function WorkspaceApp({
     if (canvasStore.getState().nodesById[key]?.type !== "videoClip") { await clipRenderClient.cancel(accepted.id); return; }
     const result = await clipRenderJobs.refetch();
     if (result.error) throw new Error(`Agent已受理，但读取进度失败：${backendErrorMessage(result.error)}。请重新读取原任务记录。`);
+    return accepted.id;
   }, [canvasStore, updateVideoClipConfig, clipRenderJobs.refetch]);
 
   /**
@@ -5303,7 +5729,14 @@ export function WorkspaceApp({
         return;
       }
       const inputs = videoClipInputsFor(canvasReadModelOfState(canvasStore.getState()), nodeKey);
-      const slots = assignVideoClipSlots(mode, inputs);
+      // In smart mix, connected audio is rendered on the local soundtrack. Keep it separate
+      // from the LibTV-compatible video slots sent to the planner.
+      const slotInputs = mode.modeKey === "smartMixCut" ? inputs.filter(input => input.nodeType !== "audio") : inputs;
+      if (mode.modeKey === "smartMixCut" && inputs.length - slotInputs.length > 30) {
+        setNodeStartError(nodeKey, "音频最多 30 个");
+        return;
+      }
+      const slots = assignVideoClipSlots(mode, slotInputs);
       const issue = videoClipSlotIssue(mode, slots);
       if (issue) {
         setNodeStartError(nodeKey, issue);
@@ -5311,7 +5744,7 @@ export function WorkspaceApp({
       }
       // 有素材没被当前模式采用（多为切换模式后残留，或超过槽位上限）：
       // 它们不会进合成载荷，必须明确告知用户，不能静默丢弃。
-      const unused = videoClipUnusedMaterials(mode, inputs, slots);
+      const unused = videoClipUnusedMaterials(mode, slotInputs, slots);
       if (unused.overflow.length > 0) {
         const detail = unused.overflow
           .map((entry) => `${entry.label}最多 ${entry.max} 个（还有 ${entry.count} 个素材未使用）`)
@@ -5409,7 +5842,7 @@ export function WorkspaceApp({
     scheduleCanvasSaveRef.current();
   }, [updateVideoClipConfig]);
 
-  const renderClipTimeline = useCallback(async (clips: readonly ClipEdit[], intelligent: boolean, settings: ClipTimelineSettings, instructions: string) => {
+  const renderClipTimeline = useCallback(async (clips: readonly ClipEdit[], intelligent: boolean, settings: ClipTimelineSettings, instructions: string, exportParams?: VideoClipParams) => {
     const key = clipTimeline?.key;
     if (!key || clipSubmissionsRef.current.has(key)) return;
     const entry = canvasStore.getState().nodesById[key];
@@ -5431,8 +5864,9 @@ export function WorkspaceApp({
       const targets = clips.filter((clip, index) => !clips.slice(0, index).some(previous => previous.target.kind === "url"
         ? clip.target.kind === "url" && previous.target.url === clip.target.url && previous.target.mediaType === clip.target.mediaType && previous.target.canvasNodeKey === clip.target.canvasNodeKey
         : sameMediaReferenceTarget(previous.target, clip.target)));
-      const mix = entry.data.config.modeKey === "smartMixCut" && targets.length >= 5;
-      await submitClipRender(key, { canvasId, sourceNodeId: key, name: entry.data.config.outputName, params: resolveVideoClipParams(entry.data.config), clips, planner, settings,
+      const mix = entry.data.config.modeKey === "smartMixCut";
+      if (intelligent && mix && targets.length < 5) throw new Error("还需添加生成视频（至少 5 个）");
+      return await submitClipRender(key, { canvasId, sourceNodeId: key, name: entry.data.config.outputName, params: exportParams ?? resolveVideoClipParams(entry.data.config), clips, planner, settings,
         agent: intelligent ? { mode: mix ? "smart_mix_cut" : "default", video: null, speech: null,
           materials: targets.map(clip => ({ slotKey: mix ? "generatedVideo" : "video", nodeType: "video", displayName: clip.name, role: "reference_video", text: null, target: clip.target })) } : null });
     } finally {
@@ -5468,7 +5902,9 @@ export function WorkspaceApp({
         previous.modelSelection.providerId !== config.modelSelection.providerId ||
         previous.modelSelection.modelDefinitionId !== config.modelSelection.modelDefinitionId ||
         previous.task !== config.task ||
-        previous.mode !== config.mode;
+        previous.mode !== config.mode ||
+        previous.textBackground !== config.textBackground ||
+        previous.textResource !== config.textResource;
       /*
        * 提示词 canonical 快照与节点写入**同批**落下。
        *
@@ -5534,57 +5970,6 @@ export function WorkspaceApp({
     [patchNode],
   );
 
-  const handlePickScreenplayMaterials = useCallback(
-    async (nodeKey: string) => {
-      try {
-        const picked = await pickPromptMultimodalFiles();
-        if (!picked.length) return;
-        let addedCount = 0;
-        let rejectedCount = 0;
-        patchNode("screenplay", nodeKey, (node) => {
-          const existing = node.config.materials ?? [];
-          const existingPaths = new Set(
-            existing.map((material) => material.localPath.toLocaleLowerCase()),
-          );
-          const additions = [] as NonNullable<ScreenplayNodeConfig["materials"]>[number][];
-          for (const material of picked) {
-            const normalizedPath = material.localPath.toLocaleLowerCase();
-            if (
-              existingPaths.has(normalizedPath) ||
-              !Number.isFinite(material.byteSize) ||
-              material.byteSize <= 0
-            ) {
-              rejectedCount += 1;
-              continue;
-            }
-            existingPaths.add(normalizedPath);
-            additions.push({ ...material, id: screenplayMaterialId() });
-          }
-          addedCount = additions.length;
-          if (!additions.length) return node;
-          return {
-            ...node,
-            config: { ...node.config, materials: [...existing, ...additions] },
-          };
-        });
-        if (addedCount) {
-          setNodeStartError(nodeKey, null);
-          toast.success(`已添加 ${addedCount} 项参考素材`);
-        }
-        if (rejectedCount) {
-          toast.info(`${rejectedCount} 项素材未添加`, {
-            description: "文件已存在、为空或大小信息无效。",
-          });
-        }
-      } catch (error) {
-        const message = backendErrorMessage(error);
-        setNodeStartError(nodeKey, message);
-        toast.error("读取参考素材失败", { description: message });
-      }
-    },
-    [patchNode, setNodeStartError],
-  );
-
   const handleRemoveScreenplayMaterial = useCallback(
     (nodeKey: string, materialId: string) => {
       patchNode("screenplay", nodeKey, (node) => ({
@@ -5600,7 +5985,9 @@ export function WorkspaceApp({
 
   const updateVideoNodeConfig = useCallback(
     (key: string, config: VideoNodeConfig) => {
-      patchNode("gen", key, (node) => (node.kind === "video" ? { ...node, config } : node));
+      patchNode("gen", key, (node) => (node.kind === "video" ? { ...node, config,
+        ...(config.upscaleTask && (!node.name || node.name === videoUpscaleName(node.config.upscaleTask?.settings.resolution ?? "1080p"))
+          ? { name: videoUpscaleName(config.upscaleTask.settings.resolution) } : {}) } : node));
     },
     [patchNode],
   );
@@ -5623,13 +6010,13 @@ export function WorkspaceApp({
 
   /** 提示词节点调用已配置的文本模型，返回结果写入节点输出并由连线自动下发。 */
   const handleRunPromptNode = useCallback(
-    (nodeKey: string, generalText = false) => {
+    (nodeKey: string, generalText = false, signal?: AbortSignal) => {
       if (startingNodeKeys.has(nodeKey) || promptSubmissionGuardRef.current.has(nodeKey)) return;
       const node = canvasNodesNow("gen").find(
         (item): item is Extract<GenNodeData, { kind: "prompt" }> =>
           item.key === nodeKey && item.kind === "prompt",
       );
-      if (!node) return;
+      if (!node || node.config.imagePromptReverse || node.config.videoPromptReverse) return;
       const failWith = (message: string) => setNodeStartError(nodeKey, message);
       if (!isDesktopRuntime()) {
         failWith("提示词模型只能在桌面应用中调用。请通过 Tauri 桌面端运行。");
@@ -5637,63 +6024,13 @@ export function WorkspaceApp({
       }
       const visionImages = promptVisionImages(nodeKey);
       const videoMaterials = promptVideoMaterials(nodeKey);
-      const isFpvPath = !generalText && node.config.mode === "fpv_path";
-      const isFightPromptMaster = !generalText && node.config.mode === "fight_prompt_master";
-      const isCinematicDialogue = !generalText && node.config.mode === "cinematic_dialogue";
-      const dialogueGuard: CinematicDialogueGuard = node.config.cinematicDialogueGuard ?? {
-        lockedLines: "",
-        targetDurationSeconds: null,
-        targetFormat: "generic",
-      };
-      const defaultFpvPrompt =
-        isFpvPath && node.config.task === "generate" && visionImages.length > 0
-          ? "请根据已连接参考图中的路径标记，生成完整的 FPV 飞行提示词方案。"
-          : isFpvPath && node.config.task === "optimize" && node.config.generatedPrompt.trim()
-            ? "请优化当前输出中的 FPV 飞行提示词方案，保留路径顺序与关键途经点。"
-            : "";
-      const defaultFightPrompt =
-        isFightPromptMaster &&
-        node.config.task === "generate" &&
-        (visionImages.length > 0 || videoMaterials.length > 0)
-          ? "请根据已连接的参考素材设计打斗提示词；先检查目标视频模型、时长和速度档，缺失时按技能规则补问。"
-          : isFightPromptMaster &&
-              node.config.task === "optimize" &&
-              node.config.generatedPrompt.trim()
-            ? "请继续优化当前输出中的打斗提示词，保留已确认的角色、动作逻辑与用户要求。"
-            : "";
-      const defaultCinematicDialoguePrompt =
-        isCinematicDialogue &&
-        node.config.task === "generate" &&
-        (visionImages.length > 0 ||
-          videoMaterials.length > 0 ||
-          canvasInputsFor(nodeKey).texts.length > 0 ||
-          dialogueGuard.lockedLines.trim().length > 0)
-          ? "请依据节点锁定原台词、已连接的剧本文字与实际可见参考素材设计对白表演提示词；若未锁定台词的改编权限、目标视频模型或时长尚未明确，请合并询问。"
-          : isCinematicDialogue &&
-              node.config.task === "optimize" &&
-              node.config.generatedPrompt.trim()
-            ? "请基于当前可编辑输出优化对白表演提示词，保留已确认的台词、角色关系、目标模型和时长。"
-            : "";
-      const sourcePrompt =
-        node.config.sourcePrompt.trim() ||
-        defaultFpvPrompt ||
-        defaultFightPrompt ||
-        defaultCinematicDialoguePrompt ||
-        (canvasInputsFor(nodeKey).texts.length || canvasInputsFor(nodeKey).media.length
-          ? "请依据已连接的文本和参考素材生成或优化提示词。"
-          : "");
+      const connected = canvasInputsFor(nodeKey);
+      const currentPrompt = node.config.generatedPrompt.trim();
+      const sourcePrompt = node.config.sourcePrompt.trim() ||
+        (node.config.task === "optimize" ? currentPrompt : "") ||
+        (connected.texts.length || connected.media.length ? "请根据连接的文本和参考素材完成本轮创作。" : "");
       if (!sourcePrompt) {
-        failWith(
-          node.config.task === "generate"
-            ? isFpvPath
-              ? "请连接带路径标记的参考图，或填写飞行路径描述。"
-              : isFightPromptMaster
-                ? "请连接参考图片或已保存的视频产物，或填写打斗创意与需求。"
-                : isCinematicDialogue
-                  ? "请填写对白创意、锁定原台词，或连接剧本文字、参考素材。"
-                  : "请输入创意或需求，再生成提示词。"
-            : "请输入需要优化的提示词。",
-        );
+        failWith(node.config.task === "generate" ? "请输入创意或需求，再生成提示词。" : "请输入需要优化的提示词。");
         return;
       }
       const provider = providerCatalog.find(
@@ -5716,79 +6053,34 @@ export function WorkspaceApp({
       const conversation = node.config.conversation ?? [];
       const contextHistory: PromptOptimizationContextEntry[] = conversation.map((entry, index) => ({
         role:
-          (generalText || isCinematicDialogue) && (entry.role === "user" || entry.role === "assistant")
+          entry.role === "user" || entry.role === "assistant"
             ? entry.role
             : `第 ${index + 1} 条 · ${promptConversationRoleLabel(entry.role)}`,
         content: entry.content,
       }));
       contextHistory.push(
-        ...canvasInputsFor(nodeKey).texts.map((input) => ({
+        ...connected.texts.map((input) => ({
           role: `已连接的上游文本 · ${input.name}`,
           content: input.text,
         })),
       );
-      if (
-        (isFpvPath || isFightPromptMaster || isCinematicDialogue) &&
-        node.config.generatedPrompt.trim()
-      ) {
-        contextHistory.push({ role: "当前输出提示词", content: node.config.generatedPrompt });
-      }
-      if (isCinematicDialogue) {
-        contextHistory.push({
-          role: "用户在节点确认的对白校验基准（优先于模型自述）",
-          content: JSON.stringify(dialogueGuard),
-        });
-        const availableVideoModelIds = [
-          ...new Set(
-            providerCatalog
-              .filter((entry) => entry.provider.enabled)
-              .flatMap((entry) =>
-                entry.models
-                  .filter((item) => item.operations.includes("video_generation"))
-                  .map((item) => item.remoteModelId),
-              ),
-          ),
-        ];
-        contextHistory.push({
-          role: "项目当前启用的视频模型候选",
-          content: availableVideoModelIds.length
-            ? availableVideoModelIds.join("、")
-            : "当前没有已启用的视频模型；只能讨论草案，不得声称可直接提交生成。",
-        });
-        const targetModelIds = new Set(
-          canvasReadModelOfState(canvasStore.getState())
-            .graph.edges.filter((edge) => edge.fromKey === nodeKey)
-            .map((edge) => canvasNodesNow("gen").find((item) => item.key === edge.toKey))
-            .filter((item) => item?.kind === "video")
-            .map((item) =>
-              item?.kind === "video"
-                ? resolveGenerationSelection("video", item.config.modelSelection, providerCatalog)
-                    ?.model.remoteModelId
-                : undefined,
-            )
-            .filter((id): id is string => Boolean(id)),
-        );
-        if (targetModelIds.size === 1) {
-          contextHistory.push({
-            role: "当前已连接的下游视频模型",
-            content: [...targetModelIds][0]!,
-          });
-        }
+      if (node.config.task === "optimize" && currentPrompt && currentPrompt !== sourcePrompt) {
+        contextHistory.push({ role: "当前输出提示词", content: currentPrompt });
       }
       setNodeStartError(nodeKey, null);
       promptSubmissionGuardRef.current.add(nodeKey);
       setStartingNodeKeys((current) => new Set(current).add(nodeKey));
       frontendLog(
         "info",
-        `[generation] 发起提示词节点请求: node=${nodeKey}, task=${node.config.task}, mode=${node.config.mode}, model=${model.remoteModelId}, 历史 ${contextHistory.length} 条, 本轮 ${sourcePrompt.length} 字符, 视觉素材 ${visionImages.length} 张, 视频素材 ${videoMaterials.length} 个`,
+        `[generation] 发起提示词节点请求: node=${nodeKey}, task=${node.config.task}, model=${model.remoteModelId}, 历史 ${contextHistory.length} 条, 本轮 ${sourcePrompt.length} 字符, 视觉素材 ${visionImages.length} 张, 视频素材 ${videoMaterials.length} 个`,
       );
-      void promptNodeClient
+      return promptNodeClient
         .run({
           canvasId: canvasId,
           sourceNodeId: nodeKey,
           providerConnectionId: provider.provider.id,
           modelDefinitionId: model.definitionId,
-          mode: resolvePromptOptimizationMode(node.config.mode),
+          mode: "general_prompt",
           generalText,
           task: node.config.task,
           userPrompt: sourcePrompt,
@@ -5797,14 +6089,8 @@ export function WorkspaceApp({
           referenceInputs: videoMaterials,
         })
         .then((result) => {
-          if (!result) return;
-          const dialogueResponse = isCinematicDialogue
-            ? parseCinematicDialogueResponse(result.optimizedPrompt, dialogueGuard)
-            : null;
-          const outputPrompt = dialogueResponse
-            ? dialogueResponse.downstreamPrompt
-            : generalText ? result.optimizedPrompt.trim() : cleanGeneratedPrompt(result.optimizedPrompt);
-          const assistantText = dialogueResponse?.displayText ?? outputPrompt ?? "";
+          if (!result || signal?.aborted) return false;
+          const outputPrompt = generalText ? result.optimizedPrompt.trim() : cleanGeneratedPrompt(result.optimizedPrompt);
           const currentNode = canvasNodesNow("gen").find((item) => item.key === nodeKey);
           if (currentNode?.kind !== "prompt") {
             toast.info("文本生成已完成", { description: "原节点已移除，结果可在任务历史中查看。" });
@@ -5822,7 +6108,7 @@ export function WorkspaceApp({
                     conversation: [
                       ...(item.config.conversation ?? []),
                       { id: promptMessageId(), role: "user", content: sourcePrompt },
-                      { id: promptMessageId(), role: "assistant", content: assistantText },
+                      { id: promptMessageId(), role: "assistant", content: outputPrompt },
                     ],
                   },
                 }
@@ -5833,7 +6119,7 @@ export function WorkspaceApp({
               action: {
                 label: "复制结果",
                 onClick: () => {
-                  void copyTextToDesktopClipboard(assistantText).then(
+                  void copyTextToDesktopClipboard(outputPrompt).then(
                     () => toast.success("结果已复制"),
                     (error: unknown) => toast.error("复制结果失败", { description: backendErrorMessage(error) }),
                   );
@@ -5843,14 +6129,12 @@ export function WorkspaceApp({
             return;
           }
           // 整篇结果先写入 canonical 文档，再与镜像同批存入画布；编辑区未挂载时
-          // 也不能只保存空文档，否则重开会丢失 @ 素材身份。没有新输出时保留原文。
-          if (outputPrompt != null) {
-            replaceGeneratedPrompt(
-              nodeKey,
-              outputPrompt,
-              canvasInputsFor(nodeKey).media.map(generationInputMentionCandidate),
-            );
-          }
+          // 也不能只保存空文档，否则重开会丢失 @ 素材身份。
+          replaceGeneratedPrompt(
+            nodeKey,
+            outputPrompt,
+            canvasInputsFor(nodeKey).media.map(generationInputMentionCandidate),
+          );
           const promptDocuments = promptContents.snapshotAll();
           patchNode(
             "gen",
@@ -5861,17 +6145,12 @@ export function WorkspaceApp({
                     ...item,
                     config: {
                       ...item.config,
-                      generatedPrompt: outputPrompt ?? item.config.generatedPrompt,
-                      cinematicDialogueValidated:
-                        dialogueResponse?.status === "ready"
-                          ? true
-                          : isCinematicDialogue
-                            ? (item.config.cinematicDialogueValidated ?? false)
-                            : false,
+                      generatedPrompt: outputPrompt,
+                      mode: "general_prompt",
                       conversation: [
                         ...(item.config.conversation ?? []),
                         { id: promptMessageId(), role: "user", content: sourcePrompt },
-                        { id: promptMessageId(), role: "assistant", content: assistantText },
+                        { id: promptMessageId(), role: "assistant", content: outputPrompt },
                       ],
                     },
                   }
@@ -5880,20 +6159,18 @@ export function WorkspaceApp({
           );
           frontendLog(
             "info",
-            `[generation] 提示词节点请求完成: node=${nodeKey}, 返回 ${result.optimizedPrompt.length} 字符，写入 ${outputPrompt?.length ?? 0} 字符`,
+            `[generation] 提示词节点请求完成: node=${nodeKey}, 返回 ${result.optimizedPrompt.length} 字符，写入 ${outputPrompt.length} 字符`,
           );
-          toast.success(
-            dialogueResponse?.status === "needs_input" ? "请补充对白要求" : "提示词已生成",
-          );
+          toast.success("提示词已生成");
+          return true;
         })
         .catch((error: unknown) => {
-          const message =
-            isCinematicDialogue && error instanceof Error
-              ? error.message
-              : backendErrorMessage(error);
+          if (signal?.aborted) return false;
+          const message = backendErrorMessage(error);
           setNodeStartError(nodeKey, message);
           toast.error("提示词生成失败", { description: message });
           frontendLog("error", `[generation] 提示词节点请求失败: node=${nodeKey}, ${message}`);
+          return false;
         })
         .finally(() => {
           // 完整结果已写入节点（或已失败），流式草稿不再需要。
@@ -5919,33 +6196,37 @@ export function WorkspaceApp({
       startingNodeKeys,
       patchNode,
       clearStreamingText,
-      canvasStore,
     ],
   );
 
-  /** 剧本对话：双技能全文由后端每轮重新载入，节点内全部历史逐条注入系统上下文。 */
+  /** 生成分镜，同时核对生成期间是否修改了输入或结果。 */
   const handleRunScreenplayNode = useCallback(
-    (nodeKey: string) => {
+    (nodeKey: string, signal?: AbortSignal) => {
       if (startingNodeKeys.has(nodeKey) || promptSubmissionGuardRef.current.has(nodeKey)) return;
       const node = canvasNodesNow("screenplay").find((item) => item.key === nodeKey);
       if (!node) return;
-      const script = node.config.scriptGenerator;
+      const script = node.config.scriptGenerator ?? emptyScriptGenerator("legacy", node.config.currentDocument);
       const failWith = (message: string) => setNodeStartError(nodeKey, message);
+      const targetSeconds = script.targetSeconds;
+      if (targetSeconds != null && !validScriptTargetSeconds(targetSeconds)) {
+        failWith("请填写 1–300 之间的整数秒作为目标总时长。");
+        return;
+      }
       if (!isDesktopRuntime()) {
         failWith("剧本模型只能在桌面应用中调用。请通过 Tauri 桌面端运行。");
         return;
       }
       const materials = node.config.materials ?? [];
-      const userPrompt = node.config.composer.trim() ||
-        (script ? "请依据已连接的文本和参考素材制作分镜脚本。" : "请分析附带的参考素材，并据此创作或优化剧本。");
+      const userPrompt = node.config.composer.trim() || "请依据剧本和参考素材制作分镜脚本。";
       const connected = canvasInputsFor(nodeKey);
       if (
         !node.config.composer.trim() &&
+        !script.sourceDocument?.trim() &&
         !materials.length &&
         !connected.media.length &&
         !connected.texts.length
       ) {
-        failWith("请输入本轮剧本创作或修改要求。");
+        failWith("请输入剧情，或连接剧本和参考素材后再生成。");
         return;
       }
       const provider = providerCatalog.find(
@@ -5961,25 +6242,14 @@ export function WorkspaceApp({
         failWith("请先在当前剧本节点中选择可用的文本模型。");
         return;
       }
-      const contextHistory: PromptOptimizationContextEntry[] = script ? [] : node.config.conversation.map(
-        (entry, index) => ({
-          role: `第 ${index + 1} 条 · ${documentSkillRoleLabel(entry.role, "screenplay")}`,
-          content: entry.content,
-        }),
-      );
-      if (!script && node.config.currentDocument.trim()) {
-        contextHistory.push({
-          role: "当前剧本文档",
-          content: node.config.currentDocument,
-        });
+      const contextHistory: PromptOptimizationContextEntry[] = connected.texts.map(input => ({
+        role: `已连接的上游文本 · ${input.name}`,
+        content: input.text,
+      }));
+      if (!connected.texts.length && script.sourceDocument?.trim()) {
+        contextHistory.push({ role: "剧本原稿", content: script.sourceDocument });
       }
-      contextHistory.push(
-        ...connected.texts.map((input) => ({
-          role: `已连接的上游文本 · ${input.name}`,
-          content: input.text,
-        })),
-      );
-      const boundAssets = script?.assets.filter(asset => asset.reference) ?? [];
+      const boundAssets = script.assets.filter(asset => asset.reference);
       if (boundAssets.length) {
         contextHistory.push({
           role: "用户已绑定的参考资产",
@@ -5989,31 +6259,36 @@ export function WorkspaceApp({
         });
       }
       const multimodalInputs = screenplayMultimodalInputs(node.config);
-      const frozenScriptConfig = script ? JSON.stringify({
-        shots: script.shots, assets: script.assets,
-        composer: node.config.composer, modelSelection: node.config.modelSelection,
-        materials: node.config.materials ?? [],
-      }) : null;
+      const fingerprintConfig = (config: ScreenplayNodeConfig) => JSON.stringify({
+        shots: config.scriptGenerator?.shots, assets: config.scriptGenerator?.assets,
+        sourceDocument: config.scriptGenerator?.sourceDocument,
+        targetSeconds: config.scriptGenerator?.targetSeconds,
+        composer: config.composer, modelSelection: config.modelSelection, materials: config.materials ?? [],
+      });
       const fingerprintInputs = (inputs: typeof connected) => JSON.stringify({
         texts: inputs.texts.map((input) => ({ key: input.key, text: input.text })),
         media: inputs.media.map((input) => ({ key: input.key, target: input.target })),
       });
-      const frozenInputs = script ? fingerprintInputs(connected) : null;
+      const currentConfig = node.config.scriptGenerator ? node.config : { ...node.config, scriptGenerator: script };
+      if (currentConfig !== node.config) updateScreenplayNodeConfig(nodeKey, currentConfig);
+      const frozenScriptConfig = fingerprintConfig(currentConfig);
+      const frozenInputs = fingerprintInputs(connected);
       setNodeStartError(nodeKey, null);
       promptSubmissionGuardRef.current.add(nodeKey);
       setStartingNodeKeys((current) => new Set(current).add(nodeKey));
       frontendLog(
         "info",
-        `[generation] 发起剧本多轮对话: node=${nodeKey}, model=${model.remoteModelId}, 历史 ${contextHistory.length} 条, 本轮 ${userPrompt.length} 字符, 多模态素材 ${multimodalInputs.length} 项`,
+        `[generation] 生成分镜脚本: node=${nodeKey}, model=${model.remoteModelId}, 文本上下文 ${contextHistory.length} 条, 参考素材 ${multimodalInputs.length + connected.media.length} 项`,
       );
-      void promptNodeClient
+      return promptNodeClient
         .run({
           canvasId: canvasId,
           sourceNodeId: nodeKey,
           providerConnectionId: provider.provider.id,
           modelDefinitionId: model.definitionId,
           mode: "screenplay",
-          scriptGenerator: Boolean(script),
+          scriptGenerator: true,
+          scriptTargetSeconds: targetSeconds,
           task: "generate",
           userPrompt,
           contextHistory,
@@ -6024,56 +6299,29 @@ export function WorkspaceApp({
           })),
         })
         .then((result) => {
-          if (script) {
-            const parsed = parseScriptGeneration(result.optimizedPrompt, boundAssets);
-            let applied = false;
-            patchNode("screenplay", nodeKey, (item) => {
-              const current = item.config.scriptGenerator;
-              if (!current || JSON.stringify({
-                shots: current.shots, assets: current.assets,
-                composer: item.config.composer, modelSelection: item.config.modelSelection,
-                materials: item.config.materials ?? [],
-              }) !== frozenScriptConfig || fingerprintInputs(canvasInputsFor(nodeKey)) !== frozenInputs) return item;
-              const next = { ...replaceScriptTable(current, parsed.shots, parsed.assets), step: "confirm-shots" as const };
-              applied = true;
-              return { ...item, config: { ...item.config, scriptGenerator: next, currentDocument: scriptDocument(next) } };
-            });
-            if (!applied) toast.info("分镜已生成，但节点内容已变化", {
-              description: "已保留当前编辑内容；模型原始结果可在任务历史中查看。",
-            });
-            else toast.success("分镜已生成", { description: "打开脚本节点即可核对镜头、资产和提示词。" });
-            return;
-          }
-          patchNode("screenplay", nodeKey, (item) => ({
-            ...item,
-            config: {
-              ...item.config,
-              composer: "",
-              currentDocument: result.optimizedPrompt,
-              conversation: [
-                ...item.config.conversation,
-                {
-                  id: screenplayMessageId(),
-                  role: "user",
-                  content: screenplayConversationUserMessage(userPrompt, materials),
-                },
-                {
-                  id: screenplayMessageId(),
-                  role: "assistant",
-                  content: result.optimizedPrompt,
-                },
-              ],
-            },
-          }));
-          frontendLog(
-            "info",
-            `[generation] 剧本多轮对话完成: node=${nodeKey}, 返回 ${result.optimizedPrompt.length} 字符`,
-          );
+          if (signal?.aborted) return false;
+          const parsed = parseScriptGeneration(result.optimizedPrompt, boundAssets, targetSeconds);
+          let applied = false;
+          patchNode("screenplay", nodeKey, (item) => {
+            const current = item.config.scriptGenerator;
+            if (!current || fingerprintConfig(item.config) !== frozenScriptConfig ||
+                fingerprintInputs(canvasInputsFor(nodeKey)) !== frozenInputs) return item;
+            const next = { ...replaceScriptTable(current, parsed.shots, parsed.assets), step: "confirm-shots" as const };
+            applied = true;
+            return { ...item, config: { ...item.config, scriptGenerator: next, currentDocument: scriptDocument(next) } };
+          });
+          if (!applied) toast.info("分镜已生成，但节点内容已变化", {
+            description: "已保留当前编辑内容；模型原始结果可在任务历史中查看。",
+          });
+          else toast.success("分镜已生成", { description: "打开脚本节点即可核对镜头、资产和提示词。" });
+          return applied;
         })
         .catch((error: unknown) => {
+          if (signal?.aborted) return false;
           const message = backendErrorMessage(error);
           setNodeStartError(nodeKey, message);
-          frontendLog("error", `[generation] 剧本多轮对话失败: node=${nodeKey}, ${message}`);
+          frontendLog("error", `[generation] 分镜脚本生成失败: node=${nodeKey}, ${message}`);
+          return false;
         })
         .finally(() => {
           // 完整结果已写入节点（或已失败），流式草稿不再需要。
@@ -6095,6 +6343,7 @@ export function WorkspaceApp({
       startingNodeKeys,
       canvasInputsFor,
       clearStreamingText,
+      updateScreenplayNodeConfig,
     ],
   );
 
@@ -6176,22 +6425,30 @@ export function WorkspaceApp({
   }, [canvasId, canvasInputsFor, canvasNodesNow, clearStreamingText, patchNode, providerCatalog, setNodeStartError, startingNodeKeys]);
 
   const handleExportScreenplay = useCallback(
-    async (nodeKey: string) => {
+    async (nodeKey: string, format?: "csv") => {
       const node = canvasNodesNow("screenplay").find((item) => item.key === nodeKey);
-      if (!node?.config.currentDocument.trim()) return;
-      const content = `${node.config.currentDocument.trimEnd()}\n`;
-      const fileName = markdownDocumentExportName(content, nodeKey, "剧本");
+      if (!node) return;
+      const script = node.config.scriptGenerator;
+      const markdown = node.config.currentDocument.trimEnd();
+      if (format === "csv" ? !script?.shots.length : !markdown) return;
+      const csv = format === "csv" && script;
+      const content = csv ? scriptCsv(csv) : markdown + "\n";
+      const name = markdownDocumentExportName(screenplayManuscript(node) ? "# " + manuscriptTitle(node) : markdown, nodeKey, "剧本");
+      const fileName = csv ? name.replace(/\.md$/, ".csv") : name;
+      const formatName = csv ? "CSV" : "Markdown";
       try {
         if (isDesktopRuntime()) {
-          const filePath = await saveMarkdownDocumentToDesktop(
+          const archive = !csv && screenplayManuscript(node);
+          const filePath = archive ? await saveManuscriptArchiveToDesktop(fileName.replace(/\.md$/, ".zip"), manuscriptArchive(node)) : await saveTextDocumentToDesktop(
             content,
             fileName,
-            "Markdown 剧本文档",
+            csv ? "CSV 分镜脚本" : "Markdown 剧本文档",
+            csv ? ["csv"] : undefined,
           );
           if (!filePath) return;
-          frontendLog("info", `[canvas] 剧本 Markdown 已导出: node=${nodeKey}, path=${filePath}`);
+          frontendLog("info", `[canvas] 剧本 ${archive ? "ZIP" : formatName} 已导出: node=${nodeKey}, path=${filePath}`);
         } else {
-          const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
+          const blob = new Blob([content], { type: csv ? "text/csv;charset=utf-8" : "text/markdown;charset=utf-8" });
           const url = URL.createObjectURL(blob);
           const anchor = document.createElement("a");
           anchor.href = url;
@@ -6201,9 +6458,9 @@ export function WorkspaceApp({
         }
         setNodeStartError(nodeKey, null);
       } catch (error) {
-        const message = `导出 Markdown 失败：${backendErrorMessage(error)}`;
+        const message = `导出 ${formatName} 失败：${backendErrorMessage(error)}`;
         setNodeStartError(nodeKey, message);
-        frontendLog("error", `[canvas] 剧本 Markdown 导出失败: node=${nodeKey}, ${message}`);
+        frontendLog("error", `[canvas] 剧本 ${formatName} 导出失败: node=${nodeKey}, ${message}`);
       }
     },
     [canvasNodesNow, setNodeStartError],
@@ -6339,13 +6596,9 @@ export function WorkspaceApp({
   /** 媒体加载完成后记录原始比例，卡片与连线端点随尺寸同步更新。 */
   const handleAssetAspectRatioChange = useCallback(
     (key: string, aspectRatio: number) => {
-      patchNode("asset", key, (node) => {
-        return Math.abs((node.aspectRatio ?? 0) - aspectRatio) < 0.0001
-          ? node
-          : { ...node, aspectRatio };
-      });
+      applyNodeChanges([{ type: "aspectRatio", key, aspectRatio }]);
     },
-    [patchNode],
+    [applyNodeChanges],
   );
 
   // 素材节点预览地址按稳定身份刷新：旧 TOS 本地素材续签，新 Base64 素材验证本机文件。
@@ -6398,13 +6651,9 @@ export function WorkspaceApp({
 
   const handleOutputAspectRatioChange = useCallback(
     (key: string, aspectRatio: number) => {
-      patchNode("output", key, (node) => {
-        return Math.abs((node.aspectRatio ?? 0) - aspectRatio) < 0.0001
-          ? node
-          : { ...node, aspectRatio };
-      });
+      applyNodeChanges([{ type: "aspectRatio", key, aspectRatio }]);
     },
-    [patchNode],
+    [applyNodeChanges],
   );
 
   /** 删除素材节点（连同其所有连线）。 */
@@ -6539,17 +6788,40 @@ export function WorkspaceApp({
     [removeCanvasNode],
   );
 
+  const clearVideoContinuation = useCallback((key: string) => {
+    const current = canvasStore.getState().nodesById[key];
+    if (current?.type !== "gen" || current.data.kind !== "video" || !current.data.config.continuation || mediaSubmissionGuardRef.current.has(key)) return;
+    const draft = current.data.config.continuation;
+    disconnectCanvasEdge(draft.edgeId);
+    patchNode("gen", key, node => {
+      if (node.kind !== "video") return node;
+      const { continuation: _continuation, videoMode: _mode, seedanceTaskMode: _task, ...config } = node.config;
+      const parameterValues = { ...config.parameterValues };
+      delete parameterValues["omni_reference_task_type"];
+      return { ...node, config: { ...config, parameterValues } };
+    });
+    setNodeStartError(key, null);
+    scheduleCanvasSaveRef.current();
+  }, [canvasStore, disconnectCanvasEdge, patchNode, setNodeStartError]);
+  const continuationContext = useMemo(() => ({ session: videoContinuation, open: launchContinuation, clear: clearVideoContinuation }),
+    [videoContinuation, launchContinuation, clearVideoContinuation]);
+
   /** 解除某条连线。 */
   const removeAssetEdge = useCallback(
     (edgeId: string) => {
       const edge = canvasStore.getState().assetEdges.find(item => item.id === edgeId);
+      const target = edge && canvasStore.getState().nodesById[edge.toKey];
+      if (target?.type === "gen" && target.data.kind === "video" && target.data.config.continuation?.edgeId === edgeId) {
+        clearVideoContinuation(target.data.key);
+        return;
+      }
       if (edge && canvasStore.getState().nodesById[edge.toKey]?.type === "videoClip" && (clipSubmissionsRef.current.has(edge.toKey) || clipRemoteBusyRef.current.has(edge.toKey) || clipJobsRef.current.some(job => job.sourceNodeId === edge.toKey && clipJobActive(job)))) {
         toast.error("智能剪辑进行中，暂时无法断开素材连线");
         return;
       }
       disconnectCanvasEdge(edgeId);
     },
-    [disconnectCanvasEdge, canvasStore],
+    [disconnectCanvasEdge, canvasStore, clearVideoContinuation],
   );
 
   /** 所有上游路径共用身份、顺序和循环去重规则。 */
@@ -6559,7 +6831,7 @@ export function WorkspaceApp({
   );
 
   const openVideoLocalEdit = useCallback(
-    (nodeKey: string, input: { readonly key: string }) => {
+    (nodeKey: string, input: { readonly key: string }, operation: VideoLocalEditResult["operation"] = "remove") => {
       const source = canvasInputsFor(nodeKey).media.find(
         (item) => item.key === input.key && item.kind === "video",
       );
@@ -6569,6 +6841,7 @@ export function WorkspaceApp({
       }
       setVideoLocalEdit({
         nodeKey,
+        operation,
         source: {
           key: source.key,
           label: source.name,
@@ -7171,24 +7444,14 @@ export function WorkspaceApp({
 
   useEffect(() => {
     if (!isDesktopRuntime() || !active) return;
-    let current = true;
-    const providerCatalogRequestId = ++providerCatalogRequestRef.current;
-    void loadProviderCatalog()
-      .then((catalog) => {
-        if (!current || providerCatalogRequestId !== providerCatalogRequestRef.current) return;
-        setProviderCatalog(catalog);
-        setNodeModelSelections((current) => reconcileNodeModelSelections(current, catalog));
-        patchNodes("gen", (node) =>
-          resolvePendingGenerationNodeConfig(node, catalog, mediaInputTargetKeysRef.current),
-        );
-        patchNodes("screenplay", (node) => resolvePendingDocumentNodeConfig(node, catalog));
-        setProviderCatalogLoaded(true);
-      })
-      .catch(() => undefined);
+    const refresh = () => { void refreshProviderCatalog().catch(() => undefined); };
+    const unsubscribe = subscribeProviderCatalogChanged(refresh);
+    refresh();
     return () => {
-      current = false;
+      providerCatalogRequestRef.current += 1;
+      unsubscribe();
     };
-  }, [active, patchNodes]);
+  }, [active, refreshProviderCatalog]);
 
   // 应用启动后一次性回填：最近成功（非文本）任务的产物结果写入 taskResults，
   // 供产物卡片与“最新产物”展示使用；会话内落卡由事件驱动，不经过这里。
@@ -7235,12 +7498,13 @@ export function WorkspaceApp({
     node.kind === "image" ? [node.key, ...(node.imageGeneration?.taskIds ?? []),
       ...(node.imageGeneration?.results.map(result => result.resultKey + (result.finalPath ?? "")) ?? [])] : [],
   ).join("\u0001"));
-  const registerImageGeneration = useCallback((nodeKey: string, taskIds: readonly string[], submittedAt = Date.now(), expectedCount = 1) => {
+  const registerImageGeneration = useCallback((nodeKey: string, taskIds: readonly string[], submittedAt = Date.now(), expectedCount = 1, panoramic?: boolean) => {
     const tasks = queryClient.getQueryData<GenerationTaskPage>([...GENERATION_TASKS_QUERY_KEY, canvasId])?.items ?? [];
     const legacy = latestGenerationPreviewFor(canvasReadModelOfState(canvasStore.getState()), nodeKey);
     patchNode("gen", nodeKey, node => {
       if (node.kind !== "image") return node;
       const generation = node.imageGeneration;
+      const panorama = panoramic ?? (node.config.panoramaEnabled === true || node.config.imagePreset?.scene === "720_panoramic");
       const previousTaskIds = generation?.taskIds ?? [];
       // 并行提交归入同一批。用点击时刻而非 IPC 回执时刻判定重叠，避免先提交的任务
       // 在后一次回执抵达前完成，就丢掉它的结果。列表可能比回执晚，未见到状态先保留。
@@ -7253,21 +7517,30 @@ export function WorkspaceApp({
       const nextTaskIds = keepBatch ? [...new Set([...previousTaskIds, ...taskIds])] : [...taskIds];
       if (generation && nextTaskIds.length === previousTaskIds.length &&
           nextTaskIds.every((id, index) => id === previousTaskIds[index]) &&
-          taskIds.every(id => (generation.expectedResults?.[id] ?? 1) >= expectedCount)) return node;
+          taskIds.every(id => (generation.expectedResults?.[id] ?? 1) >= expectedCount) &&
+          (!panorama || taskIds.every(id => generation.panoramaTaskIds?.includes(id)))) return node;
       const previous = legacy ? imageResultFromOutput(legacy) : null;
       const expectedResults = { ...generation?.expectedResults };
       for (const taskId of taskIds) expectedResults[taskId] = Math.max(expectedResults[taskId] ?? 1, expectedCount);
       return { ...node, imageGeneration: {
         ...generation, taskIds: nextTaskIds,
         expectedResults: Object.fromEntries(nextTaskIds.map(id => [id, expectedResults[id] ?? 1])),
+        panoramaTaskIds: [...new Set([...(generation?.panoramaTaskIds ?? []), ...(panorama ? taskIds : [])])].filter(id => nextTaskIds.includes(id)),
         results: generation?.results ?? (previous ? [previous] : []),
       } };
     });
   }, [canvasId, canvasStore, patchNode, queryClient]);
-  const selectImageResult = useCallback((nodeKey: string, resultKey: string) => {
-    patchNode("gen", nodeKey, node => node.kind === "image" &&
-      node.imageGeneration?.results.some(result => result.resultKey === resultKey)
-      ? { ...node, imageGeneration: { ...node.imageGeneration, selectedResultKey: resultKey } } : node);
+  const selectImageResult = useCallback<GenNodeCardProps["onSelectImageResult"]>((nodeKey, resultKey, savedVersion) => {
+    if (savedVersion && (savedVersion.resultKey !== resultKey || mediaSubmissionGuardRef.current.has(nodeKey))) return;
+    patchNode("gen", nodeKey, node => {
+      if (node.kind !== "image") return node;
+      const generation = node.imageGeneration ?? { taskIds: [], results: [] };
+      const existing = generation.results.find(result => result.resultKey === resultKey);
+      if (!existing && !savedVersion?.finalPath) return node;
+      return { ...node, imageGeneration: { ...generation, selectedResultKey: resultKey,
+        results: existing ? generation.results : [...generation.results, savedVersion!],
+      } };
+    });
   }, [patchNode]);
   const resultRescueInFlightRef = useRef<Map<string, number>>(new Map());
   const resultRescueAttemptsRef = useRef<Map<string, number>>(new Map());
@@ -7303,30 +7576,7 @@ export function WorkspaceApp({
       // Context-IR 文本产物：扩写正文内联在 source.text，随事件写入卡片展示。
       const textContent =
         mediaType === "text" ? (textResultFromSource(record.source) ?? null) : null;
-      // Seedream 图层拆分：从结果记录 source.layer 提取图层元数据，用于把每个图层
-      // 单独落为可编辑对象并展示图层名称/层级。
-      const layer = (() => {
-        const layerRaw = (record.source as { layer?: unknown } | null)?.layer;
-        if (!layerRaw || typeof layerRaw !== "object") return undefined;
-        const l = layerRaw as {
-          zIndex?: unknown;
-          name?: unknown;
-          description?: unknown;
-          boundingBox?: unknown;
-        };
-        const zIndex = typeof l.zIndex === "number" ? l.zIndex : 0;
-        const info: OutputLayerInfo = {
-          zIndex,
-          name: typeof l.name === "string" ? l.name : null,
-          description: typeof l.description === "string" ? l.description : null,
-          boundingBox:
-            l.boundingBox != null && typeof l.boundingBox === "object"
-              ? (l.boundingBox as Record<string, unknown>)
-              : null,
-          isBaseLayer: zIndex === 0,
-        };
-        return info;
-      })();
+      const layer = imageLayerInfo(record.source);
       // 把结果写进指定卡片。幂等：以卡片自身 resultKey + finalPath 判定，绝不重复落卡，
       // 因此可以在事件丢失后由补发路径反复调用。
       const fillNode = (node: OutputNodeData): OutputNodeData => ({
@@ -7425,6 +7675,14 @@ export function WorkspaceApp({
 
   const handleGenerationEvent = useCallback(
     (eventName: string, payload: unknown) => {
+      if (eventName === "generation:created") {
+        const info = payload as { sourceNodeId: string; taskId: string };
+        const submission = groupTextSubmissions.current.get(info.sourceNodeId);
+        if (submission) {
+          submission.taskId = info.taskId;
+          if (submission.signal.aborted) void generationClient.cancel(info.taskId).catch(() => {});
+        }
+      }
       if (eventName === "generation:text-delta") {
         // 文本模型正在生成的正文：按节点暂存，节点卡片实时展示。
         // 任务结束后由 run 的 then 用完整结果覆盖，这里不需要清理。
@@ -7435,7 +7693,7 @@ export function WorkspaceApp({
         } | null;
         const nodeKey = info?.sourceNodeId;
         const chunk = info?.delta;
-        if (!nodeKey || !chunk) return;
+        if (!nodeKey || !chunk || groupTextSubmissions.current.get(nodeKey)?.signal.aborted) return;
         const taskChanged =
           Boolean(info?.taskId) && info?.taskId !== streamingTextTaskByNodeRef.current.get(nodeKey);
         if (taskChanged) {
@@ -7779,26 +8037,260 @@ export function WorkspaceApp({
     }
   }, [outputCardSignature, canvasNodesNow, taskById, taskResults, rawResponses, loadRawResponse]);
 
+  const videoToolGenerationSignature = useCanvas(state => state.nodes.gen.flatMap(node =>
+    node.kind === "video" && (node.config.upscaleTask || node.config.mattingTask || node.config.subtitleEraseTask)
+      ? [node.key, (node.config.upscaleTask ?? node.config.mattingTask ?? node.config.subtitleEraseTask)!.clientTaskId] : [],
+  ).join("\u0001"));
+  const ensureCanvasVideoToolOutput = useCallback((node: Extract<GenNodeData, { kind: "video" }>) => {
+    const saved = node.config.upscaleTask ?? node.config.mattingTask ?? node.config.subtitleEraseTask;
+    if (!saved || canvasNodesNow("output").some(output => output.taskId === saved.clientTaskId)) return;
+    addOutput((current, nodesById) => ({
+      key: outputNodeKey(),
+      resultKey: `${saved.clientTaskId}#1`,
+      sourceNodeId: node.key,
+      taskId: saved.clientTaskId,
+      mediaType: "video",
+      origin: "generation",
+      finalPath: null,
+      previewSrc: null,
+      name: node.name ?? (node.config.upscaleTask ? videoUpscaleName(node.config.upscaleTask.settings.resolution) : node.config.mattingTask ? "智能抠像" : subtitleEraseLabel(node.config.subtitleEraseTask!.mode)),
+      ...nextOutputSlot(currentOutputSource(nodesById, "gen", node), current,
+        outputPlacementOptionsFor(nodesById, node.key)),
+    }));
+  }, [addOutput, canvasNodesNow, outputPlacementOptionsFor]);
+  useEffect(() => {
+    if (!canvasHydrated) return;
+    // Restore only the local result projection; never resume a paid submission.
+    for (const node of canvasNodesNow("gen")) {
+      if (node.kind === "video" && (node.config.upscaleTask || node.config.mattingTask || node.config.subtitleEraseTask)) {
+        const saved = node.config.upscaleTask ?? node.config.mattingTask ?? node.config.subtitleEraseTask;
+        if (saved && (!node.config.upscaleTask || taskById.get(saved.clientTaskId))) ensureCanvasVideoToolOutput(node);
+      }
+    }
+  }, [canvasHydrated, videoToolGenerationSignature, canvasNodesNow, ensureCanvasVideoToolOutput, taskById]);
+
+  const submitSavedCanvasVideoToolNode = useCallback(async (node: Extract<GenNodeData, { kind: "video" }>) => {
+    const upscale = node.config.upscaleTask;
+    const matting = node.config.mattingTask;
+    const subtitle = node.config.subtitleEraseTask;
+    const saved = upscale ?? matting ?? subtitle;
+    if (!saved || mediaSubmissionGuardRef.current.has(node.key)) return;
+    mediaSubmissionGuardRef.current.add(node.key);
+    setStartingNodeKeys(current => new Set(current).add(node.key));
+    setNodeStartError(node.key, null);
+    try {
+      ensureCanvasVideoToolOutput(node);
+      // Persist the task identity and result slot before the paid-submission boundary.
+      await flushCanvasDocument();
+      const existing = await generationClient.getProgress(saved.clientTaskId).catch((failure: unknown) => {
+        if (failure && typeof failure === "object" && "kind" in failure && failure.kind === "not_found") return null;
+        throw failure;
+      });
+      if (existing) return;
+      const generation: StartGenerationCommand = {
+        clientTaskId: saved.clientTaskId, canvasId, sourceNodeId: node.key,
+        outputName: node.name ?? (upscale ? videoUpscaleName(upscale.settings.resolution) : matting ? "智能抠像" : subtitleEraseLabel(subtitle!.mode)),
+        operation: "video_generation", providerConnectionId: node.config.modelSelection.providerId,
+        modelDefinitionId: "", generationCount: 1, prompt: [],
+        explicitMedia: [{ target: saved.target, role: "reference_video", displayNameSnapshot: upscale ? "高清原视频" : matting ? "智能抠像原视频" : "去字幕原视频" }],
+        parameters: upscale ? { ...upscale.settings } : matting ? { format: matting.format } : { mode: subtitle!.mode === "smart" ? "Subtitle" : "Text",
+          ...(subtitle!.mode === "region" ? { erase_ratio_location: subtitle!.locations } : {}) },
+      };
+      await invokeDesktop(upscale ? "start_canvas_video_upscale" : matting ? "start_canvas_video_matting" : "start_canvas_subtitle_erase", v.string(), { generation }).catch(async (failure: unknown) => {
+        // A lost local receipt must not turn into a second paid task.
+        const known = await generationClient.getProgress(saved.clientTaskId).catch(() => null);
+        if (!known) throw failure;
+      });
+    } catch (failure) {
+      setNodeStartError(node.key, backendErrorMessage(failure));
+      throw failure;
+    } finally {
+      mediaSubmissionGuardRef.current.delete(node.key);
+      setStartingNodeKeys(current => { const next = new Set(current); next.delete(node.key); return next; });
+      refreshTasks();
+    }
+  }, [canvasId, ensureCanvasVideoToolOutput, flushCanvasDocument, refreshTasks, setNodeStartError]);
+
+  const completeVideoRetake = useCallback((job: VideoRetakeJob) => {
+    if (job.canvasId !== canvasId || job.status !== "completed" || !job.outputPath) return;
+    const state = canvasStore.getState();
+    if (!state.nodesById[job.sourceNodeId] || canvasNodesOfState(state, "output").some(output => output.taskId === job.id && output.finalPath === job.outputPath)) return;
+    addOutput((current, nodesById) => ({ key: outputNodeKey(), resultKey: null, sourceNodeId: job.sourceNodeId,
+      taskId: job.id, origin: "video_preparation", mediaType: "video", finalPath: job.outputPath, name: job.name,
+      previewSrc: null, aspectRatio: job.width / job.height,
+      ...nextPreparedMediaOutputSlot(liveCanvasNodeRect(nodesById[job.sourceNodeId]!), current, outputPlacementOptionsFor(nodesById, job.sourceNodeId)) }));
+    scheduleCanvasSaveRef.current();
+  }, [canvasId, canvasStore, addOutput, outputPlacementOptionsFor]);
+  const retakeContext = useMemo(() => ({ open: launchRetake, complete: completeVideoRetake }), [launchRetake, completeVideoRetake]);
+
+  const startVideoRetake = useCallback(async (node: Extract<GenNodeData, { kind: "video" }>) => {
+    const draft = node.config.retake;
+    if (!draft || mediaSubmissionGuardRef.current.has(node.key)) return;
+    mediaSubmissionGuardRef.current.add(node.key);
+    setStartingNodeKeys(current => new Set(current).add(node.key));
+    setNodeStartError(node.key, null);
+    try {
+      if (draft.jobId) {
+        const previous = await videoRetakeClient.get(draft.jobId);
+        if (previous && ["preparing", "generating", "assembling", "interrupted"].includes(previous.status)) throw new Error("原重拍任务尚未结束，请在重拍面板查看或继续处理原任务。");
+      }
+      const issue = retakeRangeIssue(draft.ranges, draft.sourceDuration); if (issue) throw new Error(issue);
+      const chosen = resolveGenerationSelection("video", node.config.modelSelection, providerCatalog);
+      if (!chosen || !isSeedance25VideoModel(chosen.model.remoteModelId) ||
+          !videoModelCapabilities(chosen.provider.provider.adapterId, chosen.model.remoteModelId)?.modes.includes("edit")) throw new Error("请先启用支持视频编辑的 Seedance 2.5 模型。");
+      const live = snapshotV2({});
+      const inputs = createCanvasInputResolver(canvasNodesByKeyFromDocument(live), live.assetEdges)(node.key).media;
+      if (!inputs.some(input => input.key === draft.sourceNodeKey && sameMediaReferenceTarget(input.target, draft.target))) throw new Error("源视频已不存在或已替换，请重新选择。");
+      const connections: PromptContentConnection[] = inputs.map(input => ({ ...input, target: input.key === draft.sourceNodeKey ? draft.target : input.target,
+        role: `reference_${input.kind}` }));
+      const document = promptContents.snapshotAll(new Set([node.key]))[node.key] ?? { schema: "prompt-content" as const, version: 1 as const, items: [] };
+      const freeze = (document: PromptContentDocumentV1) => {
+        const session = createPromptContentEditorSession(); session.restore(document);
+        const prepared = session.prepareGeneration({ connections, allowMediaOnly: true });
+        if (!prepared.ok) throw new Error(promptContentIssueMessage(prepared.issues[0]!));
+        return prepared.frozen;
+      };
+      const whole = freeze(document);
+      const ranges = retakeRangeDocuments(document, draft.ranges).map(({ range, document }) => ({ ...range, prompt: freeze(document).segments }));
+      const capabilities = modelParameterCapabilities(chosen.model.operationSchema, "video_generation", chosen.model.remoteModelId);
+      const task = resolveSeedanceTask(chosen.model.remoteModelId, capabilities, { ...node.config, seedanceTaskMode: "edit" },
+        inputs, chosen.model.operationSchema);
+      const generation = {
+        providerConnectionId: chosen.provider.provider.id,
+        modelDefinitionId: chosen.model.definitionId,
+      };
+      let prompt = whole.segments;
+      let explicitMedia = [...connections.map(input => ({ target: input.target, role: input.role ?? "", displayNameSnapshot: input.name })), ...whole.explicitMedia];
+      let verifiedSource: Extract<MediaReferenceTarget, { kind: "asset" }> | undefined;
+      if (node.config.autoVerifyMaterials !== false && supportsVideoMaterialVerification(chosen.model.remoteModelId, task.enabled)) {
+        const library = videoVerificationProvider(videoVerificationLibraries(providerCatalog, chosen.provider.provider),
+          generation.providerConnectionId, node.config.verificationProviderId);
+        const verified = await verifyGenerationMaterials(
+          [...prompt, ...ranges.flatMap(range => range.prompt)], explicitMedia, library?.id ?? null, generation,
+        );
+        const sourceIndex = inputs.findIndex(input => input.key === draft.sourceNodeKey);
+        const source = verified.explicitMedia[sourceIndex]?.target;
+        if (source?.kind !== "asset") throw new Error("源视频没有取得素材校验回执。");
+        verifiedSource = source;
+        // Keep the source identity anchored to the actual canvas file. The backend uses
+        // the reviewed ID only when the upstream request edits that complete source.
+        const sourceMatches = (target: (typeof explicitMedia)[number]["target"]) => target.kind === "asset" &&
+          target.providerConnectionId === source.providerConnectionId && target.assetId === source.assetId &&
+          target.canvasNodeKey === source.canvasNodeKey;
+        const restored = verified.prompt.map(segment => segment.kind === "media_reference" && sourceMatches(segment.target)
+          ? { ...segment, target: draft.target } : segment);
+        explicitMedia = verified.explicitMedia.map((input, index) => sourceMatches(input.target)
+          ? { ...input, target: explicitMedia[index]!.target } : input);
+        let offset = prompt.length;
+        prompt = restored.slice(0, offset);
+        for (const range of ranges) {
+          const end = offset + range.prompt.length;
+          range.prompt = restored.slice(offset, end);
+          offset = end;
+        }
+        const current = canvasStore.getState().nodesById[node.key];
+        if (current?.type !== "gen" || current.data.kind !== "video" || current.data.config !== node.config ||
+            JSON.stringify(promptContents.snapshotAll(new Set([node.key]))[node.key]?.items ?? []) !== JSON.stringify(document.items) ||
+            JSON.stringify(canvasInputsFor(node.key).media.map(input => [input.key, input.target])) !==
+              JSON.stringify(inputs.map(input => [input.key, input.target]))) {
+          throw new Error("素材校验期间重拍设置发生变化，请重新提交。");
+        }
+      }
+      const id = crypto.randomUUID();
+      patchNode("gen", node.key, current => current.kind === "video" ? { ...current, config: { ...current.config, retake: { ...draft, jobId: id } } } : current);
+      await flushCanvasDocument();
+      const result = await videoRetakeClient.start({ id, source: draft.target, verifiedSource, sourceIdentity: draft.sourceIdentity, sourceDuration: draft.sourceDuration,
+        ranges, generation: { ...generation, canvasId, sourceNodeId: node.key, operation: "video_generation",
+          generationCount: 1, outputName: node.name ?? `${draft.sourceName}-片段重拍`, videoTaskType: "edit",
+          prompt, parameters: { ...task.parameters, duration: -1, ratio: "adaptive" }, explicitMedia } });
+      queryClient.setQueryData(["canvas-video-retake", id], result);
+      refreshTasks();
+    } catch (failure) {
+      const raw = formatRawBackendError(failure);
+      setNodeStartError(node.key, isGenerationMaterialVerificationError(raw) ? raw : backendErrorMessage(failure));
+    }
+    finally {
+      mediaSubmissionGuardRef.current.delete(node.key);
+      setStartingNodeKeys(current => { const next = new Set(current); next.delete(node.key); return next; });
+    }
+  }, [canvasId, providerCatalog, snapshotV2, promptContents, patchNode, flushCanvasDocument, refreshTasks, setNodeStartError, queryClient, canvasStore, canvasInputsFor]);
+
   const handleStartGeneration = useCallback(
-    (nodeKey: string, options?: { readonly clientTaskId?: string }) => {
-      if (startingNodeKeys.has(nodeKey) || mediaSubmissionGuardRef.current.has(nodeKey)) return;
+    function startGeneration(nodeKey: string, options?: {
+      readonly clientTaskId?: string;
+      readonly isCancelled?: () => boolean;
+      readonly beforeSubmit?: (details: DirectorRequestDetails) => void;
+      readonly switchProbe?: { readonly target: MediaReferenceTarget; readonly metadata: Awaited<ReturnType<typeof videoPreparationClient.probe>> };
+    }) {
+      if (options?.isCancelled?.() || startingNodeKeys.has(nodeKey) || mediaSubmissionGuardRef.current.has(nodeKey)) return;
       const liveCanvas = snapshotV2({});
       const draftNode = liveCanvas.genNodes.find((node) => node.key === nodeKey);
       if (!draftNode) return;
+      const batchLink = scriptBatchItemForNode(liveCanvas, nodeKey);
+      const batchIssue = (message: string) => {
+        setNodeStartError(nodeKey, message);
+        return Promise.resolve({ taskIds: [] as string[], errors: [message] });
+      };
+      if (options?.clientTaskId && batchLink && options.clientTaskId !== batchLink.item.taskId) {
+        return batchIssue("该节点属于分镜批次，请在原批次中确认生成。");
+      }
+      const existingBatchTask = batchLink?.item.phase === "submitted"
+        ? generationTasks.find(task => task.id === batchLink.item.taskId) : undefined;
+      const repeatFromNode = !options && existingBatchTask && isTerminalTaskStatus(existingBatchTask.status) &&
+        existingBatchTask.status !== "unknown";
+      const preparedBatch = !options?.clientTaskId && !repeatFromNode ? batchLink : null;
+      if (preparedBatch) {
+        if (preparedBatch.item.phase === "submitted" && options?.isCancelled) {
+          return Promise.resolve({ taskIds: [preparedBatch.item.taskId], errors: [] as string[] });
+        }
+        if (preparedBatch.item.phase !== "prepared") {
+          return batchIssue(preparedBatch.item.error ?? "该镜头已有批次记录，请在分镜脚本中查看或核对。");
+        }
+        if (!matchesScriptBatchFingerprint(scriptBatchShotFingerprint(preparedBatch.script, preparedBatch.item.shotId), preparedBatch.item.shotFingerprint) ||
+            !matchesScriptBatchFingerprint(scriptBatchNodeFingerprint(snapshotV2(promptContents.snapshotAll(new Set([nodeKey]))), nodeKey), preparedBatch.item.nodeFingerprint)) {
+          return batchIssue("镜头或生成节点已修改，请回到分镜脚本重新确认分组。");
+        }
+        options = { ...options, clientTaskId: preparedBatch.item.taskId };
+      }
+      if (options?.beforeSubmit && draftNode.kind === "video" && (draftNode.config.retake || draftNode.config.depthTask ||
+        draftNode.config.upscaleTask || draftNode.config.mattingTask || draftNode.config.subtitleEraseTask)) return;
+      if (draftNode.kind === "video" && draftNode.config.retake) { void startVideoRetake(draftNode); return; }
+      if (draftNode.kind === "video" && draftNode.config.depthTask) return;
+      if (draftNode.kind === "video" && (draftNode.config.upscaleTask || draftNode.config.mattingTask || draftNode.config.subtitleEraseTask)) {
+        void submitSavedCanvasVideoToolNode(draftNode).catch(failure => toast.error(backendErrorMessage(failure)));
+        return;
+      }
       const inputs = createCanvasInputResolver(canvasNodesByKeyFromDocument(liveCanvas), liveCanvas.assetEdges)(nodeKey);
+      const batchFrame = repeatFromNode ? null : batchLink?.item.frame;
+      if (batchFrame && !inputs.media.some(input => input.kind === "image" && (batchFrame.kind === "canvas"
+        ? input.sourceKey === batchFrame.sourceKey
+        : input.target.kind === "local_result" && input.target.generationTaskId === batchFrame.taskId &&
+          input.target.resultIndex === batchFrame.resultIndex))) {
+        return batchIssue("该镜头的首帧已断开，请在分镜脚本中重新选择首帧并创建视频组。");
+      }
       const genNode = generationWithLibraryResources(draftNode, inputs.libraryResources);
       // 提示词节点通过自身的文本模型按钮执行，不创建媒体生成任务。
       if (genNode.kind === "prompt") return;
-      const isLongVideo = genNode.kind === "video" && genNode.config.videoMode === "longVideo2video";
+      const isLongVideo = genNode.kind === "video" && !genNode.config.continuation && genNode.config.videoMode === "longVideo2video";
+      const longVideoSettings = isLongVideo && genNode.kind === "video"
+        ? resolveLongVideoSettings(genNode.config.longVideo, providerCatalog)
+        : null;
+      if (longVideoSettings && !providerCatalog.some(({ provider, models }) =>
+        provider.id === longVideoSettings.plannerProviderId && provider.enabled && !provider.paused &&
+        models.some(model => model.definitionId === longVideoSettings.plannerModelId && model.operations.includes("text_generation")))) {
+        setNodeStartError(nodeKey, "请选择可用的镜头规划模型，再开始超长视频生成。");
+        return;
+      }
       if (options?.clientTaskId && (isLongVideo || genNode.config.generationCount !== 1)) {
         setNodeStartError(nodeKey, "批量镜头任务必须使用单次生成，请检查节点设置。");
         return;
       }
-      // 普通图片生成在本地建单后可继续提交。固定身份的批量任务、其他媒体和
-      // 自动查询已停止的任务仍需先核对在途记录。
+      // 普通图片和视频在本地建单后可继续提交。阶段式流程、固定身份批次
+      // 以及自动查询已停止的任务仍需先核对在途记录。
+      const concurrent = allowsConcurrentNodeGeneration(genNode) && options?.clientTaskId == null;
       const blockingTask = generationTasks.find(
         (task) => task.sourceNodeId === nodeKey && !isTerminalTaskStatus(task.status) &&
-          (genNode.kind !== "image" || options?.clientTaskId != null || isPollingStopped(task.id)),
+          (!concurrent || isPollingStopped(task.id)),
       );
       if (blockingTask != null) {
         setNodeStartError(
@@ -7816,25 +8308,87 @@ export function WorkspaceApp({
         return;
       }
       const isImageUpscale = genNode.kind === "image" && genNode.config.imageMode === "upscale";
+      const relight = genNode.kind === "image" && !isImageUpscale && !genNode.config.imagePreset && !genNode.config.panoramaEnabled
+        ? genNode.config.relight : undefined;
+      const storyboardPreset = genNode.kind === "image" && !isImageUpscale
+        ? canvasStoryboardPreset(genNode.config.imagePreset?.scene) : undefined;
       const upscaleSelection = isImageUpscale ? resolveImageUpscaler(providerCatalog, genNode.config.upscaleProviderId) : null;
       if (isImageUpscale && !upscaleSelection) {
-        setNodeStartError(nodeKey, "请先在全局设置中配置 Atlas Cloud 连接，再选择高清服务供应商。");
+        setNodeStartError(nodeKey, "请在全局设置启用 Topaz Labs 或 Atlas Cloud，再选择高清服务。");
         return;
       }
-      const selection = upscaleSelection ? {providerId:upscaleSelection.provider.provider.id,modelDefinitionId:upscaleSelection.model.definitionId} : genNode.config.modelSelection;
+      const audioSelection = genNode.kind === "audio" ? audioStudioSelection(genNode.config, providerCatalog) : undefined;
+      const selection = upscaleSelection ? {providerId:upscaleSelection.provider.provider.id,modelDefinitionId:upscaleSelection.model.definitionId}
+        : genNode.kind === "audio" ? audioSelection?.selection : genNode.config.modelSelection;
       if (!selection?.providerId || !selection?.modelDefinitionId) {
         setNodeStartError(
           nodeKey,
           genNode.kind === "video"
             ? "请先在当前视频节点卡片中选择供应商和模型。"
             : genNode.kind === "audio"
-              ? "请先在当前音频节点卡片中选择供应商和语音模型。"
+              ? "请先在全局设置启用当前模式的音频模型，并在音频节点里选择它。"
               : "请先在当前图片节点卡片中选择供应商和模型。",
         );
         return;
       }
 
+      const switchMode = genNode.kind === "video" ? genNode.config.videoSwitch : undefined;
+      const switchModel = switchMode && genNode.kind === "video" ? videoSwitchModels(providerCatalog).find(model =>
+        model.selection.providerId === genNode.config.modelSelection.providerId &&
+        model.selection.modelDefinitionId === genNode.config.modelSelection.modelDefinitionId) : undefined;
+      if (switchMode) {
+        const videos = inputs.media.filter(input => input.kind === "video");
+        const target = videos[0]?.target;
+        const imageCount = inputs.media.filter(input => input.kind === "image").length;
+        const issue = !switchModel ? "请在生成设置中选择支持视频参考的模型。"
+          : videos.length !== 1 || !target ? "请连接一份参考视频。"
+          : imageCount > switchModel.maxImages ? `当前模型最多支持 ${switchModel.maxImages} 张替换素材。`
+          : !switchModel.resolutions.includes(String(genNode.config.parameterValues["resolution"] ?? "720p")) ? "当前模型不支持所选分辨率，请重新选择。"
+          : inputs.media.some(input => input.kind !== "image" && input.kind !== "video") ? "此节点只接受参考视频与替换图片。" : null;
+        if (issue || !target || !switchModel) { setNodeStartError(nodeKey, issue); return; }
+        if (!options?.switchProbe) {
+          mediaSubmissionGuardRef.current.add(nodeKey);
+          setNodeStartError(nodeKey, null);
+          setStartingNodeKeys(current => new Set(current).add(nodeKey));
+          const release = () => {
+            mediaSubmissionGuardRef.current.delete(nodeKey);
+            setStartingNodeKeys(current => { const next = new Set(current); next.delete(nodeKey); return next; });
+          };
+          void videoPreparationClient.probe(target).then(metadata => {
+            release();
+            if (activeRef.current) return startGeneration(nodeKey, { ...options, switchProbe: { target, metadata } });
+          }, failure => {
+            release();
+            setNodeStartError(nodeKey, backendErrorMessage(failure));
+          });
+          return;
+        }
+        const sourceIssue = sameMediaReferenceTarget(target, options.switchProbe.target)
+          ? videoSwitchDurationIssue(switchModel, options.switchProbe.metadata.durationSeconds)
+          : "参考视频已变化，请重新生成。";
+        if (sourceIssue) { setNodeStartError(nodeKey, sourceIssue); return; }
+      }
       const connectedAssets = inputs.media;
+      const subjectEdit = genNode.kind === "video" ? genNode.config.subjectEdit : undefined;
+      const assertSubjectCurrent = () => {
+        if (!subjectEdit) return;
+        const current = canvasStore.getState().nodesById[nodeKey];
+        const media = canvasInputsFor(nodeKey).media;
+        if (current?.type !== "gen" || current.data.kind !== "video" || current.data.config.subjectEdit?.taskId !== subjectEdit.taskId ||
+          !media.some(input => input.key === subjectEdit.sourceNodeKey && sameMediaReferenceTarget(input.target, subjectEdit.sourceTarget)) ||
+          subjectEdit.marks.some(mark => !media.some(input => input.key === mark.cropNodeKey) || mark.replacementNodeKey && !media.some(input => input.key === mark.replacementNodeKey))) {
+          throw new Error("主体编辑的原视频或参考图已断开／变化，请重新连接原素材或重新执行主体编辑。");
+        }
+      };
+      try { assertSubjectCurrent(); } catch (failure) { setNodeStartError(nodeKey, backendErrorMessage(failure)); return; }
+      const continuation = genNode.kind === "video" ? genNode.config.continuation : undefined;
+      const continuationSource = continuation && connectedAssets.find(input => input.key === continuation.sourceNodeKey &&
+        sameMediaReferenceTarget(input.target, continuation.target));
+      if (continuation && (!continuationSource || !liveCanvas.assetEdges.some(edge => edge.id === continuation.edgeId &&
+        edge.fromKey === continuation.sourceNodeKey && edge.toKey === nodeKey))) {
+        setNodeStartError(nodeKey, CONTINUATION_SOURCE_MISSING);
+        return;
+      }
       // 万相 3.0 URL 素材（文档 file / 网页 link）：随节点配置保存，不在画布连线上。
       const urlMedia: readonly VideoUrlMediaInput[] =
         genNode.kind === "video" ? (genNode.config.urlMedia ?? []) : [];
@@ -7847,24 +8401,38 @@ export function WorkspaceApp({
         role: input.role,
       }));
       let connections: PromptContentConnection[] = [
-        ...connectedAssets.map((input) => ({
+        ...(continuationSource ? [continuationSource, ...connectedAssets.filter(input => input !== continuationSource)] : connectedAssets).map((input) => ({
           ...input,
           role: genNode.kind === "video" ? (genNode.config.mediaRoles?.[input.key] ?? "") : "",
         })),
         ...urlConnections,
       ];
       const storedPromptDocument = promptContents.snapshotAll(new Set([nodeKey]))[nodeKey];
+      if (switchMode && storedPromptDocument?.items.some(item => item.kind === "attachment")) {
+        setNodeStartError(nodeKey, "请将附件导入画布并连接到节点，再用 @ 引用。");
+        return;
+      }
       // A mark pins the actual image that was recognized, including the node's
       // own previous result. Replacing the preview must not retarget that mark.
-      if (genNode.kind === "image" && !isImageUpscale) {
-        const referencedMarks = new Set(storedPromptDocument?.items.flatMap(item => item.kind === "mark_reference" ? [item.markId] : []));
-        for (const mark of genNode.config.imageMarks ?? []) {
-          if (!referencedMarks.has(mark.id) || connections.some(input => input.target.kind !== "url" && sameMediaReferenceTarget(input.target, mark.sourceTarget))) continue;
-          connections.push({ key: `image-mark-source:${mark.id}`, name: mark.sourceName, kind: "image", target: mark.sourceTarget, role: "" });
+      const referencedMarks = new Set(storedPromptDocument?.items.flatMap(item => item.kind === "mark_reference" ? [item.markId] : []));
+      const imageMarks = (genNode.kind === "image" && !isImageUpscale) || genNode.kind === "video"
+        ? (genNode.config.imageMarks ?? []).filter(mark => referencedMarks.has(mark.id)) : [];
+      for (const mark of imageMarks) {
+        if (connections.some(input => input.target.kind !== "url" && sameMediaReferenceTarget(input.target, mark.sourceTarget))) continue;
+        connections.push({ key: `image-mark-source:${mark.id}`, name: mark.sourceName, kind: "image", target: mark.sourceTarget, role: "" });
+      }
+      if (storyboardPreset) {
+        const issue = storyboardPresetInputIssue(storyboardPreset, storyboardPromptInput(storedPromptDocument),
+          connections.some(input => input.target.mediaType === "image"));
+        if (issue) {
+          setNodeStartError(nodeKey, issue);
+          return;
         }
       }
       const hasMediaInput = connections.some(input => input.kind === "image" || input.kind === "video");
-      const videoMode = genNode.kind === "video" ? genNode.config.videoMode ?? genNode.config.seedanceTaskMode : undefined;
+      const videoMode = genNode.kind === "video" ? continuation ? "extend"
+        : switchMode === "swap" && switchModel?.canEdit ? "edit"
+        : genNode.config.videoMode ?? genNode.config.seedanceTaskMode : undefined;
       const promptDocument = storedPromptDocument && genNode.kind === "video"
         ? videoPromptForMode(storedPromptDocument, videoMode)
         : storedPromptDocument;
@@ -7886,7 +8454,20 @@ export function WorkspaceApp({
         selection,
         providerCatalog,
       );
+      const selectedProvider = resolvedSelection?.provider ?? providerCatalog.find(entry => entry.provider.id === selection.providerId);
+      const selectedModel = resolvedSelection?.model ?? selectedProvider?.models.find(model => model.definitionId === selection.modelDefinitionId);
+      const operationRestriction = selectedProvider && selectedModel
+        ? modelOperationRestriction(selectedProvider.provider.adapterId, selectedModel.remoteModelId, operation) : undefined;
+      if (operationRestriction) {
+        setNodeStartError(nodeKey, operationRestriction);
+        return;
+      }
       if (!resolvedSelection) {
+        const pausedModel = pausedCanvasModelName(providerCatalog, selection);
+        if (pausedModel) {
+          setNodeStartError(nodeKey, `${pausedModel} 已停用。请选择其他模型，或在全局设置中恢复。`);
+          return;
+        }
         setNodeStartError(
           nodeKey,
           genNode.kind === "video"
@@ -7897,7 +8478,13 @@ export function WorkspaceApp({
         );
         return;
       }
+      if (!resolvedSelection.model.operations.includes(operation)) {
+        setNodeStartError(nodeKey, "当前模型未启用本次生成需要的能力，请更换模型或调整素材。");
+        return;
+      }
 
+      const videoPolicy = genNode.kind === "video"
+        ? videoModelCapabilities(resolvedSelection.provider.provider.adapterId, resolvedSelection.model.remoteModelId) : undefined;
       if (genNode.kind === "video") {
         // Keep every configured input. Cached model profiles cannot veto the request,
         // and an adapter must report media it cannot represent rather than discard it.
@@ -7908,39 +8495,65 @@ export function WorkspaceApp({
           return;
         }
         connections = [...connections, ...publicUrlInputs.map(perTaskVideoUrlConnection)];
+        const inputs = seedanceTaskInputs(connections, promptDocument);
+        const videoSchema = resolvedSelection.model.operationSchema["video_generation"] as Record<string, unknown> | undefined;
+        const issue = videoSchema?.["requestProfileId"] === PIXVERSE_PROFILE
+          ? pixverseRequestRestriction(resolvedSelection.model.remoteModelId, genNode.config.parameterValues, inputs,
+              videoMode === "first_last_frame" || Object.values(genNode.config.mediaRoles ?? {}).includes("last_frame"))
+          : canvasVideoModeRestriction(videoPolicy, videoMode, inputs) ??
+            (veoRequiresEightSeconds(videoPolicy, videoMode, inputs, genNode.config.parameterValues) &&
+              Number(genNode.config.parameterValues["duration"] ?? 8) !== 8 ? VEO_DURATION_RESTRICTION : undefined);
+        if (issue) {
+          setNodeStartError(nodeKey, issue);
+          return;
+        }
       }
       if (genNode.kind === "audio") {
-        /*
-         * 音频节点只吃**一段**音频作为音色参考。
-         *
-         * 后端也会拒（media.rs 的 speech 分支），但前端先拦一道：用户看到的是
-         * 「解绑哪个素材」而不是一句后端返回的校验失败。
-         */
+        const profile = speechRequestProfile(resolvedSelection.model.operationSchema);
+        if (profile === DOUBAO_TTS_REQUEST_PROFILE && connections.length) {
+          setNodeStartError(nodeKey, "豆包语音请使用音色 ID。请移除连接的参考素材，或更换音频模型。");
+          return;
+        }
         const foreignReferences = connections.filter(
-          (connection) => connection.target.mediaType !== "audio",
+          (connection) => connection.target.mediaType !== "audio" &&
+            !(profile === ATLAS_SEED_AUDIO_PROFILE && connection.target.mediaType === "image"),
         );
         if (foreignReferences.length > 0) {
           setNodeStartError(
             nodeKey,
-            "音频节点只接受音频素材作为音色参考，请先解绑图片或视频素材。",
+            profile === ATLAS_SEED_AUDIO_PROFILE ? "Seed Audio 1.0 接受音频或图片作为参考，请先解绑视频素材。"
+              : "音频节点只接受音频素材作为音色参考，请先解绑图片或视频素材。",
           );
           return;
         }
-        if (connections.length > 1) {
-          setNodeStartError(
-            nodeKey,
-            "音频节点最多只能引用 1 段参考音频，请先解绑多余的素材。",
-          );
+        const voices = genNode.config.studio?.tool == null || genNode.config.studio.tool === "speech"
+          ? genNode.config.studio?.speechVoices ?? [] : [];
+        const incompatibleVoice = voices.some(voice => profile === ELEVEN_SPEECH_PROFILE || profile === DOUBAO_TTS_REQUEST_PROFILE
+          ? voice.providerId !== selection.providerId || voice.assetId != null || voice.direction != null
+          : voice.providerId != null && voice.providerId !== selection.providerId);
+        if (incompatibleVoice) {
+          setNodeStartError(nodeKey, "所选音色属于另一个模型，请在音色库重新确认。");
           return;
         }
       }
-      const parameterCapabilities = modelParameterCapabilities(
-        resolvedSelection.model.operationSchema,
-        operation,
-        resolvedSelection.model.remoteModelId,
-      );
-      const videoIntent = genNode.kind === "video" && genNode.config.videoMode
-        ? compileCanvasVideoMode(genNode.config.videoMode, connections, genNode.config.mediaRoles)
+      const parameterCapabilities = operation === "text_to_image" || operation === "image_to_image"
+        ? canvasImageParameterCapabilities(resolvedSelection.model, operation, resolvedSelection.provider.provider.adapterId)
+        : modelParameterCapabilities(resolvedSelection.model.operationSchema, operation, resolvedSelection.model.remoteModelId);
+      const kling45Draft = genNode.kind === "video"
+        && isMoyuKling45DraftPromotion(resolvedSelection.model.remoteModelId, genNode.config.parameterValues);
+      if (kling45Draft) {
+        if (connections.length > 0) {
+          setNodeStartError(nodeKey, "样片转正片只需填写样片 ID，请移除所有素材连线与参考链接。");
+          return;
+        }
+        if (isLongVideo || genNode.config.greenScreen?.enabled || genNode.config.whiteModelControl?.enabled
+          || genNode.config.storyboard?.enabled || (genNode.config.effectVersionIds?.length ?? 0) > 0) {
+          setNodeStartError(nodeKey, "样片转正片不能与超长视频、绿幕、白模控制、智能分镜或特效模板同时使用，请关闭冲突选项后再生成。");
+          return;
+        }
+      }
+      const videoIntent = genNode.kind === "video" && (continuation || genNode.config.videoMode)
+        ? compileCanvasVideoMode(videoMode, connections, genNode.config.mediaRoles, videoPolicy)
         : null;
       if (videoIntent) connections = connections.map(connection => ({ ...connection, role: videoIntent.mediaRoles[connection.key] ?? connection.role ?? "" }));
       const greenScreen =
@@ -7976,7 +8589,7 @@ export function WorkspaceApp({
               greenScreenPreparation
                 ? { ...genNode.config, seedanceTaskMode: greenScreenPreparation.taskMode }
                 : videoIntent ? { ...genNode.config, seedanceTaskMode: videoIntent.taskMode, mediaRoles: videoIntent.mediaRoles } : genNode.config,
-              seedanceTaskInputs(connections),
+              seedanceTaskInputs(connections, promptDocument),
               resolvedSelection.model.operationSchema,
             )
           : null;
@@ -8041,8 +8654,11 @@ export function WorkspaceApp({
       }
       const storyboardDurationKey = parameterCapabilities.find(item => /^(duration|duration_seconds|seconds)$/.test(item.key))?.key ?? "duration";
       const storyboardParameters = generationParameters(parameterCapabilities, genNode.config.parameterValues, connections.length > 0);
-      const storyboard = storyboardConfig?.enabled ? prepareVideoStoryboard(storyboardConfig, resolvedSelection.model.remoteModelId, Number(storyboardParameters[storyboardDurationKey] ?? 5), connections, genNode.config.autoLink !== false, videoMode) : null;
+      const storyboard = storyboardConfig?.enabled ? prepareVideoStoryboard(storyboardConfig, resolvedSelection.model.remoteModelId, Number(storyboardParameters[storyboardDurationKey] ?? 5), connections, videoMode) : null;
       if (storyboard?.issue) { setNodeStartError(nodeKey, storyboard.issue); return; }
+      const mixedReferenceOrder = genNode.kind === "video" && usesMixedReferenceOrder(
+        videoMode, connections, isSeedance25VideoModel(resolvedSelection.model.remoteModelId), videoPolicy,
+      );
       let preparedPrompt = storyboard?.preparation ?? (greenScreenPreparation
         ? greenScreenPreparation.preparation
         : whiteModel
@@ -8052,12 +8668,19 @@ export function WorkspaceApp({
             : (genNode.kind === "video" ? prepareVideoPromptForMode(storedPromptDocument, videoMode, {
                 connections,
                 allowMediaOnly,
-                autoLink: genNode.config.autoLink !== false,
+                mixedReferenceOrder,
               }) : null) ?? promptContents.prepareGeneration(nodeKey, {
                 connections,
                 allowMediaOnly,
-                autoLink: genNode.config.autoLink !== false,
+                mixedReferenceOrder,
               }));
+      if (kling45Draft) {
+        if (preparedPrompt && (preparedPrompt.ok || preparedPrompt.issues.some(issue => issue.kind !== "empty_prompt"))) {
+          setNodeStartError(nodeKey, "样片转正片只需填写样片 ID，请清空提示词并移除素材。");
+          return;
+        }
+        preparedPrompt = { ok: true, frozen: { segments: [], explicitMedia: [], mentionedCanvasNodeKeys: new Set<string>(), plainText: "" } };
+      }
       if (genNode.kind === "video" && genNode.config.effectVersionIds?.length && preparedPrompt && !preparedPrompt.ok && preparedPrompt.issues.every(issue => issue.kind === "empty_prompt")) {
         const text = "根据所选特效模板生成视频。";
         preparedPrompt = { ok: true, frozen: { segments: [{ kind: "text", text }], explicitMedia: [], mentionedCanvasNodeKeys: new Set<string>(), plainText: text } };
@@ -8068,8 +8691,28 @@ export function WorkspaceApp({
         promptContents.focusIssue(nodeKey, issue);
         return;
       }
-      const promptSegments = preparedPrompt.frozen.segments;
-      const explicitMedia = preparedPrompt.frozen.explicitMedia;
+      const switchSource = switchMode && preparedPrompt.frozen.explicitMedia.find(input => input.target.mediaType === "video");
+      const guidance = !kling45Draft && (genNode.kind === "video" || (genNode.kind === "image" && !isImageUpscale))
+        ? filmGuidanceInstruction(genNode.config.filmGuidance) : "";
+      if (guidance) {
+        const text = "\n\n" + guidance;
+        preparedPrompt = { ...preparedPrompt, frozen: {
+          ...preparedPrompt.frozen, plainText: preparedPrompt.frozen.plainText + text,
+          segments: [...preparedPrompt.frozen.segments, { kind: "text", text }],
+        } };
+      }
+      const promptSegments = switchMode && switchSource
+        ? [{ kind: "text" as const, text: "参考视频：" },
+           { kind: "media_reference" as const, mentionId: `video-switch-source:${nodeKey}`, ...switchSource },
+           { kind: "text" as const, text: `。 ${videoSwitchDirection(switchMode)}\n` }, ...preparedPrompt.frozen.segments]
+        : preparedPrompt.frozen.segments;
+      const savedVoiceInputs = genNode.kind === "audio" && (genNode.config.studio?.tool ?? "speech") === "speech"
+        ? (genNode.config.studio?.speechVoices ?? []).flatMap(voice => voice.assetId ? [{
+            target: { kind: "local_base64_asset" as const, assetId: voice.assetId, mediaType: "audio" as const },
+            role: "voice_reference", displayNameSnapshot: voice.name,
+          }] : []) : [];
+      const explicitMedia = savedVoiceInputs.length
+        ? [...preparedPrompt.frozen.explicitMedia, ...savedVoiceInputs] : preparedPrompt.frozen.explicitMedia;
       if (genNode.kind === "audio") {
         /*
          * 语音合成必须**有要念的文字**。
@@ -8093,13 +8736,13 @@ export function WorkspaceApp({
       const submittedAt = Date.now();
       mediaSubmissionGuardRef.current.add(nodeKey);
       setStartingNodeKeys((current) => new Set(current).add(nodeKey));
-      /*
-       * 音频节点的参数走自己的键（与原站 liblib 的请求体同名）：
-       * language / sample_rate / format / voice_setting_speed / voice_setting_pitch /
-       * voice_setting_vol。后端按名字显式取（网关 TTS 契约里没有 language 项，
-       * 那一项会被忽略），所以这里**不能**过 `generationParameters` 的能力白名单 ——
-       * 白名单只保留模型 Schema 声明过的键，会把这六个全部筛掉。
-       */
+      const parameterValues = storyboardImageParameterValues(
+        genNode.kind === "image" && !isImageUpscale ? canvasImageParameterPreset(genNode.config.imagePreset?.scene) : undefined,
+        parameterCapabilities,
+        videoPolicy && isHappyWanVideoModel(resolvedSelection.model.remoteModelId)
+          ? happyWanVideoParameters(videoMode, genNode.config.parameterValues) : genNode.config.parameterValues,
+        (resolvedSelection.model.operationSchema[operation] as Record<string, unknown> | undefined)?.["requestProfileId"],
+      );
       const parameters: Record<string, unknown> =
         genNode.kind === "audio"
           ? {
@@ -8108,25 +8751,38 @@ export function WorkspaceApp({
                 genNode.config.parameterValues,
                 connections.length > 0,
               ),
-              language: genNode.config.language,
-              sample_rate: genNode.config.sampleRate,
-              format: genNode.config.format,
-              voice_setting_speed: genNode.config.voiceSettingSpeed,
-              voice_setting_pitch: genNode.config.voiceSettingPitch,
-              voice_setting_vol: genNode.config.voiceSettingVolume,
+              ...audioStudioParameters(genNode.config, speechRequestProfile(resolvedSelection.model.operationSchema)),
             }
           : seedanceTask?.enabled
             ? seedanceTask.parameters
             : generationParameters(
                 parameterCapabilities,
-                genNode.kind === "image" && genNode.config.panoramaEnabled
-                  ? {
-                      ...genNode.config.parameterValues,
-                      ...preferredPanoramaParameters(parameterCapabilities),
-                    }
-                  : genNode.config.parameterValues,
+                genNode.kind === "image" ? normalizeCanvasImageParameters(
+                  genNode.config.panoramaEnabled
+                    ? { ...genNode.config.parameterValues, ...preferredPanoramaParameters(parameterCapabilities) }
+                    : parameterValues,
+                  resolvedSelection.provider.provider.adapterId,
+                  resolvedSelection.model.remoteModelId,
+                ) : parameterValues,
                 connections.length > 0,
               );
+      if (genNode.kind === "video") {
+        const search = videoSearchCapability(resolvedSelection.provider.provider, resolvedSelection.model.remoteModelId, parameterCapabilities);
+        const hasMedia = explicitMedia.length > 0 || promptSegments.some(segment => segment.kind === "media_reference");
+        if (canUseVideoSearch(search, videoMode, hasMedia)) {
+          parameters["web_search"] = (genNode.config.parameterValues["web_search"] ?? true) === true;
+        } else {
+          delete parameters["web_search"];
+        }
+      }
+      if (switchModel && options?.switchProbe) {
+        const sourceParameters = videoSwitchSourceParameters(switchModel, options.switchProbe.metadata);
+        if (parameters[switchModel.duration.key] === -1) {
+          delete sourceParameters[switchModel.duration.key];
+          if (switchModel.ratio) delete sourceParameters[switchModel.ratio.key];
+        }
+        Object.assign(parameters, sourceParameters);
+      }
       // GPT-Image 契约的模型支持 `n` 参数：一次请求生成 n 张图片，不再拆分任务。
       if (storyboard) {
         parameters["__canvas_storyboard"] = storyboard.ranges;
@@ -8143,14 +8799,21 @@ export function WorkspaceApp({
       const countMaximum =
         batchCountCapability?.maximum ??
         (supportsBatchCount ? Number.MAX_SAFE_INTEGER : MAX_GENERATION_COUNT);
+      const klingLongSkill = genNode.kind === "image" && parameterCapabilities.some(field => field.key === "long_resolution")
+        ? moyuKlingLongSkill(parameters) : null;
       // 语音合成一次只产出一段音频：数量恒为 1，拆成多个任务只是重复扣费。
       const generationCount =
-        genNode.kind === "audio" || isImageUpscale
+        genNode.kind === "audio" || isImageUpscale || relight || klingLongSkill || kling45Draft
           ? 1
           : Math.min(countMaximum, Math.max(1, Math.floor(genNode.config.generationCount) || 1));
-      if (supportsBatchCount) {
+      if (supportsBatchCount && !klingLongSkill) {
         parameters["n"] = generationCount;
       }
+      const seriesCount = genNode.kind === "image" && !klingLongSkill && parameters["result_type"] === "series"
+        && parameterCapabilities.some(field => field.key === "series_amount")
+        ? parameters["series_amount"] : undefined;
+      const expectedImageCount = seriesCount === "auto" ? 1
+        : typeof seriesCount === "number" ? Math.max(1, Math.trunc(seriesCount)) : generationCount;
       const taskCount = isLongVideo || supportsBatchCount ? 1 : generationCount;
       frontendLog(
         "info",
@@ -8160,13 +8823,127 @@ export function WorkspaceApp({
       const startedTaskIds: string[] = [];
       const submissions: Promise<unknown>[] = [];
       // Share one import/review run across every output. A failed review never reaches start_generation.
-      const verificationLibraries = providerCatalog.filter(entry => entry.provider.enabled && providerSupportsAssetLibrary(entry.provider));
-      const verificationProviderId = genNode.kind === "video"
-        ? genNode.config.verificationProviderId ?? verificationLibraries.find(entry => entry.provider.id === selection.providerId)?.provider.id ?? verificationLibraries[0]?.provider.id ?? null
+      const verification = genNode.kind === "video" && genNode.config.autoVerifyMaterials !== false
+        && supportsVideoMaterialVerification(resolvedSelection.model.remoteModelId, seedanceTask?.enabled === true);
+      const verificationProviderId = verification && genNode.kind === "video"
+        ? videoVerificationProvider(videoVerificationLibraries(providerCatalog, resolvedSelection.provider.provider),
+            selection.providerId, genNode.config.verificationProviderId)?.id ?? null
         : null;
-      const preparedMaterials = genNode.kind === "video" && genNode.config.autoVerifyMaterials !== false
-        ? verifyGenerationMaterials(promptSegments, explicitMedia, verificationProviderId)
-        : Promise.resolve({ prompt: promptSegments, explicitMedia });
+      const assertContinuationCurrent = () => {
+        if (!continuation) return;
+        const state = canvasStore.getState();
+        const current = state.nodesById[nodeKey];
+        if (current?.type !== "gen" || current.data.kind !== "video" || current.data.config.continuation?.id !== continuation.id ||
+          !state.assetEdges.some(edge => edge.id === continuation.edgeId && edge.fromKey === continuation.sourceNodeKey && edge.toKey === nodeKey) ||
+          !canvasInputsFor(nodeKey).media.some(input => input.key === continuation.sourceNodeKey && sameMediaReferenceTarget(input.target, continuation.target))) {
+          throw new Error(CONTINUATION_SOURCE_CHANGED);
+        }
+        if (JSON.stringify(promptContents.snapshotAll(new Set([nodeKey]))[nodeKey]?.items ?? []) !== JSON.stringify(storedPromptDocument?.items ?? [])) {
+          throw new Error("续写内容已变化，请重新提交。");
+        }
+      };
+      const updateContinuation = (update: (draft: VideoContinuationDraft) => VideoContinuationDraft) => {
+        runWithCoalescedHistory(() => patchNode("gen", nodeKey, node => node.kind === "video" && continuation && node.config.continuation?.id === continuation.id
+          ? { ...node, config: { ...node.config, continuation: update(node.config.continuation) } } : node));
+      };
+      const imageMarkReferences = genNode.kind === "image" && !relight && !genNode.config.imagePreset &&
+        !genNode.config.panoramaEnabled && !genNode.config.multiAngle ? imageMarks : [];
+      const originalMaterials = { prompt: promptSegments, explicitMedia };
+      const materialInputs = continuation
+        ? prepareContinuationClip(continuation, assertContinuationCurrent, clipJobId => updateContinuation(draft => ({ ...draft, clipJobId })))
+          .then(path => continuationMaterials(continuation, path, promptSegments, explicitMedia))
+        : imageMarkReferences.length ? addImageMarkReferences(imageMarkReferences, originalMaterials) : Promise.resolve(originalMaterials);
+      const subjectMaterials = materialInputs.then(async materials => {
+        if (subjectEdit) {
+          assertSubjectCurrent();
+          const probe = await videoPreparationClient.probe(subjectEdit.sourceTarget);
+          assertSubjectCurrent();
+          if (probe.sourceIdentity !== subjectEdit.sourceIdentity) throw new Error("主体编辑的原视频文件已变化，请重新执行主体编辑。");
+        }
+        return materials;
+      });
+      const assertVideoSwitchCurrent = () => {
+        if (!switchMode) return;
+        const entry = canvasStore.getState().nodesById[nodeKey];
+        const current = canvasInputsFor(nodeKey).media;
+        if (entry?.type !== "gen" || entry.data.kind !== "video" || entry.data.config !== draftNode.config ||
+            current.length !== connectedAssets.length || current.some((input, index) => {
+              const original = connectedAssets[index];
+              return !original || input.key !== original.key || !sameMediaReferenceTarget(input.target, original.target);
+            })) {
+          throw new Error("元素替换节点的设置或参考素材已变化，请重新生成。");
+        }
+      };
+      let materialVerificationError: string | null = null;
+      const preparedMaterials = subjectMaterials.then(materials => verification
+        ? verifyGenerationMaterials(materials.prompt, materials.explicitMedia, verificationProviderId,
+            { providerConnectionId: selection.providerId, modelDefinitionId: selection.modelDefinitionId })
+          .catch((error: unknown) => {
+            materialVerificationError = formatRawBackendError(error);
+            throw error;
+          })
+        : materials);
+      const useOriginalCloudMedia = genNode.kind === "video" && seedanceTask?.enabled
+        && !verification && genNode.config.useOriginalCloudMedia === true;
+      let submittedContinuationIds: readonly string[] | undefined;
+      let submittedAudioId: string | undefined;
+      let scriptBatchRecorded = false;
+      let scriptBatchInvoked = false;
+      const markScriptBatch = (phase: ScriptBatchItem["phase"], error: string | null) => {
+        if (!preparedBatch) return;
+        updateScreenplayNode(preparedBatch.ownerKey, config => {
+          const script = config.scriptGenerator;
+          if (!script) return config;
+          return { ...config, scriptGenerator: { ...script, batches: (script.batches ?? []).map(batch =>
+            batch.id === preparedBatch.batchId ? { ...batch, items: batch.items.map(item =>
+              item.id === preparedBatch.item.id && item.phase !== "submitted" ? { ...item, phase, error } : item) } : batch,
+          ) } };
+        });
+      };
+      const preparedSubmission = continuation ? preparedMaterials.then(async materials => {
+        assertContinuationCurrent();
+        const identity = JSON.stringify([selection, genNode.name, parameters, promptSegments, explicitMedia, taskCount,
+          verification, verificationProviderId, useOriginalCloudMedia]);
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity));
+        const signature = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+        const ids = continuation.submission?.signature === signature && continuation.submission.ids.length === taskCount
+          ? continuation.submission.ids : Array.from({ length: taskCount }, () => crypto.randomUUID());
+        assertContinuationCurrent();
+        updateContinuation(draft => ({ ...draft, submission: { signature, ids } }));
+        await flushCanvasDocument();
+        assertContinuationCurrent();
+        submittedContinuationIds = ids;
+        return materials;
+      }) : genNode.kind === "audio" && !options?.clientTaskId ? preparedMaterials.then(async materials => {
+        const identity = JSON.stringify([selection, genNode.name, parameters, materials.prompt, materials.explicitMedia]);
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity));
+        const signature = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+        const current = canvasStore.getState().nodesById[nodeKey];
+        if (current?.type !== "gen" || current.data.kind !== "audio") throw new Error("原音频节点已移除。");
+        const previous = current.data.config.studio?.submission;
+        const id = previous?.signature === signature ? previous.id : crypto.randomUUID();
+        runWithCoalescedHistory(() => patchNode("gen", nodeKey, node => node.kind === "audio"
+          ? { ...node, config: { ...node.config, studio: { ...node.config.studio, submission: { id, signature } } } } : node));
+        await flushCanvasDocument();
+        submittedAudioId = id;
+        return materials;
+      }) : preparedBatch ? preparedMaterials.then(async materials => {
+        const assertCurrent = (phase: ScriptBatchItem["phase"]) => {
+          const document = snapshotV2(promptContents.snapshotAll(new Set([nodeKey])));
+          const link = scriptBatchItemForNode(document, nodeKey);
+          if (!activeRef.current || options?.isCancelled?.() || link?.item.id !== preparedBatch.item.id || link.item.phase !== phase ||
+              !matchesScriptBatchFingerprint(scriptBatchShotFingerprint(link.script, link.item.shotId), link.item.shotFingerprint) ||
+              !matchesScriptBatchFingerprint(scriptBatchNodeFingerprint(document, nodeKey), link.item.nodeFingerprint)) {
+            throw new Error("镜头或生成节点已变化，请在分镜脚本重新确认。");
+          }
+        };
+        assertCurrent("prepared");
+        markScriptBatch("submitting", null);
+        scriptBatchRecorded = true;
+        await flushCanvasDocument();
+        assertCurrent("submitting");
+        return materials;
+      }) : preparedMaterials;
       let remaining = taskCount;
       const settleOne = () => {
         remaining -= 1;
@@ -8177,7 +8954,9 @@ export function WorkspaceApp({
           next.delete(nodeKey);
           return next;
         });
-        if (startErrors.length > 0) {
+        if (materialVerificationError != null) {
+          setNodeStartError(nodeKey, materialVerificationError);
+        } else if (startErrors.length > 0) {
           setNodeStartError(
             nodeKey,
             startErrors.length === taskCount
@@ -8186,13 +8965,12 @@ export function WorkspaceApp({
           );
         }
       };
-      if (isLongVideo && genNode.kind === "video") {
-        const settings = resolveLongVideoSettings(genNode.config.longVideo, providerCatalog);
+      if (longVideoSettings && genNode.kind === "video") {
         // 单片段时长夹到模型真正允许的档位：后端会再夹一次（冻结档案才是权威），
         // 前端先夹是为了让「镜头数」和实际请求一致。
         const durationCapability = parameterCapabilities.find(capability => /^(duration|duration_seconds|seconds)$/.test(capability.key));
         const durationParameter = durationCapability?.key ?? "duration";
-        const longSettings = { ...settings, segmentSeconds: resolveLongVideoSegmentSeconds(durationCapability, settings.segmentSeconds) };
+        const longSettings = { ...longVideoSettings, segmentSeconds: resolveLongVideoSegmentSeconds(durationCapability, longVideoSettings.segmentSeconds) };
         return preparedMaterials.then(async materials => {
           const currentNode = snapshotV2({}).genNodes.find(node => node.key === nodeKey);
           if (currentNode?.kind !== "video") throw new Error("素材准备期间原长视频节点已移除，本次没有提交生成。");
@@ -8201,6 +8979,7 @@ export function WorkspaceApp({
             operation: "video_generation", providerConnectionId: selection.providerId, modelDefinitionId: selection.modelDefinitionId,
             prompt: materials.prompt, explicitMedia: materials.explicitMedia,
             parameters: { ...parameters, [durationParameter]: longSettings.segmentSeconds }, generationCount: 1,
+            ...(useOriginalCloudMedia ? { useOriginalCloudMedia: true } : {}),
           };
           const fingerprint = JSON.stringify({ settings: longSettings, durationParameter, generation });
           const requestId = currentNode.config.longVideoRequest?.fingerprint === fingerprint ? currentNode.config.longVideoRequest.id : crypto.randomUUID();
@@ -8215,19 +8994,26 @@ export function WorkspaceApp({
         }).finally(settleOne);
       }
       for (let index = 0; index < taskCount; index += 1) {
-        const outputName = genNode.name
+        const outputName = switchMode
+          ? `元素替换 · ${VIDEO_SWITCH_MODES.find(item => item.value === switchMode)?.label}`
+          : genNode.name
           ? taskCount > 1
             ? `${genNode.name}_${String(index + 1).padStart(2, "0")}`
             : genNode.name
           : null;
-        const submission = preparedMaterials
+        const submission = preparedSubmission
           .then(materials => {
+            assertVideoSwitchCurrent();
             const currentNode = snapshotV2({}).genNodes.find(node => node.key === nodeKey);
             if (currentNode?.kind !== genNode.kind) {
               throw new Error("素材准备期间原生成节点已移除，本次没有提交生成。");
             }
+            const clientTaskId = submittedContinuationIds?.[index] ?? submittedAudioId ?? options?.clientTaskId;
+            if (relight && materials.explicitMedia.length !== 1) {
+              throw new Error("请连接一张原图再生成打光图片。打光参考图已随参数保存。");
+            }
             const command: StartGenerationCommand = {
-            ...(options?.clientTaskId ? { clientTaskId: options.clientTaskId } : {}),
+            ...(clientTaskId ? { clientTaskId } : {}),
             canvasId: canvasId,
             sourceNodeId: nodeKey,
             ...(outputName ? { outputName } : {}),
@@ -8235,34 +9021,52 @@ export function WorkspaceApp({
             providerConnectionId: selection.providerId,
             modelDefinitionId: selection.modelDefinitionId,
             prompt: materials.prompt,
-            explicitMedia: materials.explicitMedia,
+            explicitMedia: relight
+              ? [
+                  ...materials.explicitMedia.map(input => ({ ...input, role: "reference" })),
+                  ...(relight.reference ? [relightReferenceInput(relight.reference)] : []),
+                ]
+              : materials.explicitMedia,
             parameters,
+            ...(useOriginalCloudMedia ? { useOriginalCloudMedia: true } : {}),
             ...(seedanceTask?.enabled ? { videoTaskType: seedanceTask.mode } : videoIntent ? { videoTaskType: videoIntent.taskMode } : {}),
             generationCount: 1,
             };
+            if (options?.isCancelled?.()) throw new Error("分组运行已停止。");
+            if (options?.beforeSubmit) {
+              options.beforeSubmit(describeDirectorRequest(genNode.kind, selection,
+                resolvedSelection.provider.provider.displayName, resolvedSelection.model.displayName, command.parameters ?? {}, parameterCapabilities));
+            }
+            if (preparedBatch) scriptBatchInvoked = true;
             return genNode.kind === "image"
               ? canvasImageClient.start({
                   generation: command,
                   mode: isImageUpscale ? "upscale" : "auto",
-                  ...(isImageUpscale ? { upscaleScale: genNode.config.upscaleScale ?? 2 } : {}),
+                  ...(relight ? { relight: relight.settings } : {}),
+                  ...(!relight && !isImageUpscale && !genNode.config.imagePreset && !genNode.config.panoramaEnabled && genNode.config.multiAngle ? { multiAngle: genNode.config.multiAngle } : {}),
+                  ...(isImageUpscale ? { upscaleScale: genNode.config.upscaleScale ?? 2, upscaleModel: genNode.config.upscaleModel ?? "general" } : {}),
                   ...(!isImageUpscale && genNode.config.styleReference ? { styleReference: genNode.config.styleReference } : {}),
                   ...(genNode.config.imagePreset ? { preset: genNode.config.imagePreset } : {}),
-                  ...(genNode.config.cameraControl?.enabled === true ? { cameraControl: genNode.config.cameraControl } : {}),
+                  ...(!storyboardPreset && genNode.config.cameraControl?.enabled === true ? { cameraControl: genNode.config.cameraControl } : {}),
                   ...(genNode.config.panoramaEnabled ? { panorama: true } : {}),
                 })
               : generationClient.start(command);
           })
           .then((taskId) => {
             startedTaskIds.push(taskId);
+            if (submittedAudioId) runWithCoalescedHistory(() => patchNode("gen", nodeKey, node =>
+              node.kind === "audio" && node.config.studio?.submission?.id === submittedAudioId
+                ? { ...node, config: { ...node.config, studio: { ...node.config.studio, submission: undefined } } } : node));
             const placeholderCount = supportsBatchCount
-              ? Math.min(generationCount, GPT_IMAGE_MAX_GENERATION_COUNT)
+              ? Math.min(expectedImageCount, GPT_IMAGE_MAX_GENERATION_COUNT)
               : 1;
             const publish = () => {
               if (genNode.kind === "image") {
-                registerImageGeneration(nodeKey, startedTaskIds, submittedAt, placeholderCount);
+                registerImageGeneration(nodeKey, startedTaskIds, submittedAt, placeholderCount,
+                  genNode.config.panoramaEnabled === true || genNode.config.imagePreset?.scene === "720_panoramic");
                 return;
               }
-              if (options?.clientTaskId && canvasNodesOfState(canvasStore.getState(), "output").some((output) => output.taskId === taskId)) return;
+              if ((continuation || submittedAudioId || options?.clientTaskId) && canvasNodesOfState(canvasStore.getState(), "output").some((output) => output.taskId === taskId)) return;
               if (greenScreenSignature) {
                 patchNode("gen", nodeKey, (node) =>
                   node.kind === "video" && node.config.greenScreen
@@ -8331,16 +9135,25 @@ export function WorkspaceApp({
           .finally(settleOne);
         submissions.push(submission);
       }
-      return Promise.all(submissions).then(() => ({
-        taskIds: startedTaskIds,
-        errors: startErrors,
-      }));
+      return Promise.all(submissions).then(() => {
+        if (continuation && submittedContinuationIds && startErrors.length === 0 && startedTaskIds.length === taskCount) {
+          updateContinuation(draft => draft.submission?.ids[0] === submittedContinuationIds?.[0] ? { ...draft, submission: undefined } : draft);
+        }
+        if (preparedBatch && scriptBatchRecorded) {
+          if (startedTaskIds.includes(preparedBatch.item.taskId)) markScriptBatch("submitted", null);
+          else markScriptBatch(scriptBatchInvoked ? "uncertain" : "prepared", startErrors[0] ?? null);
+        }
+        return { taskIds: startedTaskIds, errors: startErrors };
+      });
     },
     [
       canvasId,
       canvasStore,
+      canvasInputsFor,
       snapshotV2,
       patchNode,
+      flushCanvasDocument,
+      runWithCoalescedHistory,
       generationTasks,
       registerImageGeneration,
       isPollingStopped,
@@ -8351,6 +9164,9 @@ export function WorkspaceApp({
       startingNodeKeys,
       addOutput,
       outputPlacementOptionsFor,
+      submitSavedCanvasVideoToolNode,
+      startVideoRetake,
+      updateScreenplayNode,
     ],
   );
 
@@ -8446,11 +9262,11 @@ export function WorkspaceApp({
   );
 
   const promoteSeedanceDraftFromHistory = useCallback(
-    async (draft: GenerationTaskDetail): Promise<string> => {
+    async (draft: GenerationTaskDetail, resolution: SeedanceDraftFinalResolution): Promise<string> => {
       if (!canPromoteSeedanceDraft(draft)) {
         throw new Error(seedanceDraftPromotionProblem(draft) ?? "这个任务不是可转正片的已完成样片。");
       }
-      const taskId = await promoteSeedanceDraft(draft.summary.id);
+      const taskId = await promoteSeedanceDraft(draft.summary.id, resolution);
       const sourceNode =
         draft.summary.canvasId === canvasId
           ? canvasNodesNow("gen").find((node) => node.key === draft.summary.sourceNodeId)
@@ -8486,9 +9302,9 @@ export function WorkspaceApp({
     [canvasId, canvasNodesNow, addOutput, outputPlacementOptionsFor, refreshTasks],
   );
 
-  const promoteSeedanceDraftFromCanvas = useCallback(async (taskId: string) => {
+  const promoteSeedanceDraftFromCanvas = useCallback(async (taskId: string, resolution: SeedanceDraftFinalResolution) => {
     const draft = await generationClient.get(taskId);
-    return promoteSeedanceDraftFromHistory(draft);
+    return promoteSeedanceDraftFromHistory(draft, resolution);
   }, [promoteSeedanceDraftFromHistory]);
 
   // 各生成节点的活动任务与最近成功结果（按 sourceNodeId = 节点 key 关联）。
@@ -8522,22 +9338,54 @@ export function WorkspaceApp({
     return groups;
   }, [generationTasks]);
 
+  const revealImageAdjustment = useCallback((result: CanvasNodeRect, source?: CanvasNodeRect, bottomReserve = 64) => {
+    const flow = flowInstanceRef.current;
+    const viewport = canvasViewportRef.current?.getBoundingClientRect();
+    if (!flow || !viewport) return;
+    const start = flow.flowToScreenPosition(result);
+    const end = flow.flowToScreenPosition({ x: result.x + result.width, y: result.y + result.height });
+    if (start.x >= viewport.left + 16 && start.y >= viewport.top + 52 &&
+      end.x <= viewport.right - 16 && end.y <= viewport.bottom - bottomReserve) return;
+    const original = source ?? result;
+    const x = Math.min(original.x, result.x);
+    const y = Math.min(original.y, result.y);
+    const right = Math.max(original.x + original.width, result.x + result.width);
+    const bottom = Math.max(original.y + original.height, result.y + result.height + (bottomReserve - 64) / flow.getZoom());
+    void flow.fitBounds({ x, y, width: right - x, height: bottom - y }, { padding: .16, duration: 200 });
+  }, []);
+
   const restoreImageFromHistory = useCallback(async (detail: GenerationTaskDetail, result: GenerationResultRecord): Promise<void> => {
     if (result.taskId !== detail.summary.id || result.mediaType !== "image") throw new Error("请选择该任务的图片结果。");
-    const imageGeneration = restoreImageNodeGeneration(detail.summary.id, detail.results, result.resultIndex);
+    const imageGeneration = restoreImageNodeGeneration(detail.summary.id, detail.results, result.resultIndex, isPanoramaRequest(detail.logicalRequest));
+    const multiAngle = multiAngleSettingsFromHistory(detail.logicalRequest);
+    const relight = imageRelightFromHistory(detail.logicalRequest);
+    const restoreConfig = (config: ImageNodeConfig): ImageNodeConfig => {
+      if (relight) return { ...config, imageMode: "image_to_image", multiAngle: undefined,
+        relight: { ...relight, sourceAspectRatio: config.relight?.sourceAspectRatio } };
+      if (multiAngle) return { ...config, imageMode: "image_to_image", multiAngle, relight: undefined };
+      return config.relight ? { ...config, relight: undefined } : config;
+    };
     const images = canvasNodesNow("gen").filter(node => node.kind === "image");
     const target = (detail.summary.canvasId === canvasId ? images.find(node => node.key === detail.summary.sourceNodeId) : undefined)
       ?? images.find(node => node.imageGeneration?.results.some(saved => saved.resultKey === imageGeneration.selectedResultKey));
     if (target) {
       if (startingNodeKeys.has(target.key) || mediaSubmissionGuardRef.current.has(target.key) || activeTaskByNode.has(target.key))
         throw new Error("该图片节点正在生成，请等待完成后再恢复历史结果。");
-      patchNode("gen", target.key, node => node.kind === "image" ? { ...node, imageGeneration } : node);
+      patchNode("gen", target.key, node => node.kind === "image"
+        ? { ...node, imageGeneration, config: restoreConfig(node.config) } : node);
       setNodeStartError(target.key, null);
       selectNode(target.key);
+      if (relight) {
+        const state = canvasStore.getState();
+        const resultNode = state.nodesById[target.key];
+        const fromKey = state.assetEdges.find(edge => edge.toKey === target.key)?.fromKey;
+        const sourceNode = fromKey ? state.nodesById[fromKey] : undefined;
+        if (resultNode) revealImageAdjustment(liveCanvasNodeRect(resultNode), sourceNode ? liveCanvasNodeRect(sourceNode) : undefined);
+      }
     } else {
       const position = viewportCenterBoardCoordinates();
       const node = createGenNode("image", position.x, position.y);
-      if (node.kind !== "image" || insertSubgraph([{ type: "gen", data: { ...node, imageGeneration,
+      if (node.kind !== "image" || insertSubgraph([{ type: "gen", data: { ...node, imageGeneration, config: restoreConfig(node.config),
         name: detail.summary.outputName ?? result.displayName ?? "图片节点" } }], [], { selectNodeKey: node.key }) !== "applied")
         throw new Error("图片未能添加到画布，请重试。");
     }
@@ -8548,7 +9396,7 @@ export function WorkspaceApp({
     setHistoryInitialTaskId(null);
     toast.success(target ? "历史图片已恢复到原节点" : "历史图片已添加到画布");
   }, [canvasId, canvasNodesNow, startingNodeKeys, activeTaskByNode, patchNode, setNodeStartError,
-    selectNode, selectEdge, viewportCenterBoardCoordinates, createGenNode, insertSubgraph]);
+    selectNode, selectEdge, viewportCenterBoardCoordinates, createGenNode, insertSubgraph, canvasStore, revealImageAdjustment]);
 
   const latestTaskByNode = useMemo(() => {
     const map = new Map<string, GenerationTaskSummary>();
@@ -8717,100 +9565,133 @@ export function WorkspaceApp({
     providerCatalog,
   ]);
 
-  /**
-   * 「尝试：」四个入口（liblib.tv 文本节点空态的快捷方式）。
-   *
-   * 逆向来源：docs/integrations/liblib-text-node-re.md 第 3 节。
-   * 原站四个动作各自改写文本节点并在旁边建节点；本项目把它们落到提示词节点上：
-   *  - writeText     → 切到正文态，由卡片聚焦编辑器
-   *  - textToVideo   → 写入一段爆款脚本 → 右侧建视频节点 → 连线（文本 → 视频）
-   *  - imageToPrompt → 从素材选择器选图后连线（图片 → 文本）
-   *  - textToMusic   → 写入音乐描述模板
-   */
+  const revealClippedNode = useCallback((key: string, linkedKey?: string) => {
+    const state = canvasStore.getState();
+    const entry = state.nodesById[key];
+    const flow = flowInstanceRef.current;
+    const viewport = canvasViewportRef.current?.getBoundingClientRect();
+    if (!entry || !flow || !viewport) return;
+    const rect = liveCanvasNodeRect(entry);
+    const origin = flow.flowToScreenPosition(rect);
+    const zoom = flow.getZoom();
+    const inlineVideoSwitch = entry.type === "gen" && entry.data.kind === "video" && entry.data.config.videoSwitch;
+    const margin = inlineVideoSwitch ? 72 : 0;
+    if (origin.x >= viewport.left + margin && origin.y >= viewport.top + margin &&
+        origin.x + rect.width * zoom <= viewport.right - margin &&
+        origin.y + rect.height * zoom <= viewport.bottom - margin) return;
+
+    const linked = linkedKey ? state.nodesById[linkedKey] : undefined;
+    const other = linked ? liveCanvasNodeRect(linked) : rect;
+    const left = Math.min(rect.x, other.x);
+    const top = Math.min(rect.y, other.y);
+    const right = Math.max(rect.x + rect.width, other.x + other.width);
+    const bottom = Math.max(rect.y + rect.height, other.y + other.height);
+    const nextZoom = Math.max(MIN_ZOOM / 100, Math.min(
+      zoom, (viewport.width - Math.max(48, margin * 2)) / (right - left),
+      (viewport.height - Math.max(48, margin * 2)) / (bottom - top),
+    ));
+    void flow.setCenter((left + right) / 2, (top + bottom) / 2, { zoom: nextZoom, duration: 200 });
+  }, [canvasStore]);
+
+  const textPresetLoads = useRef(new Set<string>());
   const handleTextTryAction = useCallback(
-    (nodeKey: string, action: CanvasTextTryActionKey) => {
-      const node = canvasNodesNow("gen").find(
-        (item): item is Extract<GenNodeData, { kind: "prompt" }> =>
-          item.key === nodeKey && item.kind === "prompt",
-      );
-      if (!node) return;
+    async (nodeKey: string, action: CanvasTextTryActionKey) => {
+      const initial = canvasStore.getState().nodesById[nodeKey];
+      if (initial?.type !== "gen" || initial.data.kind !== "prompt" ||
+        textPresetLoads.current.has(nodeKey) || promptSubmissionGuardRef.current.has(nodeKey)) return;
       if (action === "writeText") {
         patchPromptNodeConfigField(nodeKey, { textResource: true });
         selectNode(nodeKey);
         return;
       }
-      const existingContent = promptContents.read(nodeKey);
-      if (
-        node.config.sourcePrompt.trim() ||
-        node.config.generatedPrompt.trim() ||
-        (node.config.conversation ?? []).length > 0 ||
-        (existingContent && (existingContent.plainText.trim() || existingContent.referenceCount ||
-          existingContent.pendingCount || existingContent.attachmentCount))
-      ) {
-        toast.info("节点内容已变化，请继续编辑现有内容。");
-        return;
-      }
-      const state = textTryStateRef.current;
-      const candidates = mentionCandidatesFor(nodeKey);
-      /** 整篇改写节点正文：先落模块里的文档，再把 config 与快照同批写下。 */
-      const writeNodeContent = (text: string) => {
-        replaceGeneratedPrompt(nodeKey, text, candidates);
-        patchNode(
-          "gen",
-          nodeKey,
-          (item) =>
-            item.kind === "prompt"
-              ? { ...item, config: { ...item.config, generatedPrompt: text } }
-              : item,
-          promptContents.snapshotAll(),
-        );
-      };
-      const sourceWidth =
-        state.genNodeSizes[nodeKey]?.width ?? genNodeDimensions("prompt").width;
-      if (action === "textToMusic") {
-        writeNodeContent(TEXT_TO_MUSIC_PROMPT);
-        selectNode(nodeKey);
-        toast.info("已写入音乐描述", { description: "当前供应商目录仅支持语音合成，音乐生成暂不可用。" });
-        return;
-      }
-      if (action === "textToVideo") {
-        const story = randomTextToVideoPrompt();
-        const { width, height } = genNodeDimensions("video");
-        const position = nearestAvailableNodePosition(
-          { x: node.x + sourceWidth + NEW_NODE_GAP, y: node.y, width, height },
-          state.occupiedNodeRects,
-        );
-        const video: GenNodeData = {
-          key: genNodeKey(),
-          kind: "video",
-          config: createVideoNodeConfig(state.nodeModelSelections.video, state.providerCatalogLoaded),
-          ...position,
-        };
-        // 边是「文本 → 视频」：视频节点消费文本节点的输出（正文由连线自动同步过去）。
-        try {
-          runWithCoalescedHistory(() => {
-            const result = insertSubgraph(
-              [{ type: "gen", data: video }],
-              [{ id: `${nodeKey}->${video.key}`, fromKey: nodeKey, toKey: video.key }],
-              { selectNodeKey: video.key },
-            );
-            if (result !== "applied") throw new Error("请重试，或手动添加视频节点。");
-            writeNodeContent(story);
-          });
-        } catch (error: unknown) {
-          toast.error("未能创建视频节点", { description: backendErrorMessage(error) });
-          return;
+      const existingContent = promptContents.read(nodeKey)?.document.items;
+      const { config } = initial.data;
+      if (config.textResource || config.sourcePrompt.trim() || config.generatedPrompt.trim() ||
+        config.conversation?.length || existingContent?.length) return;
+
+      const reverse = action === "imageToPrompt";
+      const music = action === "textToMusic";
+      const label = reverse ? "图片反推提示词" : music ? "文字生音乐" : "文生视频";
+      const sampleRatio = 368 / 537;
+      textPresetLoads.current.add(nodeKey);
+      try {
+        let sample: LocalBase64AssetRecord | undefined;
+        if (reverse) {
+          const signal = AbortSignal.timeout(30_000);
+          const response = await fetch(imageUpscaleSample, { signal });
+          if (!response.ok) throw new Error("无法读取反推示例图片。");
+          const [imported] = await importCanvasMediaCaptures([
+            { kind: "image", name: "反推提示词图片", aspectRatio: sampleRatio, blob: await response.blob() },
+          ], signal);
+          sample = imported?.record;
+          if (sample?.mediaType !== "image") throw new Error("无法导入反推示例图片。");
+          refreshLocalAssets("upload-finished");
         }
-        scheduleCanvasSaveRef.current();
-        toast.success("已写入故事脚本，并在右侧建好视频节点", {
-          description: "在视频节点里选好模型即可生成。",
+        const live = canvasStore.getState();
+        const current = live.nodesById[nodeKey];
+        if (!activeRef.current || !current) return;
+        if (current.type !== "gen" || current.data.kind !== "prompt" || current.data.config !== config ||
+          promptContents.read(nodeKey)?.document.items.length ||
+          promptSubmissionGuardRef.current.has(nodeKey) || live.assetEdges.some(edge => edge.toKey === nodeKey)) {
+          throw new Error("文本节点已变化，请重新应用预设。");
+        }
+        const defaults = textTryStateRef.current;
+        const kind = music ? "audio" : "video";
+        const size = sample ? fitMediaNodeDimensions(sampleRatio) : genNodeDimensions(kind);
+        const bounds = liveCanvasNodeRect(current);
+        const position = nearestAvailableNodePosition({
+          x: reverse ? bounds.x - size.width - NEW_NODE_GAP : bounds.x + bounds.width + NEW_NODE_GAP,
+          y: bounds.y,
+          ...size,
+        }, Object.values(live.nodesById).map(liveCanvasNodeRect));
+        const groupId = current.data.parentId ?? assetGroupKey();
+        const common = { ...position, ...(current.data.parentId ? { parentId: groupId } : {}) };
+        const next: CanvasNodeEntry = sample ? {
+          type: "asset",
+          data: {
+            ...common, key: assetNodeKey(), kind: "image", name: "图片",
+            assetId: sample.id, source: "local", providerConnectionId: "",
+            previewUrl: sample.previewUrl, videoUrl: null, aspectRatio: sampleRatio,
+          },
+        } : {
+          type: "gen",
+          data: music ? {
+            ...common, key: genNodeKey(), kind: "audio", name: "音频",
+            config: { ...createAudioNodeConfig(defaults.nodeModelSelections.audio, defaults.providerCatalogLoaded),
+              studio: { tool: "music", musicInput: "instrumental" } },
+          } : {
+            ...common, key: genNodeKey(), kind: "video", name: "视频",
+            config: createVideoNodeConfig(defaults.nodeModelSelections.video, defaults.providerCatalogLoaded),
+          },
+        };
+        const fromKey = reverse ? next.data.key : nodeKey;
+        const toKey = reverse ? nodeKey : next.data.key;
+        runWithCoalescedHistory(() => {
+          if (insertSubgraph([next], [{ id: fromKey + "->" + toKey, fromKey, toKey }], {
+            selectNodeKey: next.data.key,
+          }) !== "applied") throw new Error("无法在当前画布添加预设节点。");
+          if (!current.data.parentId) {
+            groupNodes([nodeKey, next.data.key], groupId, {
+              group: { id: groupId, name: `预设 - ${label}` }, positions: [],
+            });
+          }
+          const generatedPrompt = reverse ? "" : music ? TEXT_TO_MUSIC_PROMPT : randomTextToVideoPrompt();
+          if (generatedPrompt) replaceGeneratedPrompt(nodeKey, generatedPrompt, mentionCandidatesFor(nodeKey));
+          patchNode("gen", nodeKey, item => item.kind === "prompt" ? {
+            ...item,
+            config: { ...item.config, generatedPrompt, ...(reverse ? { sourcePrompt: IMAGE_TO_PROMPT_NODE_PROMPT } : {}) },
+          } : item, promptContents.snapshotAll());
         });
-        return;
+        revealClippedNode(next.data.key, nodeKey);
+        scheduleCanvasSaveRef.current();
+      } catch (error) {
+        if (activeRef.current) toast.error(`无法应用${label}预设`, { description: backendErrorMessage(error) });
+      } finally {
+        textPresetLoads.current.delete(nodeKey);
       }
-      if (action === "imageToPrompt") setTextReferenceKey(nodeKey);
     },
-    [canvasNodesNow, canvasStore, insertSubgraph, mentionCandidatesFor, patchNode, patchPromptNodeConfigField,
-      promptContents, replaceGeneratedPrompt, runWithCoalescedHistory, selectNode],
+    [canvasStore, groupNodes, insertSubgraph, mentionCandidatesFor, patchNode, patchPromptNodeConfigField,
+      promptContents, refreshLocalAssets, replaceGeneratedPrompt, revealClippedNode, runWithCoalescedHistory, selectNode],
   );
 
   /** 记一笔「编辑区挂上后把光标放进正文」。 */
@@ -9069,37 +9950,34 @@ export function WorkspaceApp({
     }
   }, [canvasStore, insertSubgraph, refreshLocalAssets]);
 
-  const handleEnhanceImage = useCallback((nodeKey: string, displayed: OutputNodeData) => {
+  const createImageUpscaleNode = useCallback((source: CanvasNodeEntry, fromKey: string, name: string) => {
     const state = canvasStore.getState();
-    const source = state.nodesById[nodeKey];
-    if (source?.type !== "gen" || source.data.kind !== "image") return;
-
-    const current = latestGenerationPreviewFor(canvasReadModelOfState(state), nodeKey);
-    if (!current?.finalPath || current.mediaType !== "image" ||
-        generationPreviewToken(current) !== generationPreviewToken(displayed)) {
-      toast.error("当前图片已变化或尚未保存，请重新选择。");
-      return;
-    }
-
-    // 历史画布可能还用独立产物节点，复用该产物的实际引用。
-    const fromKey = current.key === nodeKey ? nodeKey : current.key;
     const bounds = liveCanvasNodeRect(source);
-    const { width, height } = genNodeDimensions("image");
+    const measured = { width: 350, height: 350 };
+    const titleClearance = 50 - NEW_NODE_GAP;
+    const occupied = Object.values(state.nodesById).map(entry => {
+      const rect = liveCanvasNodeRect(entry);
+      return { ...rect, y: rect.y - titleClearance, height: rect.height + titleClearance * 2 };
+    });
     const position = nearestAvailableNodePosition({
-      x: bounds.x + bounds.width + NEW_NODE_GAP,
-      y: bounds.y,
-      width,
-      height,
-    }, Object.values(state.nodesById).map(liveCanvasNodeRect));
+      x: bounds.x + bounds.width + 120,
+      y: bounds.y + (bounds.height - measured.height) / 2,
+      ...measured,
+    }, occupied);
     const defaults = textTryStateRef.current;
-    const node: GenNodeData = {
+    const providerId = resolveImageUpscaler(defaults.providerCatalog)?.provider.provider.id;
+    const node: Extract<GenNodeData, { kind: "image" }> = {
       key: genNodeKey(),
       kind: "image",
-      name: "高清",
+      name,
       ...position,
+      measured,
       config: {
         ...createImageNodeConfig(defaults.nodeModelSelections.image, defaults.providerCatalogLoaded),
         imageMode: "upscale",
+        upscaleModel: "general",
+        upscaleScale: 2,
+        upscaleProviderId: providerId,
       },
     };
     const result = insertSubgraph(
@@ -9107,8 +9985,303 @@ export function WorkspaceApp({
       [{ id: fromKey + "->" + node.key, fromKey, toKey: node.key }],
       { selectNodeKey: node.key },
     );
-    if (result !== "applied") toast.error("未能创建高清节点，请重试。");
-  }, [canvasStore, insertSubgraph]);
+    if (result !== "applied") {
+      toast.error("未能创建高清节点，请重试。");
+      return false;
+    }
+    setNodeMarquee(false);
+    setMarqueeNodeKeys(new Set());
+    selectEdge(null);
+    selectNode(node.key);
+    revealImageAdjustment({ ...position, ...measured }, bounds, 250);
+    return true;
+  }, [canvasStore, insertSubgraph, selectEdge, selectNode, revealImageAdjustment]);
+
+  const startGridUpscale = useCallback(async (keys: readonly string[], scale: 2 | 4) => {
+    const defaults = textTryStateRef.current;
+    const selected = resolveImageUpscaler(defaults.providerCatalog);
+    if (!selected) throw new Error("请先启用图片高清供应商。");
+    const state = canvasStore.getState();
+    const occupied = Object.values(state.nodesById).map(liveCanvasNodeRect);
+    const measured = { width: 350, height: 350 };
+    const nodes = keys.map(key => {
+      const source = state.nodesById[key];
+      if (source?.type !== "asset" || source.data.kind !== "image") throw new Error("宫格素材已移除。");
+      const bounds = liveCanvasNodeRect(source);
+      const position = nearestAvailableNodePosition({ x: bounds.x + bounds.width + 120, y: bounds.y, ...measured }, occupied);
+      occupied.push({ ...position, ...measured });
+      const clientTaskId = crypto.randomUUID();
+      const node: GenNodeData = { key: genNodeKey(), kind: "image", name: `${source.data.name ?? "宫格"} · ${scale}× 高清`,
+        imageGeneration: { taskIds: [clientTaskId], results: [] },
+        ...position, measured, config: { ...createImageNodeConfig(defaults.nodeModelSelections.image, defaults.providerCatalogLoaded),
+          imageMode: "upscale", upscaleModel: "general", upscaleScale: scale, upscaleProviderId: selected.provider.provider.id } };
+      return { node, fromKey: key, clientTaskId, target: assetNodeReferenceTarget(source.data) };
+    });
+    if (!nodes.length || insertSubgraph(nodes.map(({ node }) => ({ type: "gen", data: node })), nodes.map(({ node, fromKey }) => ({
+      id: fromKey + "->" + node.key, fromKey, toKey: node.key,
+    }))) !== "applied") throw new Error("无法创建宫格高清节点。");
+    const run = async ({ node, clientTaskId, target, fromKey }: typeof nodes[number]) => {
+      try {
+        const taskId = await canvasImageClient.start({ mode: "upscale", upscaleScale: scale, generation: {
+          clientTaskId, canvasId, sourceNodeId: node.key, outputName: node.name ?? "宫格高清", operation: "image_to_image",
+          providerConnectionId: selected.provider.provider.id, modelDefinitionId: selected.model.definitionId,
+          prompt: [], explicitMedia: [{ target: { ...target, canvasNodeKey: fromKey }, role: "reference", displayNameSnapshot: "宫格原图" }],
+        } });
+        if (taskId !== clientTaskId) registerImageGeneration(node.key, [taskId]);
+      } catch (failure) {
+        const known = await generationClient.get(clientTaskId).catch(() => null);
+        if (known == null) setNodeStartError(node.key, backendErrorMessage(failure));
+      }
+    };
+    setStartingNodeKeys(current => new Set([...current, ...nodes.map(({ node }) => node.key)]));
+    try {
+      await flushCanvasDocument();
+      for (let index = 0; index < nodes.length; index += 4) await Promise.all(nodes.slice(index, index + 4).map(run));
+    } catch (failure) {
+      for (const { node } of nodes) setNodeStartError(node.key, backendErrorMessage(failure));
+    } finally {
+      setStartingNodeKeys(current => {
+        const next = new Set(current);
+        for (const { node } of nodes) next.delete(node.key);
+        return next;
+      });
+      refreshTasks();
+    }
+    const first = nodes[0]!;
+    const source = state.nodesById[first.fromKey]!;
+    selectNode(first.node.key);
+    revealImageAdjustment({ x: first.node.x, y: first.node.y, ...measured }, liveCanvasNodeRect(source));
+  }, [canvasId, canvasStore, flushCanvasDocument, insertSubgraph, refreshTasks, registerImageGeneration, revealImageAdjustment, selectNode, setNodeStartError]);
+
+  const handleEditElements = useCallback<StartElementEdit>(async (sourceKey, source, request) => {
+    request.signal.throwIfAborted();
+    const aspectRatio = request.image.width / request.image.height;
+    planCanvasDerivedImage(canvasStore, sourceKey, source, aspectRatio);
+    const clientTaskId = crypto.randomUUID();
+    const files = await stageCanvasRegionImages(clientTaskId, request.image, request.markup);
+    const markupInputs = files.maskPath ? [{ target: { kind: "local_file", path: files.maskPath, mediaType: "image" },
+      role: "markup", displayNameSnapshot: "元素编辑透明标注层" } as const] : [];
+    const key = genNodeKey();
+    const name = `${source.name?.trim() || "图片"}--元素编辑`;
+    let inserted = false, receiptUncertain = false, taskId: string;
+    let resultBounds: ReturnType<typeof planCanvasDerivedImage>;
+    try {
+      request.signal.throwIfAborted();
+      resultBounds = planCanvasDerivedImage(canvasStore, sourceKey, source, aspectRatio);
+      const { x, y, width, height } = resultBounds;
+      const selection = { providerId: request.providerId, modelDefinitionId: request.modelDefinitionId };
+      const node: GenNodeData = { key, kind: "image", name, x, y, measured: { width, height }, elementEdits: request.document,
+        config: { ...createImageNodeConfig(selection, true), imageMode: "image_to_image", elementEditPreviewAspectRatio: aspectRatio },
+        imageGeneration: { taskIds: [clientTaskId], results: [] } };
+      inserted = insertSubgraph([{ type: "gen", data: node }], [{ id: source.key + "->" + key, fromKey: source.key, toKey: key }]) === "applied";
+      if (!inserted) throw new Error("未能创建元素编辑结果节点，请重试。");
+      promptContents.restoreDocument(key, { schema: "prompt-content", version: 1, items: [{ kind: "text", text: request.prompt }] });
+      setStartingNodeKeys(current => new Set(current).add(key));
+      // Persist the result slot and its id before the provider can accept payment.
+      await flushCanvasDocument();
+      request.signal.throwIfAborted();
+      planCanvasDerivedImage(canvasStore, sourceKey, source, aspectRatio);
+      taskId = await canvasImageClient.start({ mode: files.maskPath ? "element_edit" : "image_to_image", generation: {
+        clientTaskId, canvasId, sourceNodeId: key, outputName: name, operation: "image_to_image",
+        providerConnectionId: request.providerId, modelDefinitionId: request.modelDefinitionId,
+        prompt: [{ kind: "text", text: request.prompt }],
+        explicitMedia: [
+          { target: { kind: "local_file", path: files.imagePath, mediaType: "image" }, role: "image",
+            displayNameSnapshot: files.maskPath ? "元素编辑原图" : "元素编辑标注图" },
+          ...markupInputs,
+          ...request.references.map(reference => ({ target: reference.target, role: "reference", displayNameSnapshot: reference.name })),
+        ],
+        parameters: files.maskPath ? { n: 1, quality: "medium", complexity: "low", size: "auto", output_format: "png" } : {},
+        generationCount: 1,
+      } }).catch(async (failure: unknown) => {
+        const existing = await generationClient.get(clientTaskId).catch((lookupFailure: unknown) => {
+          if (lookupFailure && typeof lookupFailure === "object" && "kind" in lookupFailure && lookupFailure.kind === "not_found") return null;
+          receiptUncertain = true;
+          return null;
+        });
+        if (existing) return existing.summary.id;
+        if (!receiptUncertain) throw failure;
+        setNodeStartError(key, backendErrorMessage(failure));
+        toast.error("元素编辑任务回执异常", { description: "已保留原任务，请在生成历史核对状态。" });
+        return clientTaskId;
+      });
+    } catch (failure) {
+      if (inserted) removeCanvasNode(key);
+      await files.discard();
+      throw failure;
+    } finally {
+      if (inserted) {
+        setStartingNodeKeys(current => { const next = new Set(current); next.delete(key); return next; });
+        refreshTasks();
+      }
+    }
+    if (taskId !== clientTaskId) registerImageGeneration(key, [taskId]);
+    if (!request.signal.aborted && activeRef.current) {
+      selectNode(key);
+      const { x, y, width, height, sourceRect } = resultBounds;
+      const flow = flowInstanceRef.current;
+      const viewport = canvasViewportRef.current?.getBoundingClientRect();
+      const end = flow?.flowToScreenPosition({ x: x + width, y: y + height });
+      if (flow && viewport && end && (end.x > viewport.right - 16 || end.y > viewport.bottom - 16)) {
+        const left = Math.min(sourceRect.x, x), top = Math.min(sourceRect.y, y);
+        void flow.fitBounds({ x: left, y: top, width: Math.max(sourceRect.x + sourceRect.width, x + width) - left,
+          height: Math.max(sourceRect.y + sourceRect.height, y + height) - top }, { padding: .16, duration: 200 });
+      }
+    }
+  }, [canvasId, canvasStore, flushCanvasDocument, insertSubgraph, promptContents, refreshTasks, registerImageGeneration, removeCanvasNode, selectNode, setNodeStartError]);
+
+  const startImageAdjustment = useCallback(async (sourceKey: string, source: CanvasLocalEditSource,
+    request: (MultiAngleRequest & { kind: "angle" }) | (RelightRequest & { kind: "relight" })) => {
+    const label = request.kind === "relight" ? "打光" : "多角度";
+    const intent = request.kind === "relight"
+      ? { relight: { ...request.intent, sourceAspectRatio: request.aspectRatio } } : { multiAngle: request.settings };
+    const settings = request.kind === "relight" ? { relight: request.intent.settings } : { multiAngle: request.settings };
+    const reference = request.kind === "relight" ? request.intent.reference : undefined;
+    request.signal.throwIfAborted();
+    const target = "target" in source ? source.target : outputNodeReferenceTarget(source);
+    if (!target) throw new Error(`${label}原图尚未保存，请重新选择。`);
+    const fromKey = findCanvasLocalEditSource(canvasStore, sourceKey, source)?.source.data.key;
+    if (!fromKey) throw new Error("原图已被替换或移除，请重新选择图片。");
+    const { x, y, width, height, sourceRect } = planCanvasDerivedImage(canvasStore, sourceKey, source, request.aspectRatio);
+    const key = genNodeKey(), clientTaskId = crypto.randomUUID();
+    const name = `${source.name?.trim() || "图片"}_${label}`;
+    const node: GenNodeData = { key, kind: "image", name, x, y, measured: { width, height },
+      imageGeneration: { taskIds: [clientTaskId], results: [] },
+      config: { ...createImageNodeConfig(request.selection, true), imageMode: "image_to_image", ...intent } };
+    if (insertSubgraph([{ type: "gen", data: node }], [{ id: fromKey + "->" + key, fromKey, toKey: key }]) !== "applied") {
+      throw new Error(`未能创建${label}结果节点，请重试。`);
+    }
+    let taskId: string;
+    setStartingNodeKeys(current => new Set(current).add(key));
+    try {
+      await flushCanvasDocument();
+      request.signal.throwIfAborted();
+      if (!findCanvasLocalEditSource(canvasStore, sourceKey, source)) throw new Error("原图已被替换或移除，请重新选择图片。");
+      const selected = resolveGenerationSelection("image", request.selection, textTryStateRef.current.providerCatalog);
+      const format = selected?.provider.provider.adapterId === ARK_ADAPTER_ID
+        ? canvasImageParameterCapabilities(selected.model, "image_to_image", ARK_ADAPTER_ID)
+          .find(capability => capability.key === "output_format")?.defaultValue
+        : undefined;
+      taskId = await canvasImageClient.start({ mode: "image_to_image", ...settings, generation: {
+        clientTaskId, canvasId, sourceNodeId: key, outputName: name, operation: "image_to_image",
+        providerConnectionId: request.selection.providerId, modelDefinitionId: request.selection.modelDefinitionId,
+        prompt: [], explicitMedia: [
+          { target: { ...target, canvasNodeKey: fromKey }, role: "reference", displayNameSnapshot: source.name ?? label + "原图" },
+          ...(reference ? [relightReferenceInput(reference)] : []),
+        ],
+        generationCount: 1,
+        ...(typeof format === "string" ? { parameters: { output_format: format } } : {}),
+      } }).catch(async (failure: unknown) => {
+        try {
+          return (await generationClient.getProgress(clientTaskId)).summary.id;
+        } catch (lookupFailure) {
+          if (lookupFailure && typeof lookupFailure === "object" && "kind" in lookupFailure && lookupFailure.kind === "not_found") throw failure;
+          setNodeStartError(key, backendErrorMessage(failure));
+          toast.error(label + "任务回执异常", { description: "已保留原任务，请在生成历史核对状态。" });
+          return clientTaskId;
+        }
+      });
+    } catch (failure) {
+      removeCanvasNode(key);
+      throw failure;
+    } finally {
+      setStartingNodeKeys(current => { const next = new Set(current); next.delete(key); return next; });
+      refreshTasks();
+    }
+    if (taskId !== clientTaskId) registerImageGeneration(key, [taskId]);
+    if (request.signal.aborted || !activeRef.current) return;
+    selectNode(key);
+    revealImageAdjustment({ x, y, width, height }, sourceRect);
+  }, [canvasId, canvasStore, flushCanvasDocument, insertSubgraph, registerImageGeneration, refreshTasks,
+    removeCanvasNode, selectNode, setNodeStartError, revealImageAdjustment]);
+
+  const handleMultiAngle = useCallback<StartMultiAngle>((key, source, request) =>
+    startImageAdjustment(key, source, { ...request, kind: "angle" }), [startImageAdjustment]);
+  const handleRelight = useCallback<StartRelight>((key, source, request) =>
+    startImageAdjustment(key, source, { ...request, kind: "relight" }), [startImageAdjustment]);
+
+  const handlePortraitEmotion = useCallback<StartPortraitEmotion>(async (sourceKey, source, request) => {
+    request.signal.throwIfAborted();
+    const target = "target" in source ? source.target : outputNodeReferenceTarget(source);
+    if (!target) throw new Error("原图尚未保存，请重新选择。");
+    const fromKey = findCanvasLocalEditSource(canvasStore, sourceKey, source)?.source.data.key;
+    if (!fromKey) throw new Error("原图已被替换或移除，请重新选择图片。");
+    const bounds = planCanvasDerivedImage(canvasStore, sourceKey, source, request.aspectRatio, PORTRAIT_NODE_GAP);
+    const key = genNodeKey(), { edit } = request;
+    const ids = Array.from({ length: request.count / edit.perTask }, () => crypto.randomUUID());
+    const emotion = PORTRAIT_EMOTIONS[request.roles[0]?.emotion ?? -1]?.[0];
+    const name = emotion ? `情绪调节-${emotion}` : "情绪调节";
+    const prompt = { kind: "text" as const, text: emotionEditPrompt(request.roles) };
+    const files = await stagePortraitRoleCrops(ids[0]!, request.crops);
+    const attachments = files.paths.map((path, index) => ({ kind: "attachment" as const, attachmentId: crypto.randomUUID(),
+      name: `角色${index + 1}参考图`, target: { kind: "local_file" as const, path, mediaType: "image" as const }, mediaType: "image" as const }));
+    const expected = (taskIds: readonly string[]) => Object.fromEntries(taskIds.map(id => [id, edit.perTask]));
+    const { x, y, width, height } = bounds;
+    const node: GenNodeData = { key, kind: "image", name, x, y, measured: { width, height },
+      imageGeneration: { taskIds: ids, results: [], expectedResults: expected(ids) },
+      config: { ...createImageNodeConfig(edit.selection, true), imageMode: "image_to_image", generationCount: request.count,
+        portraitEmotionPreviewAspectRatio: request.aspectRatio, parameterValues: edit.values } };
+    let inserted = false;
+    try {
+      request.signal.throwIfAborted();
+      if (!findCanvasLocalEditSource(canvasStore, sourceKey, source)) throw new Error("原图已被替换或移除，请重新选择图片。");
+      inserted = insertSubgraph([{ type: "gen", data: node }], [{ id: `${fromKey}->${key}`, fromKey, toKey: key }]) === "applied";
+      if (!inserted) throw new Error("未能创建情绪调节结果节点，请重试。");
+      promptContents.restoreDocument(key, { schema: "prompt-content", version: 1, items: [prompt, ...attachments] });
+      setStartingNodeKeys(current => new Set(current).add(key));
+      await flushCanvasDocument();
+      request.signal.throwIfAborted();
+      if (!findCanvasLocalEditSource(canvasStore, sourceKey, source) || !canvasStore.getState().nodesById[key]) {
+        throw new Error("原图或结果节点已被移除，请重新选择图片。");
+      }
+      const receipts = await Promise.allSettled(ids.map(async clientTaskId => {
+        try {
+          const id = await canvasImageClient.start({ mode: "image_to_image", generation: {
+            clientTaskId, canvasId, sourceNodeId: key, outputName: name, operation: "image_to_image",
+            providerConnectionId: edit.selection.providerId, modelDefinitionId: edit.selection.modelDefinitionId,
+            prompt: [prompt], generationCount: 1, parameters: edit.parameters,
+            explicitMedia: [{ target: { ...target, canvasNodeKey: fromKey }, role: "reference", displayNameSnapshot: source.name ?? "原图",
+              typePosition: 1, contentIndex: 1 }, ...attachments.map((attachment, index) => ({
+              target: attachment.target, role: "reference", displayNameSnapshot: attachment.name, typePosition: index + 2, contentIndex: index + 2,
+            }))],
+          } });
+          return { id };
+        } catch (failure) {
+          try {
+            return { id: (await generationClient.getProgress(clientTaskId)).summary.id };
+          } catch (lookupFailure) {
+            if (lookupFailure && typeof lookupFailure === "object" && "kind" in lookupFailure && lookupFailure.kind === "not_found") throw failure;
+            return { id: clientTaskId, uncertain: true };
+          }
+        }
+      }));
+      const accepted = receipts.flatMap(receipt => receipt.status === "fulfilled" ? [receipt.value] : []);
+      const rejected = receipts.find(receipt => receipt.status === "rejected");
+      if (!accepted.length) throw rejected?.reason ?? new Error("未能提交情绪调节任务。");
+      const taskIds = accepted.map(receipt => receipt.id);
+      patchNode("gen", key, current => current.kind === "image" ? { ...current, imageGeneration: {
+        ...current.imageGeneration, results: current.imageGeneration?.results ?? [], taskIds, expectedResults: expected(taskIds),
+      } } : current);
+      if (accepted.some(receipt => receipt.uncertain)) {
+        toast.error("部分情绪调节任务回执异常", { description: "任务编号已保留，请在生成历史核对状态。" });
+      }
+      if (rejected) toast.error("部分情绪调节任务未提交", { description: backendErrorMessage(rejected.reason) });
+    } catch (failure) {
+      if (inserted) removeCanvasNode(key);
+      await files.discard();
+      throw failure;
+    } finally {
+      if (inserted) {
+        setStartingNodeKeys(current => { const next = new Set(current); next.delete(key); return next; });
+        refreshTasks();
+      }
+    }
+    if (!request.signal.aborted && activeRef.current) {
+      selectNode(null);
+      revealImageAdjustment({ x, y, width, height }, bounds.sourceRect);
+    }
+  }, [canvasId, canvasStore, flushCanvasDocument, insertSubgraph, patchNode, promptContents, refreshTasks,
+    removeCanvasNode, revealImageAdjustment, selectNode]);
 
   const handleEditImageRegion = useCallback<StartImageRegionEdit>(async (sourceKey, source, request) => {
     const ratio = request.image.width / request.image.height;
@@ -9121,30 +10294,36 @@ export function WorkspaceApp({
     let invoked = false;
     try {
       request.signal.throwIfAborted();
-      const { x, y } = planCanvasDerivedImage(canvasStore, sourceKey, source, ratio);
+      const { x, y, width, height } = planCanvasDerivedImage(canvasStore, sourceKey, source, ratio);
+      const fromKey = findCanvasLocalEditSource(canvasStore, sourceKey, source)?.source.data.key;
+      if (!fromKey) throw new Error("原图已被替换或移除，请重新选择图片。");
       const defaults = textTryStateRef.current;
       const node: GenNodeData = {
-        key, kind: "image", name, x, y,
-        config: createImageNodeConfig(defaults.nodeModelSelections.image, defaults.providerCatalogLoaded),
+        key, kind: "image", name, x, y, measured: { width, height },
+        imageGeneration: { taskIds: [clientTaskId], results: [], expectedResults: { [clientTaskId]: request.count } },
+        config: { ...createImageNodeConfig({ providerId: request.providerId, modelDefinitionId: request.modelDefinitionId }, defaults.providerCatalogLoaded), imageMode: "image_to_image" },
       };
       inserted = insertSubgraph([{ type: "gen", data: node }], [{
-        id: source.key + "->" + key, fromKey: source.key, toKey: key,
+        id: fromKey + "->" + key, fromKey, toKey: key,
       }]) === "applied";
       if (!inserted) throw new Error("未能创建编辑结果节点，请重试。");
       setStartingNodeKeys(current => new Set(current).add(key));
+      await flushCanvasDocument();
+      request.signal.throwIfAborted();
       invoked = true;
       const taskId = await canvasImageClient.start({
-        mode: "masked_edit",
+        mode: "image_to_image",
         generation: {
           clientTaskId, canvasId, sourceNodeId: key, outputName: name, operation: "image_to_image",
           providerConnectionId: request.providerId,
-          modelDefinitionId: `remote::${request.providerId}::${IMAGE_REGION_EDIT_BINDING}`,
+          modelDefinitionId: request.modelDefinitionId,
+          generationCount: request.count,
           prompt: [{ kind: "text", text: request.prompt }],
           explicitMedia: [
             { target: { kind: "local_file", path: files.imagePath, mediaType: "image" }, role: "image", displayNameSnapshot: "编辑底图" },
             { target: { kind: "local_file", path: files.maskPath, mediaType: "image" }, role: "mask", displayNameSnapshot: "编辑蒙版" },
           ],
-          parameters: { num_images: request.count },
+          parameters: { n: request.count, size: `${request.image.width}x${request.image.height}`, quality: "medium", output_format: "png", background: "opaque" },
         },
       }).catch(async (failure: unknown) => {
         const existing = await generationClient.get(clientTaskId).catch((lookupFailure: unknown) => {
@@ -9161,6 +10340,7 @@ export function WorkspaceApp({
       if (!request.signal.aborted) selectNode(key);
     } catch (failure) {
       if (!invoked) {
+        if (inserted) removeCanvasNode(key);
         await files.discard();
         throw failure;
       }
@@ -9177,41 +10357,75 @@ export function WorkspaceApp({
         refreshTasks();
       }
     }
-  }, [canvasId, canvasStore, insertSubgraph, refreshTasks, registerImageGeneration, removeCanvasNode, selectNode, setNodeStartError]);
+  }, [canvasId, canvasStore, flushCanvasDocument, insertSubgraph, refreshTasks, registerImageGeneration, removeCanvasNode, selectNode, setNodeStartError]);
 
-  /** 新建一份上游文本，由用户填写故事，再通过连线供脚本生成器读取。 */
-  const handleScriptStory = useCallback((nodeKey: string) => {
-    const node = canvasNodesNow("screenplay").find((item) => item.key === nodeKey);
-    if (!node?.config.scriptGenerator) return;
-    const state = textTryStateRef.current;
-    const { width, height } = genNodeDimensions("prompt");
-    const position = nearestAvailableNodePosition(
-      { x: node.x - width - NEW_NODE_GAP, y: node.y, width, height }, state.occupiedNodeRects,
-    );
-    const source: GenNodeData = {
-      key: genNodeKey(), kind: "prompt", name: "故事文本", ...position,
-      config: { ...createPromptNodeConfig(state.nodeModelSelections.prompt, state.providerCatalogLoaded), textResource: true },
-    };
-    const result = insertSubgraph(
-      [{ type: "gen", data: source }],
-      [{ id: `${source.key}->${nodeKey}`, fromKey: source.key, toKey: nodeKey }],
-      { selectNodeKey: source.key },
-    );
-    if (result !== "applied") {
-      toast.error("未能创建故事文本节点，请重试。");
-      return;
+  /** 热更新前已载入的旧剧本也能作为分镜输入。 */
+  const prepareScriptForPreset = useCallback((key: string) => {
+    const entry = canvasStore.getState().nodesById[key];
+    if (!activeRef.current || entry?.type !== "screenplay" || promptSubmissionGuardRef.current.has(key)) {
+      throw new Error("脚本正在生成或已移除，请重新选择。");
     }
-    setPendingPromptFocusKey(source.key);
-    setNodeMarquee(false);
-    setMarqueeNodeKeys(new Set());
-    selectEdge(null);
-    selectNode(source.key);
-  }, [canvasNodesNow, insertSubgraph, selectEdge, selectNode]);
+    const { data } = entry;
+    const { config } = data;
+    if (config.scriptGenerator) return data;
+    const next = { ...config, scriptGenerator: emptyScriptGenerator("legacy", config.currentDocument) };
+    updateScreenplayNodeConfig(key, next);
+    return { ...data, config: next };
+  }, [canvasStore, updateScreenplayNodeConfig]);
+
+  /** 有正文时直接引用。空白时创建可编辑的上游文本。 */
+  const handleScriptStory = useCallback((nodeKey: string) => {
+    try {
+      runWithCoalescedHistory(() => {
+        const node = prepareScriptForPreset(nodeKey);
+        if (canvasInputsFor(node.key).texts.length) {
+          selectNode(node.key);
+          return;
+        }
+        const graph = canvasStore.getState();
+        const existingText = graph.assetEdges.find(edge => {
+          if (edge.toKey !== node.key) return false;
+          const source = graph.nodesById[edge.fromKey];
+          return source?.type === "gen" && source.data.kind === "prompt" && source.data.config.textResource;
+        });
+        let sourceKey = existingText?.fromKey;
+        if (!sourceKey) {
+          const state = textTryStateRef.current;
+          const { width, height } = genNodeDimensions("prompt");
+          const position = nearestAvailableNodePosition(
+            { x: node.x - width - NEW_NODE_GAP, y: node.y, width, height }, state.occupiedNodeRects,
+          );
+          const source: GenNodeData = {
+            key: genNodeKey(), kind: "prompt", name: "故事文本", ...position,
+            config: {
+              ...createPromptNodeConfig(state.nodeModelSelections.prompt, state.providerCatalogLoaded),
+              textResource: true,
+              generatedPrompt: node.config.scriptGenerator?.sourceDocument ?? "",
+            },
+          };
+          if (insertSubgraph(
+            [{ type: "gen", data: source }],
+            [{ id: `${source.key}->${node.key}`, fromKey: source.key, toKey: node.key }],
+            { selectNodeKey: source.key },
+          ) !== "applied") throw new Error("未能创建故事文本节点，请重试。");
+          sourceKey = source.key;
+        }
+        setPendingPromptFocusKey(sourceKey);
+        setNodeMarquee(false);
+        setMarqueeNodeKeys(new Set());
+        selectEdge(null);
+        selectNode(sourceKey);
+        revealClippedNode(sourceKey, node.key);
+      });
+    } catch (error) {
+      toast.error(backendErrorMessage(error));
+    }
+  }, [canvasInputsFor, canvasStore, insertSubgraph, prepareScriptForPreset, revealClippedNode, runWithCoalescedHistory, selectEdge, selectNode]);
 
   /** 只替换仍未被编辑过的输入；翻译任务本身会记入历史。 */
   const handleScriptTranslate = useCallback((nodeKey: string) => {
     const node = canvasNodesNow("screenplay").find((item) => item.key === nodeKey);
-    if (!node?.config.scriptGenerator || textTranslationGuardRef.current.has(nodeKey)) return;
+    if (!node || textTranslationGuardRef.current.has(nodeKey)) return;
     const sourceText = node.config.composer;
     if (!sourceText.trim()) { toast("提示词为空，请输入内容后点击"); return; }
     if (!isDesktopRuntime()) { toast("提示词翻译只能在桌面应用中调用。"); return; }
@@ -9229,7 +10443,7 @@ export function WorkspaceApp({
       if (!translated) { toast("翻译结果为空，请重试。"); return; }
       let applied = false;
       patchNode("screenplay", nodeKey, (current) => {
-        if (!current.config.scriptGenerator || current.config.composer !== sourceText) return current;
+        if (current.config.composer !== sourceText) return current;
         applied = true;
         return { ...current, config: { ...current.config, composer: translated } };
       });
@@ -9269,8 +10483,6 @@ export function WorkspaceApp({
     readonly parameterValues?: Readonly<Record<string, ModelParameterValue>>;
     /** 首帧：画布上的图片或上一批生成出来的产物。 */
     readonly frame?: ScriptBatchFrame | null;
-    /** 首帧在请求里的角色（如 first_frame）；缺省时由后端按素材类型推导。 */
-    readonly frameRole?: string | undefined;
     /** 是否带上镜头关联资产的参考图；批量生视频带首帧时不再重复带参考图。 */
     readonly useAssetReferences?: boolean;
     readonly batchGroup?: { readonly id: string; readonly name: string; readonly purpose?: "storyboard" };
@@ -9286,8 +10498,8 @@ export function WorkspaceApp({
     if ((shot.assetIds ?? []).some((id) => !script.assets.some((asset) => asset.id === id))) {
       return { reason: "镜头关联的资产已删除，请清除失效关联或重新选择资产。" };
     }
-    const prompt = kind === "image" ? shot.imagePrompt : (shot.videoPrompt || shot.imageToVideoPrompt);
-    if (!prompt.trim()) return { reason: "镜头缺少可用的提示词。" };
+    const prompt = scriptMediaPrompt(shot, kind, !!options.frame);
+    if (!prompt) return { reason: "镜头缺少可用的提示词。" };
     const assets = matchingScriptAssets(shot, script.assets);
     const snapshot = JSON.stringify({ shot, assets });
     const useAssetReferences = options.useAssetReferences !== false;
@@ -9318,16 +10530,19 @@ export function WorkspaceApp({
       if (record.mediaType !== "image") throw new Error("所选参考素材不是图片。");
       imported.push(record);
     }
-    // 首帧在导入之后解析：期间画布可能已变化，过期的首帧不再接进新节点。
-    const frameSourceKey = options.frame
-      ? scriptBatchFrameSourceKey(options.frame, snapshotV2(promptContents.snapshotAll()))
-      : null;
+    const frame = options.frame;
+    const frameProgress = frame?.kind === "result" ? await generationClient.getProgress(frame.taskId).catch(() => null) : null;
+    const frameResult = frame?.kind === "result" && frameProgress?.summary.canvasId === canvasId
+      ? frameProgress.results.find(result => result.taskId === frame.taskId && result.resultIndex === frame.resultIndex &&
+          result.mediaType === "image" && result.saveStatus === "succeeded" && result.finalPath)
+      : undefined;
     const current = canvasNodesNow("screenplay").find((item) => item.key === nodeKey);
     const currentScript = current?.config.scriptGenerator;
     const currentShot = currentScript?.shots.find((item) => item.id === shotId);
+    const currentInputs = canvasInputsFor(nodeKey).media;
     if (!current || !currentScript || !currentShot ||
       JSON.stringify({ shot: currentShot, assets: matchingScriptAssets(currentShot, currentScript.assets) }) !== snapshot ||
-      referenceTargets(canvasInputsFor(nodeKey).media) !== frozenTargets ||
+      referenceTargets(currentInputs) !== frozenTargets ||
       JSON.stringify([...materialIds].map((id) => (current.config.materials ?? []).find((item) => item.id === id))) !== frozenMaterials) {
       return { reason: "镜头或参考图已变化，请重新发起。" };
     }
@@ -9339,10 +10554,35 @@ export function WorkspaceApp({
       y: current.y, width, height,
     }, occupied);
     const index = currentScript.shots.findIndex((item) => item.id === shotId) + 1;
+    const placed = [...occupied, { ...position, width, height }];
+    let frameSourceKey = frame?.kind === "canvas"
+      ? currentInputs.find(input => input.sourceKey === frame.sourceKey && input.kind === "image")?.sourceKey : undefined;
+    const entries: CanvasNodeEntry[] = [];
+    if (frameResult?.finalPath) {
+      const resultKey = `${frameResult.taskId}#${frameResult.resultIndex}`;
+      const existing = canvasNodesNow("output").find(output => output.mediaType === "image" &&
+        output.taskId === frameResult.taskId && output.resultKey === resultKey && output.finalPath === frameResult.finalPath);
+      frameSourceKey = existing?.key;
+      if (!frameSourceKey) {
+        // Image results normally live in the generator. Pin this exact result so
+        // switching the generator's preview cannot replace the reviewed frame.
+        const pinned: OutputNodeData = {
+          key: outputNodeKey(), sourceNodeId: frameProgress!.summary.sourceNodeId, resultKey, taskId: frameResult.taskId,
+          mediaType: "image", origin: "generation", standalone: true, finalPath: frameResult.finalPath,
+          name: `镜头 ${index} 首帧`, x: position.x, y: position.y,
+        };
+        const size = outputNodeDimensions(pinned);
+        const rect = nearestAvailableNodePosition({ ...size, x: position.x - size.width - NEW_NODE_GAP, y: position.y }, placed);
+        entries.push({ type: "output", data: { ...pinned, ...rect } });
+        placed.push({ ...rect, ...size });
+        frameSourceKey = pinned.key;
+      }
+    }
+    if (frame && !frameSourceKey) return { reason: "所选首帧未保存或已断开，请重新选择图片。" };
     const key = genNodeKey();
     const selection = options.modelSelection;
     const parameterValues = options.parameterValues ? { ...options.parameterValues } : undefined;
-    const placement = { ...position, ...(options.batchGroup ? { assetGroupId: options.batchGroup.id } : {}) };
+    const placement = { ...position, ...(options.batchGroup ? { parentId: options.batchGroup.id } : {}) };
     const media: GenNodeData = kind === "image"
       ? { key, kind, name: `镜头 ${index} 图片`, ...placement,
           config: {
@@ -9353,10 +10593,9 @@ export function WorkspaceApp({
           config: {
             ...createVideoNodeConfig(selection ?? state.nodeModelSelections.video, state.providerCatalogLoaded),
             ...(parameterValues ? { parameterValues } : {}),
-            ...(frameSourceKey && options.frameRole ? { mediaRoles: { [frameSourceKey]: options.frameRole } } : {}),
+            ...(frameSourceKey ? { videoMode: "first_frame", mediaRoles: { [frameSourceKey]: "first_frame" } } : {}),
           } };
-    const entries: CanvasNodeEntry[] = [{ type: "gen", data: media }];
-    const placed = [...occupied, { ...position, width, height }];
+    entries.push({ type: "gen", data: media });
     const sources = [...nodeKeys];
     if (frameSourceKey) sources.push(frameSourceKey);
     for (const record of imported) {
@@ -9375,7 +10614,7 @@ export function WorkspaceApp({
     const edges = sources.map((source) => ({ id: `${source}->${key}`, fromKey: source, toKey: key }));
     const group = options.batchGroup;
     if (insertSubgraph(entries, edges, { selectNodeKey: key,
-      ...(group && !canvasStore.getState().groups[group.id] ? { groups: { [group.id]: { ...group, collapsed: false } } } : {}),
+      ...(group && !canvasStore.getState().groups[group.id] ? { groups: { [group.id]: { ...group } } } : {}),
     }) !== "applied") {
       return { reason: "未能创建媒体节点，请重试。" };
     }
@@ -9383,7 +10622,7 @@ export function WorkspaceApp({
     patchNode("gen", key, (item) => ({ ...item }), promptContents.snapshotAll());
     scheduleCanvasSaveRef.current();
     return { key };
-  }, [canvasNodesNow, canvasInputsFor, canvasStore, insertSubgraph, patchNode, promptContents, refreshLocalAssets, snapshotV2]);
+  }, [canvasId, canvasNodesNow, canvasInputsFor, canvasStore, insertSubgraph, patchNode, promptContents, refreshLocalAssets]);
 
   /** 用单镜提示词创建待配置的媒体节点，不自动提交生成任务。 */
   const handleScriptCreateMedia = useCallback((nodeKey: string, shotId: string, kind: "image" | "video") => {
@@ -9485,7 +10724,7 @@ export function WorkspaceApp({
   }, [canvasNodesNow, canvasInputsFor, canvasStore, insertSubgraph, patchNode, promptContents, refreshLocalAssets]);
 
   /**
-   * 批量生图/生视频：每个镜头一个独立生成节点、一个独立任务。
+   * 每个镜头创建独立的生成节点，仅在用户确认生成后提交任务。
    *
    * 任务身份（clientTaskId）在提交前就写进画布：重复点击或恢复时后端按同一身份定位原任务，
    * 不会再发第二笔付费请求；镜头或节点在期间被改动时身份失效，这一镜标记为阻塞而不是重发。
@@ -9498,8 +10737,9 @@ export function WorkspaceApp({
       let items: readonly ScriptBatchItem[] = [];
       let submitted = 0;
       let blocked = 0;
+      let prepared = 0;
       try {
-        if (!isDesktopRuntime()) { toast("批量生成只能在桌面应用中发起。"); return; }
+        if (!isDesktopRuntime()) { toast("请在桌面应用中批量制作分镜。"); return; }
         const node = canvasNodesNow("screenplay").find((item) => item.key === nodeKey);
         const script = node?.config.scriptGenerator;
         if (!node || !script) return;
@@ -9558,7 +10798,7 @@ export function WorkspaceApp({
           const parameterValues: Record<string, ModelParameterValue> = { ...request.parameters };
           let note: string | null = null;
           if (request.kind === "video" && request.useShotDuration && durationCapability) {
-            const applied = scriptShotDurationValue(durationCapability, shot.duration);
+            const applied = scriptShotDurationValue(durationCapability, request.shotDurations[shotId] ?? shot.duration);
             if (applied) {
               parameterValues[durationCapability.key] = applied.value;
               note = applied.note;
@@ -9567,7 +10807,7 @@ export function WorkspaceApp({
           const created = await createScriptMediaNode({
             nodeKey, shotId, kind: request.kind,
             modelSelection: { providerId: request.providerId, modelDefinitionId: request.modelDefinitionId },
-            parameterValues, frame, frameRole: frame ? "first_frame" : undefined,
+            parameterValues, frame,
             // 视频带首帧时不再重复带资产参考图：多数图生视频模型只接受一张图片。
             useAssetReferences: !(frame && request.kind === "video"),
             batchGroup: group,
@@ -9583,12 +10823,17 @@ export function WorkspaceApp({
           }
           const nodeFingerprint = scriptBatchNodeFingerprint(snapshotV2(promptContents.snapshotAll()), created.key) ?? "";
           const item: ScriptBatchItem = { id: crypto.randomUUID(), shotId, shotNumber, nodeKey: created.key,
-            taskId, shotFingerprint, nodeFingerprint, phase: "submitting", error: null, note };
+            taskId, shotFingerprint, nodeFingerprint, frame,
+            phase: request.action === "create" ? "prepared" : "submitting", error: null, note };
           writeItems([...items, item]);
+          if (request.action === "create") {
+            prepared += 1;
+            continue;
+          }
           await flushCanvasDocument();
           const live = canvasNodesNow("screenplay").find(candidate => candidate.key === nodeKey)?.config.scriptGenerator;
           if (!activeRef.current || !live || scriptBatchShotFingerprint(live, shotId) !== approvedShot ||
-              scriptBatchNodeFingerprint(snapshotV2(promptContents.snapshotAll()), item.nodeKey) !== item.nodeFingerprint) {
+              !matchesScriptBatchFingerprint(scriptBatchNodeFingerprint(snapshotV2(promptContents.snapshotAll()), item.nodeKey), item.nodeFingerprint)) {
             writeItems(items.map(entry => entry.id === item.id ? { ...entry, phase: "prepared" } : entry));
             throw new Error("分镜或生成节点已变化，批次已暂停。");
           }
@@ -9602,7 +10847,14 @@ export function WorkspaceApp({
           } : entry));
           if (ok) submitted += 1; else blocked += 1;
         }
-        if (submitted) {
+        if (request.action === "create") {
+          await flushCanvasDocument();
+          if (prepared) {
+            toast.success(request.kind === "image" ? "已创建分镜组" : "已创建视频组", {
+              description: blocked ? `已创建 ${prepared} 镜，另有 ${blocked} 镜需要核对。` : `已创建 ${prepared} 镜，待提交生成。`,
+            });
+          } else if (blocked) toast.error("分镜组创建失败", { description: "请查看各镜头的失败原因。" });
+        } else if (submitted) {
           toast.success(`已提交 ${submitted} 个${request.kind === "image" ? "图片" : "视频"}任务`, {
             description: blocked ? `另有 ${blocked} 个镜头未提交，结果按镜头归集在下方。` : "结果按镜头归集在下方。",
           });
@@ -9662,16 +10914,13 @@ export function WorkspaceApp({
             const matches = existing.summary.canvasId === canvasId &&
               existing.summary.sourceNodeId === item.nodeKey &&
               existing.summary.providerConnectionId === batch.providerId &&
-              existing.summary.modelDefinitionId === batch.modelDefinitionId;
-            // 已经结束的任务不能复用身份：重提只会拿回同一个失败任务，要重来只能重新发起。
-            const ended = existing.summary.status === "failed" ||
-              existing.summary.status === "cancelled" || existing.summary.status === "interrupted";
+              existing.summary.modelDefinitionId === batch.modelDefinitionId &&
+              (batch.kind === "video" ? existing.summary.operation === "video_generation" :
+                existing.summary.operation === "text_to_image" || existing.summary.operation === "image_to_image");
             writeItems(items.map((entry) => entry.id === item.id ? { ...entry,
-              phase: (!matches || ended ? "blocked" : "submitted") as ScriptBatchItem["phase"],
-              error: !matches ? "任务身份与批次记录不一致，请在任务历史中核对。"
-                : ended ? `该任务已结束（${existing.summary.status}），原任务身份不能复用；请重新发起批量生成。`
-                  : null } : entry));
-            if (matches && !ended) claimed += 1; else blocked += 1;
+              phase: (matches ? "submitted" : "blocked") as ScriptBatchItem["phase"],
+              error: matches ? null : "任务身份与批次记录不一致，请在任务历史中核对。" } : entry));
+            if (matches) claimed += 1; else blocked += 1;
             continue;
           }
           if (item.phase !== "prepared") {
@@ -9684,8 +10933,8 @@ export function WorkspaceApp({
           writeItems(items.map(entry => entry.id === item.id ? { ...entry, phase: "submitting" } : entry));
           await flushCanvasDocument();
           const live = canvasNodesNow("screenplay").find(candidate => candidate.key === nodeKey)?.config.scriptGenerator;
-          if (!activeRef.current || !live || scriptBatchShotFingerprint(live, item.shotId) !== item.shotFingerprint ||
-              scriptBatchNodeFingerprint(snapshotV2(promptContents.snapshotAll()), item.nodeKey) !== item.nodeFingerprint) {
+          if (!activeRef.current || !live || !matchesScriptBatchFingerprint(scriptBatchShotFingerprint(live, item.shotId), item.shotFingerprint) ||
+              !matchesScriptBatchFingerprint(scriptBatchNodeFingerprint(snapshotV2(promptContents.snapshotAll()), item.nodeKey), item.nodeFingerprint)) {
             writeItems(items.map(entry => entry.id === item.id ? { ...entry, phase: "prepared" } : entry));
             throw new Error("分镜或生成节点已变化，批次已暂停。");
           }
@@ -9730,7 +10979,7 @@ export function WorkspaceApp({
   const visibleAssets = useMemo(() => {
     if (isDesktopRuntime()) return libraryAssets;
     return libraryAssets.filter(
-      (asset) => asset.kind === assetKind && asset.name.toLowerCase().includes(browserAssetSearch),
+      (asset) => (assetKind === "all" || asset.kind === assetKind) && asset.name.toLowerCase().includes(browserAssetSearch),
     );
   }, [assetKind, browserAssetSearch, libraryAssets]);
   // 输入中的瞬时过滤反馈：桌面端以 350ms 防抖提交值为准，浏览器端沿用 deferred 值。
@@ -9743,7 +10992,9 @@ export function WorkspaceApp({
   // 名称搜索仍无过滤总数，分页文案退回「第 N 页」。
   const cloudAssetTotal =
     committedAssetSearch.trim() === "" && cloudAssetKindTotals != null
-      ? cloudAssetKindTotals[assetKind]
+      ? assetKind === "all"
+        ? Object.values(cloudAssetKindTotals).reduce((total, count) => total + count, 0)
+        : cloudAssetKindTotals[assetKind]
       : null;
   const cloudAssetTotalPages =
     cloudAssetTotal == null ? null : Math.max(1, Math.ceil(cloudAssetTotal / ASSET_PAGE_SIZE));
@@ -9794,29 +11045,18 @@ export function WorkspaceApp({
       nextOrder: nextLibraryPickOrder(canvasNodesNow("asset")),
     };
   }, [canvasNodesNow, occupiedNodeRects]);
-  const importCanvasMedia = useCallback(
-    async (paths: readonly string[], anchor: { x: number; y: number }) => {
-      const { mediaPaths, skippedCount } = classifyExternalMediaPaths(paths);
-      if (mediaPaths.length === 0) {
-        toast.error("请选择图片、视频或音频文件。");
-        return false;
-      }
+  const importCanvasResources = useCallback(
+    async (sources: readonly { name: string; load: () => Promise<LocalBase64AssetRecord> }[],
+      anchor: { x: number; y: number }, skippedCount = 0) => {
       const toastId = `canvas-media-drop-${pendingUploadSeqRef.current++}`;
-      toast.loading(`正在将 ${mediaPaths.length} 项素材保存到本地素材库…`, { id: toastId });
+      toast.loading(`正在将 ${sources.length} 项素材保存到本地素材库…`, { id: toastId });
       const imported: LocalBase64AssetRecord[] = [];
       const failures: string[] = [];
-      for (const path of mediaPaths) {
-        const name = path.split(/[\\/]/).pop() ?? path;
+      for (const source of sources) {
         try {
-          imported.push(
-            await localBase64AssetClient.importAsset({
-              localPath: path,
-              name,
-              groupId: uploadTargetLocalGroupId(),
-            }),
-          );
+          imported.push(await source.load());
         } catch (error) {
-          failures.push(`${name}：${backendErrorMessage(error)}`);
+          failures.push(`${source.name}：${backendErrorMessage(error)}`);
         }
       }
       if (imported.length > 0) {
@@ -9894,14 +11134,71 @@ export function WorkspaceApp({
       }
       return imported.length > 0;
     },
-    [insertSubgraph, refreshLocalAssets, uploadTargetLocalGroupId],
+    [insertSubgraph, refreshLocalAssets],
   );
+  const importCanvasMedia = useCallback(
+    async (paths: readonly string[], anchor: { x: number; y: number }) => {
+      const { mediaPaths, skippedCount } = classifyExternalMediaPaths(paths);
+      if (mediaPaths.length === 0) {
+        toast.error("请选择图片、视频或音频文件。");
+        return false;
+      }
+      const groupId = uploadTargetLocalGroupId();
+      return importCanvasResources(mediaPaths.map(localPath => {
+        const name = localPath.split(/[\\/]/).pop() ?? localPath;
+        return { name, load: () => localBase64AssetClient.importAsset({ localPath, name, groupId }, canvasId) };
+      }), anchor, skippedCount);
+    }, [canvasId, importCanvasResources, uploadTargetLocalGroupId],
+  );
+  const importHistoryResources = (items: readonly CanvasHistorySelection[], anchor: { x: number; y: number }) => {
+    const groupId = uploadTargetLocalGroupId();
+    return importCanvasResources(items.map(item => {
+      if (item.source !== "local") {
+        return { name: item.name, load: async () => ({ ...await liblibHistoryClient.import(item, groupId), name: item.name }) };
+      }
+      const name = item.displayName ?? item.finalPath.split(/[\\/]/).pop() ?? item.finalPath;
+      return { name, load: async () => ({
+        ...await localBase64AssetClient.importAsset({ localPath: item.finalPath, name, groupId }), name,
+      }) };
+    }), anchor);
+  };
   const handleDropExternalMedia = useCallback(async (paths: readonly string[], clientX: number, clientY: number) => {
     const anchor = dropClientPointToBoard(clientX, clientY);
     if (anchor) await importCanvasMedia(paths, anchor);
   }, [dropClientPointToBoard, importCanvasMedia]);
   const dropClientPointToBoardRef = useRef(dropClientPointToBoard);
   const handleDropExternalMediaRef = useRef(handleDropExternalMedia);
+  useEffect(() => {
+    if (!active || !canvasHydrated) return;
+    return registerBoxMediaReceiver(async path => {
+      const anchor = dropClientPointToBoard(window.innerWidth / 2, window.innerHeight / 2);
+      if (!anchor) { toast.error("无法放入画布：请先打开画布工作区"); return false; }
+      try { return await importCanvasMedia([path], anchor); }
+      catch (failure) { toast.error("无法导入 3D-BOX 预演", { description: backendErrorMessage(failure) }); return false; }
+    });
+  }, [active, canvasHydrated, dropClientPointToBoard, importCanvasMedia]);
+  const insertCreateToolResult = useEffectEvent(async (result: CreateToolCanvasResult) => {
+    if (!active || !canvasHydrated) return false;
+    const anchor = dropClientPointToBoard(window.innerWidth / 2, window.innerHeight / 2);
+    if (!anchor) return false;
+    if (result.kind === "media") return importCanvasMedia([result.path], anchor);
+    const state = canvasStore.getState();
+    const key = genNodeKey();
+    const position = nearestAvailableNodePosition({ ...anchor, ...genNodeDimensions("prompt") },
+      Object.values(state.nodesById).map(liveCanvasNodeRect));
+    const config = createPromptNodeConfig(nodeModelSelections.prompt, providerCatalogLoaded);
+    if (insertSubgraph([{ type: "gen", data: { ...position, key, kind: "prompt", name: "提示词反推",
+      config: { ...config, sourcePrompt: result.text },
+    } }], [], { selectNodeKey: key }) !== "applied") return false;
+    promptContents.replaceText(key, result.text, []);
+    revealClippedNode(key);
+    await flushCanvasDocument();
+    return true;
+  });
+  useEffect(() => {
+    if (!active || !canvasHydrated || !isDesktopRuntime()) return;
+    return receiveCreateToolCanvasResults(result => insertCreateToolResult(result));
+  }, [active, canvasHydrated]);
   useLayoutEffect(() => {
     dropClientPointToBoardRef.current = dropClientPointToBoard;
     handleDropExternalMediaRef.current = handleDropExternalMedia;
@@ -9976,10 +11273,64 @@ export function WorkspaceApp({
     pickedAssets.forEach((asset, index) => orders.set(assetPickKey(asset), index + 1));
     return orders;
   }, [pickedAssets]);
-  const handlePlacePickedAssets = useCallback(() => {
-    const placeable = pickedAssets.filter((asset) => !cloudAssetAwaitingId(asset));
+  const batchSelectableAssets = useMemo(() => visibleAssets.filter(asset => !cloudAssetAwaitingId(asset)), [visibleAssets]);
+  const allVisibleAssetsPicked = batchSelectableAssets.length > 0 &&
+    batchSelectableAssets.every(asset => pickOrderByKey.has(assetPickKey(asset)));
+  const toggleVisibleAssets = useCallback(() => {
+    setPickedAssets(current => {
+      const visibleKeys = new Set(batchSelectableAssets.map(assetPickKey));
+      const pickedKeys = new Set(current.map(assetPickKey));
+      if (batchSelectableAssets.every(asset => pickedKeys.has(assetPickKey(asset)))) {
+        return current.filter(asset => !visibleKeys.has(assetPickKey(asset)));
+      }
+      return [...current, ...batchSelectableAssets.filter(asset => !pickedKeys.has(assetPickKey(asset)))];
+    });
+  }, [batchSelectableAssets]);
+  const changeAssetScope = useCallback((projectOnly: boolean) => {
+    if (assetProjectOnlyRef.current === projectOnly) return;
+    assetProjectOnlyRef.current = projectOnly;
+    setAssetProjectOnly(projectOnly);
+    setPickedAssets([]);
+  }, []);
+  const createDefaultAssetGroups = useCallback(() => {
+    if (creatingDefaultGroupsRef.current) return;
+    creatingDefaultGroupsRef.current = true;
+    setCreatingDefaultAssetGroups(true);
+    void (async () => {
+      const existing = new Set((await localBase64AssetClient.listGroups()).map(group => group.name));
+      const labels = DEFAULT_CANVAS_ASSET_TAGS;
+      for (const name of labels) {
+        if (!existing.has(name)) await localBase64AssetClient.createGroup({ name });
+      }
+      toast.success("已创建默认资产分类");
+    })().catch((error: unknown) => toast.error("创建默认资产分类失败", { description: backendErrorMessage(error) }))
+      .finally(() => {
+        creatingDefaultGroupsRef.current = false;
+        setCreatingDefaultAssetGroups(false);
+        refreshLocalAssetGroups();
+      });
+  }, [refreshLocalAssetGroups]);
+  const downloadPickedAssets = useCallback(() => {
+    if (!pickedAssets.length || downloadingPickedAssetsRef.current) return;
+    downloadingPickedAssetsRef.current = true;
+    setDownloadingPickedAssets(true);
+    void exportAssetFilesToDesktop(pickedAssets).then(result => {
+      if (!result) return;
+      if (result.failures.length) {
+        toast.error(`已下载 ${result.saved} 项，有 ${result.failures.length} 项失败`, { description: result.failures.join("\n") });
+      } else {
+        toast.success(`已下载 ${result.saved} 项资产`);
+      }
+    }).catch((error: unknown) => toast.error("下载资产失败", { description: backendErrorMessage(error) }))
+      .finally(() => {
+        downloadingPickedAssetsRef.current = false;
+        setDownloadingPickedAssets(false);
+      });
+  }, [pickedAssets]);
+  const placeLibraryAssets = useCallback((assets: readonly AssetItem[]) => {
+    const placeable = assets.filter((asset) => !cloudAssetAwaitingId(asset));
     if (placeable.length === 0) {
-      if (pickedAssets.length > 0) setPickedAssets([]);
+      if (assets.length > 0) setPickedAssets([]);
       return;
     }
     for (const asset of placeable) {
@@ -10035,9 +11386,9 @@ export function WorkspaceApp({
     assetProvider?.id,
     insertSubgraph,
     occupiedNodeRects,
-    pickedAssets,
     viewportCenterBoardCoordinates,
   ]);
+  const handlePlacePickedAssets = () => placeLibraryAssets(pickedAssets);
 
   // 预览确认失败：先把本机原件重新上传进同一分组，再删除旧的云端记录。
   const handleUnavailableCloudAsset = useCallback(
@@ -10046,7 +11397,7 @@ export function WorkspaceApp({
       void repairUnavailableCloudAsset(
         asset,
         {
-          resolveImportedAsset: (assetId) => tosStagingClient.resolveImportedAssetSource(assetId),
+          resolveImportedAsset: (assetId) => tosStagingClient.resolveImportedAssetSource(assetId, asset.providerConnectionId),
           deleteAsset: (command) => assetLibraryClient.deleteAsset(command),
           startUpload: (command) => tosStagingClient.startUpload(command),
         },
@@ -10166,6 +11517,7 @@ export function WorkspaceApp({
   const previewOutputEntry = useCanvasNodeEntry(previewOutputNodeKey ?? "");
   const previewImageSource = previewOutputEntry?.type === "gen" && previewOutputEntry.data.kind === "image" ? previewOutputEntry.data : null;
   const previewImageNode = previewImageSource?.imageGeneration ? previewImageSource : null;
+  const previewPanorama = previewImageNode ? imageNodePreview(previewImageNode) : null;
   const previewOutputNode =
     previewOutputEntry?.type === "output" &&
     (previewOutputEntry.data.finalPath != null || previewOutputEntry.data.previewSrc != null)
@@ -10180,24 +11532,30 @@ export function WorkspaceApp({
       : null;
 
   const closeAssetDrawer = () => {
+    setNodeListOpenedFromPointer(false);
     onAssetDrawerTabChange(null);
     window.requestAnimationFrame(() => {
       const trigger = assetDrawerTriggerRef.current;
       if (trigger?.isConnected) trigger.focus();
-      else canvasViewportRef.current?.parentElement
-        ?.querySelector<HTMLButtonElement>('button[aria-controls="canvas-asset-drawer"]')?.focus();
+      else canvasViewportRef.current?.focus({ preventScroll: true });
     });
   };
 
   const closeSettings = () => {
+    const returnFocus = modelSettingsTarget?.returnFocus ?? mattingSettingsTrigger;
+    setModelSettingsTarget(null);
+    setMattingSettingsTrigger(null);
+    setSettingsInitialSection(undefined);
     setSettingsOpen(false);
-    window.requestAnimationFrame(() => settingsTriggerRef.current?.focus());
+    window.requestAnimationFrame(() => {
+      const trigger = returnFocus?.isConnected ? returnFocus : settingsTriggerRef.current;
+      trigger?.focus({ preventScroll: true });
+    });
   };
 
   const closeHistory = () => {
     setHistoryOpen(false);
     setHistoryInitialTaskId(null);
-    setHistoryResourceAnchor(null);
   };
   const renameGenNode = useCallback(
     (key: string, name: string) => {
@@ -10286,7 +11644,6 @@ export function WorkspaceApp({
     [canvasStore],
   );
   const openGenerationHistory = useCallback((taskId: string) => {
-    setHistoryResourceAnchor(null);
     setHistoryInitialTaskId(taskId);
     setHistoryOpen(true);
   }, []);
@@ -10319,7 +11676,7 @@ export function WorkspaceApp({
     {
       canHandle: (event) => !isInsideFormField(event.target),
       handle: () => {
-        if (assetDrawerTab != null) {
+        if (assetDrawerTab != null && (assetDrawerTab !== "canvas" || assetDockedWidth == null)) {
           closeAssetDrawer();
           return;
         }
@@ -10359,6 +11716,7 @@ export function WorkspaceApp({
       if (entry?.type === "result") {
         removeResultNode(key);
       }
+      if (entry?.type === "director" || entry?.type === "shotBreakdown") removeCanvasNode(key);
     },
     [
       removeAssetNode,
@@ -10366,90 +11724,136 @@ export function WorkspaceApp({
       removeOutputNode,
       removeResultNode,
       removeScreenplayNode,
+      removeVideoClipNode,
+      removeCanvasNode,
       canvasStore,
     ],
   );
 
-  const copyCanvasNodes = useCallback(
-    (keys: ReadonlySet<string>): CanvasNodeClipboard | null => {
-      const captured = captureCanvasNodes(collectCanvasDocument(), keys);
-      if (captured.nodes.length === 0) {
-        toast.error(
-          captured.skippedPendingOutputs > 0
-            ? "进行中的产物尚未保存，暂时无法复制"
-            : "请先选择要复制的节点",
-        );
-        return null;
-      }
-      writeCanvasNodeClipboard(captured);
-      toast.success(`已复制 ${captured.nodes.length} 个节点`, {
-        ...(captured.skippedPendingOutputs > 0
-          ? { description: `跳过 ${captured.skippedPendingOutputs} 个尚未保存的产物` }
-          : {}),
-      });
-      return captured;
-    },
+  const captureReusableCanvasNodes = useCallback(
+    (keys: ReadonlySet<string>) => captureCanvasNodes(collectCanvasDocument(), keys),
     [collectCanvasDocument],
   );
+  const showGroupPresetCapture = useCallback((name: string, keys: readonly string[]) => {
+    const snapshot = captureReusableCanvasNodes(new Set(keys));
+    if (!snapshot.nodes.length) {
+      toast.error("节点组没有可保存的节点");
+      return;
+    }
+    setGroupPresets({ capture: { name, snapshot } });
+  }, [captureReusableCanvasNodes]);
+  const copyCanvasNodes = useCallback(
+    (keys: ReadonlySet<string>): CanvasNodeClipboard | null => {
+      const clipboard = captureReusableCanvasNodes(keys);
+      const { nodes, skippedPendingOutputs } = clipboard;
+      if (nodes.length === 0) {
+        toast.error(skippedPendingOutputs > 0 ? "进行中的产物尚未保存，暂时无法复制" : "请先选择要复制的节点");
+        return null;
+      }
+      writeCanvasNodeClipboard(clipboard);
+      toast.success(`已复制 ${nodes.length} 个节点`, {
+        ...(skippedPendingOutputs > 0
+          ? { description: `跳过 ${skippedPendingOutputs} 个尚未保存的产物` }
+          : {}),
+      });
+      return clipboard;
+    },
+    [captureReusableCanvasNodes],
+  );
   const copySelectedCanvasNodes = useCallback(
-    () => copyCanvasNodes(selectedCanvasNodeKeys),
-    [copyCanvasNodes, selectedCanvasNodeKeys],
+    () => copyCanvasNodes(selectedCanvasOperationKeys()),
+    [copyCanvasNodes, selectedCanvasOperationKeys],
   );
 
-  const insertCopiedCanvasNodes = useCallback((source: CanvasNodeClipboard, offset: { x: number; y: number }) => {
-    const pasted = pasteCanvasNodes(source, offset, (entry) => `${entry.type}-${crypto.randomUUID()}`);
-    if (insertSubgraph(pasted.nodes, pasted.edges, { selectNodeKey: null, groups: pasted.groups }) !== "applied") return;
+  const insertCopiedCanvasNodes = useCallback((source: CanvasNodeClipboard, offset: { x: number; y: number }, rename = false) => {
+    const pasted = pasteCanvasNodes(source, offset, (entry) => `${entry.type}-${crypto.randomUUID()}`, rename);
+    if (insertSubgraph(pasted.nodes, pasted.edges, { selectNodeKey: null, groups: pasted.groups }) !== "applied") return false;
     for (const [key, document] of Object.entries(pasted.promptContents)) promptContents.restoreDocument(key, document);
     scheduleCanvasSaveRef.current();
     setNodeMarquee(true);
     setMarqueeNodeKeys(new Set(pasted.keys));
     selectEdge(null);
+    return true;
   }, [insertSubgraph, promptContents, selectEdge]);
 
   const pasteCopiedCanvasNodes = useCallback(
-    (source: CanvasNodeClipboard | null = canvasNodeClipboard) => {
+    (source: CanvasNodeClipboard | null = canvasNodeClipboard, anchor?: { x: number; y: number } | null, rename = true) => {
       if (source == null || source.nodes.length === 0) {
         toast.error("请先复制画布节点");
-        return;
+        return false;
       }
-      const offset = 40 * ++canvasNodePasteCount;
-      const anchor = viewportCenterBoardCoordinates();
+      if (!anchor) {
+        const step = 50 * ++canvasNodePasteCount;
+        const inserted = insertCopiedCanvasNodes(source, { x: step, y: step }, rename);
+        if (inserted) toast.success(`已粘贴 ${source.nodes.length} 个节点`);
+        return inserted;
+      }
+      canvasNodePasteCount = 0;
       let minX = Infinity;
       let minY = Infinity;
       let maxX = -Infinity;
       let maxY = -Infinity;
-      for (const { data } of source.nodes) {
-        minX = Math.min(minX, data.x);
-        minY = Math.min(minY, data.y);
-        maxX = Math.max(maxX, data.x);
-        maxY = Math.max(maxY, data.y);
+      const topLevel = source.nodes.flatMap(({ data }) =>
+        data.parentId && source.groups[data.parentId]?.frame ? [] : [data]);
+      const frames = Object.values(source.groups).flatMap(group => group.frame ? [group.frame] : []);
+      for (const { x, y } of [...topLevel, ...frames]) {
+        minX = Math.min(minX, x);
+        minY = Math.min(minY, y);
+        maxX = Math.max(maxX, x);
+        maxY = Math.max(maxY, y);
       }
-      insertCopiedCanvasNodes(source, {
-        x: anchor.x - (minX + maxX) / 2 + offset,
-        y: anchor.y - (minY + maxY) / 2 + offset,
-      });
-      toast.success(`已粘贴 ${source.nodes.length} 个节点`);
+      const inserted = insertCopiedCanvasNodes(source, {
+        x: anchor.x - (minX + maxX) / 2,
+        y: anchor.y - (minY + maxY) / 2,
+      }, rename);
+      if (inserted) toast.success(`已粘贴 ${source.nodes.length} 个节点`);
+      return inserted;
     },
-    [insertCopiedCanvasNodes, viewportCenterBoardCoordinates],
+    [insertCopiedCanvasNodes],
   );
 
-  const duplicateSelectedCanvasNodes = useCallback(() => {
-    const copied = captureCanvasNodes(collectCanvasDocument(), selectedCanvasNodeKeys);
+  const duplicateCanvasNodes = useCallback((keys: ReadonlySet<string>) => {
+    const copied = captureCanvasNodes(collectCanvasDocument(), keys, "incoming");
     if (!copied.nodes.length) {
       toast.info(copied.skippedPendingOutputs ? "产物保存后才能复制" : "请先选择节点");
       return;
     }
-    insertCopiedCanvasNodes(copied, { x: 40, y: 40 });
-    toast.success(`已复制 ${copied.nodes.length} 个节点`);
-  }, [collectCanvasDocument, insertCopiedCanvasNodes, selectedCanvasNodeKeys]);
+    const state = canvasStore.getState();
+    const bounds = copied.nodes.map(entry => liveCanvasNodeRect(state.nodesById[entry.data.key] ?? entry));
+    for (const group of Object.values(copied.groups)) {
+      if (group.frame) bounds.push(group.frame);
+    }
+    const selection = bounds.reduce(containCanvasGroupMembers);
+    const occupied = [...Object.values(state.nodesById).map(liveCanvasNodeRect),
+      ...Object.values(state.groups).flatMap(group => group.frame ? [group.frame] : [])];
+    const gap = 50;
+    let targetY = selection.y + selection.height + 60;
+    const blocked = occupied
+      .filter(rect => selection.x < rect.x + rect.width + gap && selection.x + selection.width + gap > rect.x)
+      .map(rect => ({ start: rect.y - selection.height - gap, end: rect.y + rect.height + gap }))
+      .sort((a, b) => a.start - b.start);
+    for (const range of blocked) {
+      if (range.start >= targetY) break;
+      targetY = Math.max(targetY, range.end);
+    }
+    if (insertCopiedCanvasNodes(copied, { x: 0, y: targetY - selection.y }, true))
+      toast.success(`已创建 ${copied.nodes.length} 个节点副本`);
+  }, [canvasStore, collectCanvasDocument, insertCopiedCanvasNodes]);
+
+  const duplicateSelectedCanvasNodes = useCallback(() => {
+    duplicateCanvasNodes(selectedCanvasOperationKeys());
+  }, [duplicateCanvasNodes, selectedCanvasOperationKeys]);
 
   const deleteSelectedCanvasNodes = useCallback(() => {
-    const keys = [...selectedCanvasNodeKeys];
-    if (keys.length === 0) return;
-    for (const key of keys) removeSelectedCanvasNode(key);
+    const keys = [...selectedCanvasOperationKeys()];
+    if (keys.length === 0 && selectedGroupIds.length === 0) return;
+    runWithCoalescedHistory(() => {
+      for (const key of keys) removeSelectedCanvasNode(key);
+      for (const id of selectedGroupIds) dissolveGroup(id);
+    });
     setMarqueeNodeKeys(new Set());
-    toast.success(`已删除 ${keys.length} 个节点`);
-  }, [removeSelectedCanvasNode, selectedCanvasNodeKeys]);
+    toast.success(`已删除 ${keys.length + selectedGroupIds.length} 个节点`);
+  }, [dissolveGroup, removeSelectedCanvasNode, runWithCoalescedHistory, selectedCanvasOperationKeys, selectedGroupIds]);
 
   const ignoreLegacyNodeDrag = useCallback(() => undefined, []);
   const ignoreLegacyConnectionStart = useCallback(() => undefined, []);
@@ -10459,10 +11863,58 @@ export function WorkspaceApp({
   canvasFlowNodeCachesRef.current ??= new Map();
 
   const [artifactDeliveryBusy, setArtifactDeliveryBusy] = useState(false);
+  const [canvasArchiveBusy, setCanvasArchiveBusy] = useState(false);
+  const downloadCanvasArchive = useCallback(async (keys: ReadonlySet<string>, name: string, targetPath?: string) => {
+    if (canvasArchiveBusy || !isDesktopRuntime()) return;
+    const state = canvasStore.getState();
+    const resources: { path: string; name: string }[] = [];
+    const release: Array<() => Promise<void>> = [];
+    setCanvasArchiveBusy(true);
+    try {
+      for (const key of keys) {
+        const entry = state.nodesById[key];
+        if (!entry) continue;
+        if (entry.type === "asset" && isMediaGroupMember(entry.data)) {
+          const prepared = await prepareCanvasMediaSource(assetNodeReferenceTarget(entry.data));
+          release.push(prepared.release);
+          resources.push({ path: prepared.path, name: artifactFileName(entry.data.name, prepared.path) });
+        } else {
+          const output = entry.type === "output" ? entry.data :
+            entry.type === "gen" && entry.data.kind === "image" ? imageNodePreview(entry.data) : null;
+          if (output && isUploadableOutput(output) && output.finalPath) {
+            resources.push({ path: output.finalPath, name: artifactFileName(output.name ?? fileNameFromPath(output.finalPath), output.finalPath) });
+          }
+        }
+      }
+      if (!resources.length) { toast.info("没有可下载的素材。"); return; }
+      if (await exportCanvasGroupArchive(name, resources, targetPath)) {
+        toast.success(`已下载 ${resources.length} 个素材`);
+        return resources.length;
+      }
+    } catch (failure) {
+      if (targetPath) throw failure;
+      toast.error("下载失败：" + backendErrorMessage(failure));
+    } finally {
+      await Promise.allSettled(release.map(dispose => dispose()));
+      setCanvasArchiveBusy(false);
+    }
+  }, [canvasArchiveBusy, canvasStore]);
+  const saveSelectedCanvasMedia = useCallback(async () => {
+    const { nodesById } = canvasStore.getState();
+    const keys = selectedCanvasOperationKeys();
+    const outputs: string[] = [];
+    for (const key of keys) {
+      const entry = nodesById[key];
+      if (entry?.type === "output" && isUploadableOutput(entry.data)) outputs.push(key);
+      if (entry?.type === "asset" && isMediaGroupMember(entry.data)) handleSaveAssetNodeToLibrary(key, "local");
+    }
+    if (outputs.length) await uploadOutputsToLibrary(outputs, "local");
+  }, [canvasStore, handleSaveAssetNodeToLibrary, selectedCanvasOperationKeys, uploadOutputsToLibrary]);
   const exportSelectedArtifacts = useCallback(async (contextNodeKey?: string) => {
-    const exportKeys = contextNodeKey && !selectedCanvasNodeKeys.has(contextNodeKey)
+    const selectedKeys = selectedCanvasOperationKeys();
+    const exportKeys = contextNodeKey && !selectedKeys.has(contextNodeKey)
       ? new Set([contextNodeKey])
-      : selectedCanvasNodeKeys;
+      : selectedKeys;
     const outputs = [
       ...canvasNodesNow("output").filter(node => exportKeys.has(node.key) && node.finalPath != null),
       ...canvasNodesNow("gen").flatMap(node => {
@@ -10485,30 +11937,50 @@ export function WorkspaceApp({
         })),
       );
       if (directory) toast.success(`已交付 ${outputs.length} 个产物`, { description: directory });
+      return directory;
     } catch (error) {
       toast.error("批量交付失败", { description: backendErrorMessage(error) });
     } finally {
       setArtifactDeliveryBusy(false);
     }
-  }, [canvasNodesNow, selectedCanvasNodeKeys]);
+  }, [canvasNodesNow, selectedCanvasOperationKeys]);
 
-  const listFeatureAssets = useCallback<ListFeatureAssets>(async (source, kind, query, page) => {
+  const listFeatureAssets = useCallback<ListFeatureAssets>(async (source, kind, query, page, oldestFirst = false, scope) => {
     const pageSize = 32;
+    const mediaType = scope?.allKinds ? null : kind;
     if (source === "cloud") {
-      if (!assetProvider?.id) return { items: [], hasNext: false };
-      const records = await assetLibraryClient.list({ providerConnectionId: assetProvider.id,
-        kind, name: query || null, pageNumber: page, pageSize });
-      const items = records.map(cloudAssetToItem).filter(asset => asset.kind === kind &&
+      const accountId = scope?.cloudAccountId ?? assetProvider?.id;
+      if (!accountId) return { items: [], hasNext: false };
+      const records = await assetLibraryClient.list({ providerConnectionId: accountId,
+        kind: mediaType, groupId: scope?.groupId ?? null, name: query || null, pageNumber: page, pageSize });
+      const items = records.map(cloudAssetToItem).filter(asset => (mediaType == null || asset.kind === mediaType) &&
         asset.cloudStatus !== "failed" && asset.cloudStatus !== "deleted" && !cloudAssetAwaitingId(asset) &&
-        !hiddenCloudAssetKeys.has(JSON.stringify([assetProvider.id, asset.dbId])));
+        !hiddenCloudAssetKeys.has(JSON.stringify([accountId, asset.dbId])));
       return { items, hasNext: records.length === pageSize };
     }
-    const filters = { mediaType: kind, name: query || null, page, pageSize };
+    const filters = { mediaType, name: query || null, page, pageSize, oldestFirst };
     const result = source === "local"
-      ? await localBase64AssetClient.listAssets(filters)
+      ? await localBase64AssetClient.listAssets({
+          ...filters, groupId: scope?.groupId ?? null, ...(scope?.canvasId ? { canvasId: scope.canvasId } : {}),
+        })
       : await tosStagingClient.listLocalAssets(filters);
-    return { items: result.items.map(localAssetToItem), hasNext: page * pageSize < result.total };
+    return { items: result.items.map(localAssetToItem), hasNext: page * pageSize < result.total, total: result.total, counts: result.kindTotals };
   }, [assetProvider?.id, hiddenCloudAssetKeys]);
+
+  const videoPromptLibrary = useMemo<VideoPromptLibrary>(() => ({
+    listGroups: (source) => {
+      if (source === "local") return localBase64AssetClient.listGroups();
+      if (source === "cloud" && assetProvider?.id) return assetLibraryClient.listAssetGroups(assetProvider.id);
+      return Promise.resolve([]);
+    },
+    importVideos: async (signal) => {
+      let error: string | null = null;
+      const imported = await handleImportLocalAssets(undefined, {
+        destination: "local", kinds: ["video"], signal, onError: message => { error ??= message; },
+      });
+      return { imported, error };
+    },
+  }), [assetProvider?.id, handleImportLocalAssets]);
 
   const referenceLibrary = useMemo(() => ({
     listAssets: listFeatureAssets,
@@ -10529,7 +12001,7 @@ export function WorkspaceApp({
     return localAssetToItem(record);
   }
 
-  function getFeatureSources(action: CanvasFeatureAction) {
+  function getFeatureSources(action: CanvasFeatureAction, targetKey?: string) {
     const state = canvasStore.getState();
     const model = canvasReadModelOfState(state);
     const mediaType = canvasFeatureMediaType(action);
@@ -10553,12 +12025,13 @@ export function WorkspaceApp({
     for (const node of model.nodes.asset) {
       if (node.libraryResource || node.kind !== mediaType || !node.assetId || (node.source !== "local" && !node.providerConnectionId)) continue;
       sources.push({ key: node.key, label: node.name, selected: singleSelection && selectedCanvasNodeKeys.has(node.key),
-        target: assetNodeReferenceTarget(node), previewSrc: node.videoUrl ?? node.previewUrl ?? null });
+        isCanvasAsset: true, target: assetNodeReferenceTarget(node), previewSrc: node.videoUrl ?? node.previewUrl ?? null });
     }
     for (const node of model.nodes.output) {
       if (node.mediaType !== mediaType || !node.finalPath) continue;
       const isSelected = selectedCanvasNodeKeys.has(node.key);
-      if (!isSelected && representedOutputs.has(node.key)) continue;
+      if (node.key !== targetKey && !isSelected && representedOutputs.has(node.key) &&
+        !((action.kind === "video-crop" || action.kind === "video-segment-trim") && node.standalone)) continue;
       const target = outputNodeReferenceTarget(node);
       if (!target) continue;
       const label = node.name ?? ({ video: "视频产物", image: "图片产物", audio: "音频产物" })[mediaType];
@@ -10567,64 +12040,140 @@ export function WorkspaceApp({
     return sources;
   }
 
-  function attachTextReference(nodeKey: string, source: string | AssetItem) {
-    const state = canvasStore.getState();
-    const node = state.nodesById[nodeKey];
-    if (!activeRef.current || node?.type !== "gen" || node.data.kind !== "prompt" || node.data.config.sourcePrompt.trim()) {
-      throw new Error("文本节点已变化，请重新选择参考图。");
+  function findFeatureSource(action: CanvasFeatureAction, key: string) {
+    return getFeatureSources(action, key).find(source => source.key === key);
+  }
+
+  function closeReplaceImage() {
+    replaceImageOwner.current = null;
+    replaceImageAbort.current?.abort();
+    setReplaceImageSource(null);
+  }
+
+  function applyMediaReplacement(owner: AssetNodeData, asset: AssetItem) {
+    if (cloudAssetAwaitingId({ ...asset, source: asset.source ?? "cloud" }) || asset.cloudStatus === "failed" || asset.cloudStatus === "deleted") {
+      throw new Error("所选素材尚未就绪，请选择可用的素材。");
     }
-    runWithCoalescedHistory(() => {
-      let sourceKey: string;
-      if (typeof source === "string") {
-        if (!getFeatureSources({ kind: "image-hd" }).some(item => item.key === source)) {
-          throw new Error("参考图已变化，请重新选择。");
-        }
-        sourceKey = source;
-      } else {
-        if (source.kind !== "image") throw new Error("请选择图片素材。");
-        const image = addAssetNode(source, node.data.x - NEW_NODE_GAP - ASSET_NODE_WIDTH / 2,
-          node.data.y + ASSET_NODE_HEIGHT / 2);
-        if (!image) throw new Error("无法将该图片放到当前画布。");
-        sourceKey = image.key;
-      }
-      const alreadyConnected = canvasStore.getState().assetEdges.some(edge => edge.fromKey === sourceKey && edge.toKey === nodeKey);
-      if (!alreadyConnected && !connectCanvasNodes(sourceKey, nodeKey)) throw new Error("无法连接参考图。");
-      patchPromptNodeConfigField(nodeKey, { sourcePrompt: IMAGE_TO_PROMPT_NODE_PROMPT });
-      selectNode(nodeKey);
-    });
-    setTextReferenceKey(null);
+    if (asset.source !== "local" && !asset.providerConnectionId && !assetProvider?.id) throw new Error("这份素材的供应商连接已不可用，请重新选择。");
+    const current = canvasStore.getState().nodesById[owner.key];
+    const previousTarget = assetNodeReferenceTarget(owner);
+    if (!activeRef.current || replaceImageOwner.current !== owner || current?.type !== "asset" ||
+        current.data.kind !== owner.kind || asset.kind !== owner.kind ||
+        !sameMediaReferenceTarget(assetNodeReferenceTarget(current.data), previousTarget)) {
+      throw new Error("待替换的素材已变化，请重新选择。");
+    }
+    const { aspectRatio: _oldAspectRatio, measured: _oldSize, ...node } = current.data;
+    const next: AssetNodeData = {
+      ...node,
+      assetId: asset.id, source: asset.source ?? "cloud",
+      providerConnectionId: asset.providerConnectionId ?? (asset.source === "local" ? "" : assetProvider?.id ?? ""),
+      name: asset.name, previewUrl: asset.previewUrl ?? null,
+      videoUrl: asset.kind === "video" ? asset.videoUrl ?? asset.previewUrl ?? null : null,
+    };
+    const target = { ...assetNodeReferenceTarget(next), canvasNodeKey: owner.key };
+    const before = promptContents.snapshotAll();
+    const after = Object.fromEntries(Object.entries(before).map(([key, document]) => [key, {
+      ...document, items: document.items.map(item => item.kind === "media_reference" && item.canvasNodeKey === owner.key &&
+        sameMediaReferenceTarget(item.target, previousTarget)
+        ? { ...item, target, displayNameSnapshot: next.name } : item),
+    }]));
+    // Include current canonical documents in the undo entry, including unmounted editors.
+    canvasStore.getState().setPromptDocuments(before);
+    if (patchNode("asset", owner.key, () => next, after) !== "applied") throw new Error("素材已移除，请重新选择。");
+    promptContents.restoreSubset(after);
     scheduleCanvasSaveRef.current();
+    closeReplaceImage();
+  }
+
+  async function replaceMediaFile(owner: AssetNodeData, path: string | null, signal: AbortSignal) {
+    const asset = await chooseFeatureFile(owner.kind, path, signal);
+    signal.throwIfAborted();
+    if (asset) applyMediaReplacement(owner, asset);
+  }
+
+  function beginReplaceMedia(key: string, mode: "local" | "history") {
+    const entry = canvasStore.getState().nodesById[key];
+    if (entry?.type !== "asset" || entry.data.libraryResource) return;
+    closeReplaceImage();
+    const owner = entry.data;
+    replaceImageOwner.current = owner;
+    if (mode === "history") { setReplaceImageSource(owner); return; }
+    const controller = new AbortController();
+    replaceImageAbort.current = controller;
+    setImageToolsBusy(true);
+    void replaceMediaFile(owner, null, controller.signal).catch(error => {
+      if (!controller.signal.aborted) toast.error("替换失败：" + backendErrorMessage(error));
+    }).finally(() => {
+      if (replaceImageAbort.current === controller) { replaceImageAbort.current = null; setImageToolsBusy(false); }
+    });
+  }
+  const beginReplaceMediaRef = useRef(beginReplaceMedia);
+  beginReplaceMediaRef.current = beginReplaceMedia;
+  const replaceAssetMedia = useCallback((key: string, mode: "local" | "history") => beginReplaceMediaRef.current(key, mode), []);
+
+  async function downloadSelectedImage(key: string, selection?: MediaExportSelection) {
+    const state = canvasStore.getState();
+    const entry = state.nodesById[key];
+    const image = canvasImageActionTarget(entry, entry?.type === "gen" && entry.data.kind === "image"
+      ? latestGenerationPreviewFor(canvasReadModelOfState(state), key) : null);
+    if (!image?.src || imageToolsBusy) return;
+    setImageToolsBusy(true);
+    try {
+      let result = null;
+      if (image.localPath) {
+        result = await downloadCanvasImage(image, selection);
+      } else if (entry?.type === "asset") {
+        const prepared = await prepareCanvasMediaSource(assetNodeReferenceTarget(entry.data));
+        try {
+          result = await exportArtifactWithResult(prepared.path, artifactFileName(image.name, prepared.path), {
+            mediaKind: "image",
+            ...(selection?.format !== undefined ? { format: selection.format } : {}),
+            ...(selection?.gifOptions !== undefined ? { gifOptions: selection.gifOptions } : {}),
+          });
+        } finally { await prepared.release(); }
+      }
+      if (result) toast.success(exportSuccessToastMessage(result, "image"));
+    } catch (error) { toast.error("下载失败：" + backendErrorMessage(error)); }
+    finally { setImageToolsBusy(false); }
   }
 
   function attachScriptReference(request: ScriptReferencePick, source: string | AssetItem) {
-    const { nodeKey, assetId, character } = request;
-    const state = canvasStore.getState();
-    const node = state.nodesById[nodeKey];
-    const script = node?.type === "screenplay" ? node.data.config.scriptGenerator : null;
-    if (!activeRef.current || !node || !script || promptSubmissionGuardRef.current.has(nodeKey) ||
-      (assetId && !script.assets.some(asset => asset.id === assetId))) {
-      throw new Error("脚本或资产已变化，请重新选择参考图。");
+    const { assetId, character, kind = "image" } = request;
+    const label = kind === "video" ? "参考视频" : "参考图";
+    const entry = canvasStore.getState().nodesById[request.nodeKey];
+    const script = entry?.type === "screenplay" ? entry.data.config.scriptGenerator : null;
+    if ((assetId && !script?.assets.some(asset => asset.id === assetId)) ||
+        (!script && !character && kind !== "video")) {
+      throw new Error(`脚本或资产已变化，请重新选择${label}。`);
     }
+    const target = typeof source === "string" ? getFeatureSources(
+      kind === "video" ? { kind: "video-crop" } : { kind: "image-hd" },
+    ).find(item => item.key === source) : null;
+    if (typeof source === "string" ? !target : source.kind !== kind) {
+      throw new Error(`请选择可用的${label}。`);
+    }
+
     runWithCoalescedHistory(() => {
+      const node = prepareScriptForPreset(request.nodeKey);
+      const nodeKey = node.key;
+      if (promptSubmissionGuardRef.current.has(nodeKey)) throw new Error("分镜脚本正在生成，请稍后再选择参考。");
       let sourceKey: string;
       let name: string;
-      if (typeof source === "string") {
-        const image = getFeatureSources({ kind: "image-hd" }).find(item => item.key === source);
-        if (!image) throw new Error("参考图已变化，请重新选择。");
-        sourceKey = image.key;
-        name = image.label;
+      if (target) {
+        sourceKey = target.key;
+        name = target.label;
       } else {
-        if (source.kind !== "image") throw new Error("请选择图片素材。");
-        const image = addAssetNode(source, node.data.x - NEW_NODE_GAP - ASSET_NODE_WIDTH / 2,
-          node.data.y + ASSET_NODE_HEIGHT / 2);
-        if (!image) throw new Error("无法将该图片放到当前画布。");
-        sourceKey = image.key;
-        name = image.name;
+        if (typeof source === "string") return;
+        const media = addAssetNode(source, node.x - NEW_NODE_GAP - ASSET_NODE_WIDTH / 2,
+          node.y + ASSET_NODE_HEIGHT / 2);
+        if (!media) throw new Error(`无法将该${label}放到当前画布。`);
+        sourceKey = media.key;
+        name = media.name;
       }
-      const alreadyConnected = state.assetEdges.some(edge => edge.fromKey === sourceKey && edge.toKey === nodeKey);
+      const alreadyConnected = canvasStore.getState().assetEdges.some(edge => edge.fromKey === sourceKey && edge.toKey === nodeKey);
       if (!alreadyConnected && !connectCanvasNodes(sourceKey, nodeKey)) {
         if (typeof source !== "string") removeCanvasNode(sourceKey);
-        throw new Error("无法连接参考图，请检查是否会形成循环连线。");
+        throw new Error(`无法连接${label}，请检查是否会形成循环连线。`);
       }
       if (assetId || character) {
         updateScreenplayNode(nodeKey, (config) => {
@@ -10645,6 +12194,12 @@ export function WorkspaceApp({
           };
         });
       }
+      if (kind === "video") {
+        updateScreenplayNode(nodeKey, config => config.composer.trim() ? config : {
+          ...config, composer: "依据参考视频拆分镜头，提取剧情、景别、运镜、声音和对白，生成分镜脚本。",
+        });
+      }
+      if (!script) selectNode(nodeKey);
     });
     setScriptReferencePick(null);
     scheduleCanvasSaveRef.current();
@@ -10755,7 +12310,7 @@ export function WorkspaceApp({
 
   async function saveDirectorCaptures(key: string, media: readonly DirectorMediaCapture[], signal: AbortSignal) {
     if (!isDesktopRuntime() || canvasStore.getState().nodesById[key]?.type !== "director") throw new Error("请在桌面画布中导出场景。");
-    const records = await importDirectorMedia(media, signal);
+    const records = await importCanvasMediaCaptures(media, signal);
     const first = records[0];
     if (!first) throw new Error("没有可导出的截图或视频。");
     signal.throwIfAborted();
@@ -10786,61 +12341,752 @@ export function WorkspaceApp({
         videoUrl: capture.kind === "video" ? record.previewUrl : null, aspectRatio: capture.aspectRatio,
         x: origin.x + index % columns * (size.width + gap),
         y: origin.y + Math.floor(index / columns) * (size.height + gap),
-        ...(groupId ? { assetGroupId: groupId } : {}),
+        ...(groupId ? { parentId: groupId } : {}),
       };
     });
     const preview = records.find(item => item.capture.kind === "image")?.record.previewUrl;
     runWithCoalescedHistory(() => {
       if (insertSubgraph(nodes.map(data => ({ type: "asset", data })), nodes.map(data => ({
         id: `${key}->${data.key}`, fromKey: key, toKey: data.key,
-      })), groupId ? { groups: { [groupId]: { id: groupId, name: `${entry.data.name} · 多视角`, collapsed: false } } } : undefined)
+      })), groupId ? { groups: { [groupId]: { id: groupId, name: `${entry.data.name} · 多视角` } } } : undefined)
         !== "applied") throw new Error("导出的文件已保存到素材库，请从素材库添加到画布。");
       if (preview) patchNode("director", key, node => ({ ...node, previewUrl: preview }));
     });
     toast.success(`已导出 ${nodes.length} 项素材到画布`);
   }
 
-  function featureNodePlacement(entry: CanvasNodeEntry, kind: "image" | "video") {
+  const featureNodePlacement = useCallback((entry: CanvasNodeEntry, kind: "image" | "video") => {
     const bounds = liveCanvasNodeRect(entry);
     return nearestAvailableNodePosition({
       x: bounds.x + bounds.width + NEW_NODE_GAP,
       y: bounds.y,
       ...genNodeDimensions(kind),
     }, Object.values(canvasStore.getState().nodesById).map(liveCanvasNodeRect));
+  }, [canvasStore]);
+
+  const pendingReverseKeys = useCanvas(useShallow(state => state.nodes.gen.flatMap(node => {
+    if (node.kind !== "prompt") return [];
+    const job = node.config.imagePromptReverse ?? node.config.videoPromptReverse;
+    return job && !job.error ? [node.key] : [];
+  })));
+
+  const finishPromptReverse = useCallback((key: string, taskId: string, result: {
+    text: string;
+  } | {
+    error: string;
+    submissionRejected?: boolean | undefined;
+  }) => {
+    const entry = canvasStore.getState().nodesById[key];
+    if (entry?.type !== "gen" || entry.data.kind !== "prompt") return;
+    const { imagePromptReverse, videoPromptReverse, ...config } = entry.data.config;
+    const job = imagePromptReverse ?? videoPromptReverse;
+    if (job?.taskId !== taskId || job.error) return;
+    const media = imagePromptReverse ? "图片" : "视频";
+    clearStreamingText(key);
+    if ("error" in result) {
+      if (result.submissionRejected) {
+        runWithCoalescedHistory(() => removeCanvasNode(key));
+      } else {
+        patchNode("gen", key, node => node.kind === "prompt" ? {
+          ...node, config: { ...config, ...(imagePromptReverse
+            ? { imagePromptReverse: { ...imagePromptReverse, error: result.error } }
+            : { videoPromptReverse: { ...job, error: result.error } }) },
+        } : node);
+      }
+      if (activeRef.current) toast.error(`${media}提示词反推失败`, { description: result.error });
+      return;
+    }
+    const edited = Boolean(config.generatedPrompt || promptContents.read(key)?.document.items.length);
+    if (!edited) replaceGeneratedPrompt(key, result.text, []);
+    patchNode("gen", key, node => node.kind === "prompt" ? {
+      ...node, config: { ...config, generatedPrompt: edited ? config.generatedPrompt : result.text },
+    } : node, promptContents.snapshotAll());
+    if (activeRef.current) toast.success(edited ? "反推结果已保存到生成历史" : `${media}提示词已生成`);
+  }, [canvasStore, clearStreamingText, patchNode, promptContents, removeCanvasNode, replaceGeneratedPrompt, runWithCoalescedHistory]);
+
+  useEffect(() => {
+    if (!canvasHydrated || !isDesktopRuntime() || !pendingReverseKeys.length) return;
+    let disposed = false;
+    let timer: number | undefined;
+    const poll = async () => {
+      await Promise.all(pendingReverseKeys.map(async key => {
+        const entry = canvasStore.getState().nodesById[key];
+        if (entry?.type !== "gen" || entry.data.kind !== "prompt") return;
+        const job = entry.data.config.imagePromptReverse ?? entry.data.config.videoPromptReverse;
+        if (!job || job.error || reverseSubmissions.current.has(job.taskId)) return;
+        const { taskId } = job;
+        const media = entry.data.config.imagePromptReverse ? "图片" : "视频";
+        try {
+          const { summary, textOutput, finalError, submissionRejected } = await generationClient.getProgress(taskId);
+          if (disposed) return;
+          if (summary.canvasId !== canvasId || summary.sourceNodeId !== key || summary.operation !== "text_generation") {
+            finishPromptReverse(key, taskId, { error: "反推任务与当前文本节点不匹配。" });
+          } else if (summary.status === "succeeded") {
+            const text = textOutput?.optimizedPrompt.trim();
+            finishPromptReverse(key, taskId, text ? { text } : { error: "供应商没有返回可用的提示词。" });
+          } else if (isTerminalTaskStatus(summary.status)) {
+            finishPromptReverse(key, taskId, {
+              error: finalError ? backendErrorMessage(finalError) : `反推任务已结束，请从来源${media}重新发起。`,
+              submissionRejected,
+            });
+          }
+        } catch (failure) {
+          if (!disposed && failure && typeof failure === "object" && "kind" in failure && failure.kind === "not_found") {
+            finishPromptReverse(key, taskId, { error: `未找到反推任务记录，请从来源${media}重新发起。`, submissionRejected: true });
+          }
+        }
+      }));
+      if (!disposed) timer = window.setTimeout(() => void poll(), 1800);
+    };
+    void poll();
+    return () => { disposed = true; window.clearTimeout(timer); };
+  }, [canvasHydrated, canvasId, canvasStore, finishPromptReverse, pendingReverseKeys]);
+
+  function resolveImagePromptReverseModel() {
+    const model = imagePromptReverseModel(providerCatalog, nodeModelSelections.prompt);
+    if (!model) toast.error(!providerCatalogLoaded ? "模型正在加载，请稍后再试。"
+      : "请先在全局设置启用支持图片输入的文本模型。");
+    return model;
   }
 
-  function openCanvasFeature(action: CanvasFeatureAction, key: string, label: string, assetPreview?: string | null) {
+  function pendingPromptReverse(media: "image" | "video", sourceNodeKey: string, target: MediaReferenceTarget) {
+    return canvasNodesNow("gen").find(node => {
+      if (node.kind !== "prompt") return false;
+      const imageJob = media === "image" ? node.config.imagePromptReverse : undefined;
+      const job = media === "image" ? imageJob : node.config.videoPromptReverse;
+      return job?.sourceNodeKey === sourceNodeKey && !job.error &&
+        (!imageJob || sameMediaReferenceTarget(imageJob.sourceTarget, target));
+    });
+  }
+
+  function startPromptReverse(action: Extract<CanvasFeatureAction, { kind: "reverse-prompt" }>, entry: CanvasNodeEntry,
+    source: NonNullable<ReturnType<typeof findFeatureSource>>, videoOptions?: { model: NodeModelSelection; focusSource: boolean }) {
+    const state = canvasStore.getState();
+    const image = action.media === "image";
+    const media = image ? "图片" : "视频";
+    // An image generation card can hold its result inside the card, with no separate output node.
+    const sourceNodeKey = image ? entry.data.key : source.output?.key ?? entry.data.key;
+    const owner = entry.type === "output" && !entry.data.standalone &&
+      latestGenerationPreviewFor(canvasReadModelOfState(state), entry.data.sourceNodeId)?.key === entry.data.key
+      ? state.nodesById[entry.data.sourceNodeId] : undefined;
+    const anchor = owner ?? entry;
+    const bounds = liveCanvasNodeRect(anchor);
+    const flow = flowInstanceRef.current;
+    const viewport = canvasViewportRef.current;
+    if (videoOptions?.focusSource && flow && viewport) {
+      const zoom = Math.max(MIN_ZOOM / 100, Math.min(1,
+        viewport.clientWidth / (bounds.width * 1.2), viewport.clientHeight / (bounds.height * 1.2)));
+      const duration = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 300;
+      void flow.setCenter(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, { zoom, duration });
+    }
+    const pending = pendingPromptReverse(action.media, sourceNodeKey, source.target);
+    if (pending) {
+      selectNode(pending.key);
+      if (image) revealClippedNode(pending.key, anchor.data.key);
+      return true;
+    }
+    const model = image ? resolveImagePromptReverseModel() : videoOptions?.model;
+    if (!model) return false;
+    const rightOfSource = bounds.x + bounds.width + 120;
+    const position = nearestAvailableNodePosition(
+      { x: rightOfSource, y: bounds.y, ...genNodeDimensions("prompt") },
+      Object.values(state.nodesById).map(liveCanvasNodeRect),
+      { gap: 50, minX: rightOfSource, preferAbove: true },
+    );
+    const key = genNodeKey();
+    const taskId = crypto.randomUUID();
+    const edgeId = `${sourceNodeKey}->${key}`;
+    const config = createPromptNodeConfig(model, true);
+    reverseSubmissions.current.add(taskId);
+    const inserted = insertSubgraph([{ type: "gen", data: {
+      ...position, key, kind: "prompt", name: image ? IMAGE_PROMPT_REVERSE_TITLE : VIDEO_PROMPT_REVERSE_TITLE,
+      ...(anchor.data.parentId ? { parentId: anchor.data.parentId } : {}),
+      config: { ...config, textResource: true, ...(image
+        ? { imagePromptReverse: { taskId, sourceNodeKey, sourceTarget: source.target } }
+        : { videoPromptReverse: { taskId, sourceNodeKey } }) },
+    } }], [{ id: edgeId, fromKey: sourceNodeKey, toKey: key }], { selectNodeKey: key });
+    if (inserted !== "applied") {
+      reverseSubmissions.current.delete(taskId);
+      toast.error("无法在当前画布添加反推节点。");
+      return false;
+    }
+    closeNodeEditor();
+    setNodeMarquee(false);
+    setMarqueeNodeKeys(new Set());
+    selectEdge(null);
+    selectNode(key);
+    if (image) revealClippedNode(key, anchor.data.key);
+
+    let dispatched = false;
+    void (async () => {
+      try {
+        await flushCanvasDocument();
+        const current = canvasStore.getState();
+        if (!current.nodesById[key]) return;
+        const live = findFeatureSource(action, sourceNodeKey);
+        if (!current.assetEdges.some(edge => edge.id === edgeId) || !live || !sameMediaReferenceTarget(live.target, source.target)) {
+          throw new Error(`来源${media}已变化，请重新选择。`);
+        }
+        dispatched = true;
+        await textGenerationClient.start({
+          clientTaskId: taskId, canvasId, sourceNodeId: key,
+          ...(!image ? { videoPromptReverse: true } : {}),
+          providerConnectionId: model.providerId, modelDefinitionId: model.modelDefinitionId,
+          userPrompt: image ? IMAGE_PROMPT_REVERSE_INSTRUCTION : VIDEO_PROMPT_REVERSE_INSTRUCTION,
+          referenceInputs: [{ target: source.target, displayName: source.label }],
+        });
+      } catch (failure) {
+        if (!dispatched) {
+          finishPromptReverse(key, taskId, { error: backendErrorMessage(failure), submissionRejected: true });
+        } else {
+          // When the submission receipt fails, check the same task before settling the node.
+          await generationClient.getProgress(taskId).catch((lookup: unknown) => {
+            if (lookup && typeof lookup === "object" && "kind" in lookup && lookup.kind === "not_found") {
+              finishPromptReverse(key, taskId, { error: backendErrorMessage(failure), submissionRejected: true });
+            }
+          });
+        }
+      } finally {
+        reverseSubmissions.current.delete(taskId);
+        if (dispatched) refreshTasks();
+      }
+    })();
+    return true;
+  }
+
+  function confirmVideoPromptReverse(model: NodeModelSelection) {
+    const setup = videoReverseSetup;
+    if (!setup || !activeRef.current) return;
+    const nodeKey = setup.kind === "canvas" ? setup.nodeKey
+      : (findCanvasFeatureAsset(setup.asset) ?? addCanvasFeatureAsset(setup.asset))?.key;
+    const state = canvasStore.getState();
+    const entry = nodeKey ? state.nodesById[nodeKey] : undefined;
+    const source = nodeKey ? findFeatureSource(VIDEO_PROMPT_REVERSE_ACTION, nodeKey) : undefined;
+    if (!entry || !source || (setup.kind === "canvas" && !sameMediaReferenceTarget(source.target, setup.target))) {
+      setVideoReverseSetup(null);
+      toast.error("来源视频已变化，请重新选择。");
+      return;
+    }
+    if (startPromptReverse(VIDEO_PROMPT_REVERSE_ACTION, entry, source, {
+      model, focusSource: setup.kind === "library" || setup.focusSource,
+    })) setVideoReverseSetup(null);
+  }
+
+  function openCanvasFeature(action: CanvasFeatureAction, key: string, label: string, assetPreview?: string | null, origin?: "catalog") {
     if (!isDesktopRuntime()) {
       toast.error("请在桌面应用中使用画布编辑工具。");
       return false;
     }
-    const source = getFeatureSources(action).find(candidate => candidate.key === key);
+    const source = findFeatureSource(action, key);
     const entry = canvasStore.getState().nodesById[key];
     if (!source || !entry) {
       toast.error("素材已变化，请重新选择。");
       return false;
     }
-    if (action.kind === "video-crop") {
-      const { x, y, width, height } = liveCanvasNodeRect(entry);
-      const flow = flowInstanceRef.current;
-      if (flow) void flow.setCenter(x + width / 2, y + height / 2, { zoom: flow.getZoom(), duration: 200 });
+    if (action.kind === "reverse-prompt") {
+      if (action.media === "image") return startPromptReverse(action, entry, source);
+      const pending = pendingPromptReverse("video", source.output?.key ?? key, source.target);
+      if (pending) {
+        selectNode(pending.key);
+        revealClippedNode(pending.key, key);
+      } else {
+        setVideoReverseSetup({ kind: "canvas", nodeKey: key, sourceName: source.label, target: source.target,
+          focusSource: origin === "catalog" });
+      }
+      return true;
+    }
+    if (action.kind !== "video-continuation") videoContinuation?.close();
+    if (action.kind !== "video-segment-trim") videoSegmentTrim?.close();
+    if (action.kind !== "video-subject") { subjectIntentRef.current++; setVideoSubjectEdit(null); }
+    if (action.kind === "frame") {
+      frameCapture.start(key, source.target, source.label, source.output ?? undefined, action.mode);
+      return true;
+    }
+    if (action.kind === "video-subject") {
+      const eligible = subjectEditModels(providerCatalog);
+      const compatible = eligible.find(({ provider, model }) => provider.provider.id === nodeModelSelections.video.providerId &&
+        model.definitionId === nodeModelSelections.video.modelDefinitionId)
+        ?? eligible.find(({ model }) => model.remoteModelId === "kling-v4")
+        ?? eligible.find(({ model }) => isSeedance25VideoModel(model.remoteModelId)) ?? eligible[0];
+      if (!compatible) { toast.error("请先在全局设置中启用支持视频编辑的可灵、Seedance 2.5 或万相模型。"); return false; }
+      closeNodeEditor(); setVideoFrameCrop(null); setVideoMatting(null); setVideoSubtitleErase(null);
+      setNodeMarquee(false); setMarqueeNodeKeys(new Set()); selectEdge(null); selectNode(key);
+      document.getElementById(`node-preview-${key}`)?.querySelector("video")?.pause();
+      const fromKey = source.output?.key ?? key;
+      const target = { ...source.target, canvasNodeKey: fromKey };
+      const intent = ++subjectIntentRef.current;
+      const session: VideoSubjectEditSession = {
+        id: crypto.randomUUID(), key, name: source.label, target, mode: action.mode,
+        modelSelection: { providerId: compatible.provider.provider.id, modelDefinitionId: compatible.model.definitionId },
+        close: () => { subjectIntentRef.current++; setVideoSubjectEdit(current => current === session ? null : current); },
+        isSourceCurrent: () => {
+          const live = findFeatureSource(action, key);
+          return activeRef.current && intent === subjectIntentRef.current && !!live && (live.output?.key ?? key) === fromKey && sameMediaReferenceTarget(live.target, target);
+        },
+        confirm: async (subjects, probe, mode, selection) => {
+          const assertCurrent = () => { if (!session.isSourceCurrent()) throw new Error("源视频或主体编辑已变化，请重新打开工具。"); };
+          assertCurrent();
+          const sourceEntry = canvasStore.getState().nodesById[key];
+          if (!sourceEntry) throw new Error("源视频已移除。");
+          const chosen = subjectEditModels(providerCatalog).find(({ provider, model }) => provider.provider.id === selection.providerId && model.definitionId === selection.modelDefinitionId);
+          if (!chosen) throw new Error("所选编辑模型已停用，请重新选择生成模型。");
+          const { provider, model } = chosen;
+          const nodeKey = genNodeKey(), taskId = crypto.randomUUID();
+          const position = featureNodePlacement(sourceEntry, "video");
+          const entries: CanvasNodeEntry[] = [];
+          const sourceKeys = [fromKey];
+          const items: import("../../lib/promptContent").PromptContentItem[] = [];
+          const mediaItem = (assetKey: string, mediaTarget: MediaReferenceTarget, name: string, alias: string, slot: number) => ({
+            kind: "media_reference" as const, mentionId: crypto.randomUUID(), canvasNodeKey: assetKey, target: mediaTarget,
+            displayNameSnapshot: name, aliasSnapshot: alias, slotSnapshot: slot, trailing: false,
+          });
+          items.push(mediaItem(fromKey, target, source.label, "视频1", 0), { kind: "text", text: "中，" });
+          let imageIndex = 0;
+          const records: import("../../lib/videoSubjectEdit").VideoSubjectEditDraft["marks"][number][] = [];
+          const attachImage = async (imageTarget: MediaReferenceTarget, name: string, ratio?: number) => {
+            const local = await prepareCanvasMediaSource(imageTarget);
+            try {
+              const imported = await localBase64AssetClient.importAsset({ localPath: local.path });
+              assertCurrent();
+              const asset: AssetNodeData = { key: assetNodeKey(), assetId: imported.id, providerConnectionId: "", source: "local", kind: "image", name,
+                previewUrl: imported.previewUrl, videoUrl: null, ...(ratio ? { aspectRatio: ratio } : {}),
+                x: position.x, y: position.y - (entries.length + 1) * (ASSET_NODE_HEIGHT + NEW_NODE_GAP) };
+              entries.push({ type: "asset", data: asset }); sourceKeys.push(asset.key);
+              imageIndex++;
+              return { key: asset.key, item: mediaItem(asset.key, assetNodeReferenceTarget(asset), name, "图片" + imageIndex, imageIndex - 1) };
+            } finally { void local.release(); }
+          };
+          for (const [index, subject] of subjects.entries()) {
+            if (index) items.push({ kind: "text", text: "；" });
+            const crop = await attachImage({ kind: "local_file", path: subject.path, mediaType: "image" }, subject.label, subject.width / subject.height);
+            if (mode === "subjectRemove") items.push({ kind: "text", text: "移除" }, crop.item, { kind: "text", text: `（${subject.label}）` });
+            else items.push({ kind: "text", text: "将" }, crop.item, { kind: "text", text: `（${subject.label}）` });
+            let replacementKey: string | undefined;
+            if (mode === "subjectReplace") {
+              if (!subject.replacement) throw new Error("请先为每个标记上传替换主体图。");
+              const replacement = await attachImage(subject.replacement.target, subject.label + "-替换");
+              replacementKey = replacement.key;
+              items.push({ kind: "text", text: "替换为" }, replacement.item);
+            } else if (mode === "subjectModify") {
+              if (!subject.description.trim()) throw new Error("请先为每个标记填写修改描述。");
+              items.push({ kind: "text", text: "修改为：" + subject.description.trim() });
+            }
+            records.push({ id: subject.id, label: subject.label, frameTime: subject.frameTime, rect: subject.rect, cropNodeKey: crop.key,
+              ...(replacementKey ? { replacementNodeKey: replacementKey } : {}) });
+          }
+          if (mode === "subjectRemove") items.push({ kind: "text", text: "，移除后背景自然融合" });
+          assertCurrent();
+          const config = createVideoNodeConfig({ providerId: provider.provider.id, modelDefinitionId: model.definitionId }, providerCatalogLoaded);
+          const capabilities = modelParameterCapabilities(model.operationSchema, "video_generation", model.remoteModelId);
+          const parameterValues = { ...config.parameterValues };
+          for (const capability of capabilities) {
+            if (capability.key === "duration") parameterValues[capability.key] = Math.round(probe.durationSeconds);
+            else if ((capability.key === "ratio" || capability.key === "aspect_ratio") && capability.options.some(option => option.value === "auto" || option.value === "adaptive")) {
+              parameterValues[capability.key] = capability.options.find(option => option.value === "auto" || option.value === "adaptive")!.value;
+            }
+          }
+          const mediaRoles = Object.fromEntries(sourceKeys.map(assetKey => [assetKey, assetKey === fromKey && model.remoteModelId === "kling-v4" ? "base_video" : assetKey === fromKey ? "reference_video" : "reference_image"]));
+          const node: Extract<GenNodeData, { kind: "video" }> = { key: nodeKey, kind: "video", name: source.label + "-" + subjectMode(mode).label, ...position,
+            config: { ...config, parameterValues, mediaRoles, videoMode: "edit", seedanceTaskMode: "edit", generationCount: 1, autoLink: false,
+              ...((model.remoteModelId === "kling-v4" || isWan30VideoModel(model.remoteModelId)) ? { autoVerifyMaterials: false } : {}),
+              subjectEdit: { mode, sourceNodeKey: fromKey, sourceTarget: target, sourceIdentity: probe.sourceIdentity, taskId, marks: records } } };
+          entries.push({ type: "gen", data: node });
+          if (insertSubgraph(entries, sourceKeys.map(assetKey => ({ id: `${assetKey}->${nodeKey}`, fromKey: assetKey, toKey: nodeKey })), { selectNodeKey: nodeKey }) !== "applied") {
+            throw new Error("未能创建主体编辑节点，请重试。");
+          }
+          promptContents.restoreDocument(nodeKey, { schema: "prompt-content", version: 1, items });
+          scheduleCanvasSaveRef.current(); refreshLocalAssets("upload-finished"); session.close();
+          try { await flushCanvasDocument(); } catch (failure) {
+            setNodeStartError(nodeKey, "主体编辑已创建，但保存失败，未提交生成：" + backendErrorMessage(failure)); openNodeEditor(nodeKey); return;
+          }
+          if (mode === "subjectRemove") {
+            const result = await handleStartGeneration(nodeKey, { clientTaskId: taskId });
+            if (result?.errors.length) toast.error(result.errors.join("；"));
+          } else openNodeEditor(nodeKey);
+          const flow = flowInstanceRef.current;
+          if (flow) void flow.setCenter(position.x + 175, position.y + 160, { zoom: Math.min(flow.getZoom(), 1), duration: 200 });
+        },
+      };
+      requestAnimationFrame(() => { if (activeRef.current && subjectIntentRef.current === intent) setVideoSubjectEdit(session); });
+      return true;
+    }
+    if (action.kind === "video-separation") {
       closeNodeEditor();
+      void avSeparation.start(key, action.mode);
+      return true;
+    }
+    if (action.kind === "video-continuation") {
+      if (videoContinuation?.key === key) return true;
+      const eligible = continuationModelCatalog(providerCatalog).flatMap(provider => provider.models.map(model => ({ provider, model })));
+      const preferred = ({ provider, model }: (typeof eligible)[number]) =>
+        (isSeedance25VideoModel(model.remoteModelId) ? 2 : 0) + Number(provider.provider.id === nodeModelSelections.video.providerId &&
+          model.definitionId === nodeModelSelections.video.modelDefinitionId);
+      const compatible = eligible.sort((a, b) => preferred(b) - preferred(a))[0];
+      if (!compatible) {
+        toast.error("请先在全局设置中启用支持视频延长的模型。");
+        return false;
+      }
+      setVideoFrameCrop(null); setVideoMatting(null); setVideoSubtitleErase(null);
+      setTextEditorKey(null);
+      setNodeMarquee(false);
+      setMarqueeNodeKeys(new Set());
+      selectEdge(null);
+      selectNode(key);
+      const flow = flowInstanceRef.current;
+      const bounds = liveCanvasNodeRect(entry);
+      if (flow) {
+        const viewport = canvasViewportRef.current;
+        const zoom = Math.max(MIN_ZOOM / 100, Math.min(flow.getZoom(),
+          ((viewport?.clientWidth ?? window.innerWidth) - 32) / bounds.width,
+          ((viewport?.clientHeight ?? window.innerHeight) - 160) / bounds.height));
+        void flow.setCenter(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, { zoom, duration: 200 });
+      }
+      const fromKey = source.output?.key ?? key;
+      const target = { ...source.target, canvasNodeKey: fromKey };
+      const session: VideoContinuationSession = {
+        key, target,
+        close: () => setVideoContinuation(current => current === session ? null : current),
+        confirm: (range, probe) => {
+          const live = findFeatureSource(action, key);
+          const sourceEntry = canvasStore.getState().nodesById[key];
+          if (!activeRef.current || !live || !sourceEntry || (live.output?.key ?? key) !== fromKey ||
+            !sameMediaReferenceTarget(live.target, target) || !continuationRangeValid(range, probe.durationSeconds)) {
+            throw new Error(CONTINUATION_SOURCE_CHANGED);
+          }
+          const { provider, model } = compatible;
+          const nodeKey = genNodeKey();
+          const edgeId = `${fromKey}->${nodeKey}`;
+          const config = createVideoNodeConfig({ providerId: provider.provider.id, modelDefinitionId: model.definitionId }, providerCatalogLoaded);
+          const capabilities = modelParameterCapabilities(model.operationSchema, "video_generation", model.remoteModelId);
+          const parameterValues = { ...config.parameterValues };
+          for (const capability of capabilities) {
+            if (capability.key === "resolution") {
+              const preferred = capability.options.find(option => String(option.value).toLowerCase() === "720p");
+              if (preferred) parameterValues[capability.key] = preferred.value;
+            } else if (capability.key === "duration" &&
+              (capability.options.some(option => Number(option.value) === 5) ||
+                (!capability.options.length && (capability.minimum ?? 0) <= 5 && (capability.maximum ?? 5) >= 5))) {
+              parameterValues[capability.key] = capability.options.find(option => Number(option.value) === 5)?.value ?? 5;
+            } else if (capability.key === "ratio" && capability.options.some(option => option.value === "adaptive")) {
+              parameterValues[capability.key] = "adaptive";
+            }
+          }
+          const continuation: VideoContinuationDraft = { ...range, id: crypto.randomUUID(), sourceNodeKey: fromKey, edgeId,
+            target, sourceName: live.label, sourceIdentity: probe.sourceIdentity, sourceDuration: probe.durationSeconds };
+          const node: Extract<GenNodeData, { kind: "video" }> = { key: nodeKey, kind: "video", name: `续写 ${live.label}`,
+            ...featureNodePlacement(sourceEntry, "video"), measured: { width: 350, height: 350 },
+            config: { ...config, parameterValues, videoMode: "extend", seedanceTaskMode: "extend", generationCount: 1, continuation } };
+          if (insertSubgraph([{ type: "gen", data: node }], [{ id: edgeId, fromKey, toKey: nodeKey }], { selectNodeKey: nodeKey }) !== "applied") {
+            throw new Error("未能创建续写节点，请重试。");
+          }
+          session.close();
+          promptContents.restoreDocument(nodeKey, { schema: "prompt-content", version: 1, items: [] });
+          scheduleCanvasSaveRef.current();
+          openNodeEditor(nodeKey);
+          if (flow) {
+            const zoom = flow.getZoom();
+            void flow.setCenter(node.x + 175, node.y + 175 + 64 / zoom, { zoom, duration: 220 });
+          }
+        },
+      };
+      // Let the catalog's focus trap unmount before attaching the node popover.
+      requestAnimationFrame(() => {
+        if (activeRef.current && canvasStore.getState().selectedNodeKey === key) setVideoContinuation(session);
+      });
+      toast.info("请截取续写前置视频");
+      return true;
+    }
+    if (action.kind === "video-retake") {
+      const compatible = providerCatalog.flatMap(provider => provider.provider.enabled && !provider.provider.paused
+        ? provider.models.filter(model => model.operations.includes("video_generation") && isSeedance25VideoModel(model.remoteModelId) &&
+          videoModelCapabilities(provider.provider.adapterId, model.remoteModelId)?.modes.includes("edit")).map(model => ({ provider, model })) : [])
+        .sort((a, b) => Number(b.model.definitionId === nodeModelSelections.video.modelDefinitionId) - Number(a.model.definitionId === nodeModelSelections.video.modelDefinitionId))[0];
+      if (!compatible) { toast.error("请先启用支持视频编辑的 Seedance 2.5 模型。"); return false; }
+      const fromKey = source.output?.key ?? key;
+      const target = { ...source.target, canvasNodeKey: fromKey };
+      void (async () => {
+        const probe = await videoPreparationClient.probe(target);
+        if (probe.durationSeconds < 4) throw new Error("当前仅支持时长不少于 4 秒的视频进行片段重拍");
+        if (!canvasStore.getState().nodesById[key]) return;
+        const { model, provider } = compatible;
+        const config = createVideoNodeConfig({ providerId: provider.provider.id, modelDefinitionId: model.definitionId }, providerCatalogLoaded);
+        const resolution = retakeSourceResolution(probe.width, probe.height,
+          modelParameterCapabilities(model.operationSchema, "video_generation", model.remoteModelId).find(parameter => parameter.key === "resolution"));
+        const node: Extract<GenNodeData, { kind: "video" }> = { key: genNodeKey(), kind: "video", name: `${source.label}-片段重拍`,
+          ...featureNodePlacement(entry, "video"), measured: { width: 622, height: Math.max(240, Math.min(622, 622 * probe.height / probe.width)) },
+          config: { ...config, parameterValues: { ...config.parameterValues, ...(resolution != null ? { resolution } : {}) }, videoMode: "edit", seedanceTaskMode: "edit", generationCount: 1,
+            retake: { sourceNodeKey: fromKey, target, sourceName: source.label, sourceDuration: probe.durationSeconds, sourceIdentity: probe.sourceIdentity,
+              width: probe.width, height: probe.height, ranges: [] } } };
+        if (insertSubgraph([{ type: "gen", data: node }], [{ id: fromKey + "->" + node.key, fromKey, toKey: node.key }], { selectNodeKey: node.key }) !== "applied") return;
+        promptContents.restoreDocument(node.key, { schema: "prompt-content", version: 1, items: [] });
+        scheduleCanvasSaveRef.current(); openNodeEditor(node.key);
+      })().catch(failure => toast.error(backendErrorMessage(failure)));
+      return true;
+    }
+    if (action.kind === "video-hd" || (action.kind === "atlas-tool" && action.mode === "video_upscale")) {
+      closeNodeEditor();
+      setVideoMatting(null); setVideoSubtitleErase(null); setVideoFrameCrop(null);
+      const settings = { ...DEFAULT_VIDEO_UPSCALE };
+      const provider = providerCatalog.find(p => p.provider.enabled && !p.provider.paused && p.provider.adapterId === videoUpscaleAdapter(settings.model));
+      const bounds = liveCanvasNodeRect(entry), nodeKey = genNodeKey();
+      const position = nearestAvailableNodePosition({ x: bounds.x + bounds.width + 120, y: bounds.y, width: 350, height: 350 },
+        Object.values(canvasStore.getState().nodesById).map(liveCanvasNodeRect));
+      const node: Extract<GenNodeData, { kind: "video" }> = { key: nodeKey, kind: "video", name: videoUpscaleName(settings.resolution),
+        ...position, measured: { width: 350, height: 350 }, config: { ...createVideoNodeConfig({ providerId: provider?.provider.id ?? "", modelDefinitionId: "" }, true),
+          upscaleTask: { clientTaskId: crypto.randomUUID(), sourceNodeKey: key, target: source.target, settings } } };
+      const fromKey = source.output?.key ?? key;
+      if (insertSubgraph([{ type: "gen", data: node }], [{ id: fromKey + "->" + nodeKey, fromKey, toKey: nodeKey }], { selectNodeKey: nodeKey }) !== "applied") return false;
+      openNodeEditor(nodeKey);
+      return true;
+    }
+    if (action.kind === "video-depth") {
+      closeNodeEditor();
+      const bounds = liveCanvasNodeRect(entry), nodeKey = genNodeKey();
+      const aspectRatio = source.output?.aspectRatio ?? (entry.type === "asset" ? entry.data.aspectRatio : undefined) ?? bounds.width / bounds.height;
+      const measured = depthNodeDimensions(aspectRatio);
+      const position = nearestAvailableNodePosition({ x: bounds.x + bounds.width + 120, y: bounds.y, ...measured },
+        Object.values(canvasStore.getState().nodesById).map(liveCanvasNodeRect));
+      const selection = { providerId: "", modelDefinitionId: "" };
+      const node: Extract<GenNodeData, { kind: "video" }> = { key: nodeKey, kind: "video", name: "深度动作捕捉-" + source.label,
+        ...position, measured, config: { ...createVideoNodeConfig(selection, true), depthTask: {
+          jobId: crypto.randomUUID(), sourceNodeKey: key, source: source.target, resolution: 480, aspectRatio,
+        } } };
+      const fromKey = source.output?.key ?? key;
+      if (insertSubgraph([{ type: "gen", data: node }], [{ id: fromKey + "->" + nodeKey, fromKey, toKey: nodeKey }], { selectNodeKey: nodeKey }) !== "applied") return false;
+      openNodeEditor(nodeKey);
+      const flow = flowInstanceRef.current;
+      if (flow) void flow.setCenter(position.x + measured.width / 2, position.y + measured.height / 2 + 80,
+        { zoom: Math.min(1.5, Math.max(flow.getZoom(), 1)), duration: 220 });
+      return true;
+    }
+    if (action.kind === "shot-breakdown") {
+      closeNodeEditor();
+      const bounds = liveCanvasNodeRect(entry), nodeKey = `shot-breakdown-${crypto.randomUUID()}`;
+      const position = nearestAvailableNodePosition({ x: bounds.x + bounds.width + 200, y: bounds.y,
+        ...SHOT_BREAKDOWN_SIZE }, Object.values(canvasStore.getState().nodesById).map(liveCanvasNodeRect));
+      const fromKey = source.output?.key ?? key;
+      insertSubgraph([{ type: "shotBreakdown", data: { key: nodeKey, kind: "shot_breakdown", name: "逐帧拉片",
+        ...position, dimensions: BREAKDOWN_DIMENSIONS.map(d => d.key) } }],
+      [{ id: fromKey + "->" + nodeKey, fromKey, toKey: nodeKey }], { selectNodeKey: nodeKey });
+      const flow = flowInstanceRef.current;
+      if (flow) void flow.setCenter(position.x + 160, position.y + 195, { zoom: Math.max(.8, flow.getZoom()), duration: 220 });
+      return true;
+    }
+    if (action.kind === "video-matting") {
+      if (videoMatting?.key === key && sameMediaReferenceTarget(videoMatting.target, source.target)) return true;
+      closeNodeEditor();
+      setVideoFrameCrop(null);
+      setVideoSubtitleErase(null);
+      setNodeMarquee(false);
+      setMarqueeNodeKeys(new Set());
+      selectEdge(null);
+      selectNode(key);
+      const bounds = liveCanvasNodeRect(entry), flow = flowInstanceRef.current;
+      const viewport = canvasViewportRef.current;
+      if (flow && viewport) {
+        const zoom = Math.max(MIN_ZOOM / 100, Math.min(MAX_ZOOM / 100,
+          Math.min(622, viewport.clientWidth - 48) / bounds.width, (viewport.clientHeight - 180) / bounds.height));
+        void flow.setCenter(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2 + 28 / zoom, { zoom, duration: 220 });
+      }
+      const player = viewport?.querySelector<HTMLVideoElement>(`.react-flow__node[data-id="${CSS.escape(key)}"] video`);
+      player?.pause();
+      if (player?.readyState) player.currentTime = 0;
+      const session: VideoMattingSession = {
+        key, target: source.target, providers: providerCatalog,
+        onClose: () => setVideoMatting(current => current === session ? null : current),
+        onSettings: trigger => {
+          setMattingSettingsTrigger(trigger);
+          setSettingsOpen(true);
+        },
+        onSubmit: async providerId => {
+          const live = findFeatureSource(action, key);
+          const state = canvasStore.getState();
+          const sourceEntry = state.nodesById[key];
+          if (!activeRef.current || state.selectedNodeKey !== key || !live || !sourceEntry ||
+              !sameMediaReferenceTarget(live.target, source.target)) {
+            throw new Error("来源视频已变化，请重新选择。");
+          }
+          const { x, y, width, height } = liveCanvasNodeRect(sourceEntry);
+          const previewSize = { width, height };
+          const position = nearestAvailableNodePosition({ x: x + width + NEW_NODE_GAP, y, ...previewSize },
+            Object.values(state.nodesById).map(liveCanvasNodeRect));
+          const node: Extract<GenNodeData, { kind: "video" }> = {
+            key: genNodeKey(), kind: "video", name: live.label + "-智能抠像", ...position, measured: previewSize,
+            config: { ...createVideoNodeConfig({ providerId, modelDefinitionId: "" }, true), mattingTask: {
+              clientTaskId: crypto.randomUUID(), sourceNodeKey: key, target: source.target, format: "WEBM", previewSize,
+            } },
+          };
+          const fromKey = live.output?.key ?? key;
+          if (insertSubgraph([{ type: "gen", data: node }], [{ id: fromKey + "->" + node.key, fromKey, toKey: node.key }]) !== "applied") {
+            throw new Error("未能创建智能抠像结果节点，请重试。");
+          }
+          revealClippedNode(node.key, key);
+          try { await submitSavedCanvasVideoToolNode(node); }
+          catch (failure) { toast.error("智能抠像任务未提交", { description: backendErrorMessage(failure) }); }
+        },
+      };
+      setVideoMatting(session);
+      return true;
+    }
+    if (action.kind === "video-subtitle-erase") {
+      setVideoMatting(null);
+      closeNodeEditor();
+      setVideoFrameCrop(null);
+      const bounds = liveCanvasNodeRect(entry), flow = flowInstanceRef.current;
+      const viewport = canvasViewportRef.current;
+      const width = Math.min(622, Math.max(180, (viewport?.clientWidth ?? window.innerWidth) - 48));
+      const height = Math.max(180, (viewport?.clientHeight ?? window.innerHeight) - 210);
+      const editZoom = Math.max(MIN_ZOOM / 100, Math.min(width / bounds.width, height / bounds.height));
+      if (flow) void flow.setCenter(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2 + 36 / editZoom,
+        { zoom: editZoom, duration: 220 });
+      const session: VideoSubtitleEraseSession = {
+        key, target: source.target, mode: action.mode, providers: providerCatalog,
+        onClose: () => setVideoSubtitleErase(current => current === session ? null : current),
+        onSettings: () => setSettingsOpen(true),
+        onSubmit: async (providerId, locations) => {
+          const live = findFeatureSource(action, key);
+          const sourceEntry = canvasStore.getState().nodesById[key];
+          if (!live || !sourceEntry || !sameMediaReferenceTarget(live.target, source.target)) throw new Error("来源视频已变化，请重新选择。");
+          const selection = { providerId, modelDefinitionId: "" };
+          const node: Extract<GenNodeData, { kind: "video" }> = {
+            key: genNodeKey(), kind: "video", name: "视频一键去字幕-" + live.label, ...featureNodePlacement(sourceEntry, "video"),
+            config: { ...createVideoNodeConfig(selection, true), subtitleEraseTask: {
+              clientTaskId: crypto.randomUUID(), sourceNodeKey: key, target: source.target,
+              mode: action.mode, locations: action.mode === "region" ? locations : [],
+            } },
+          };
+          const fromKey = live.output?.key ?? key;
+          if (insertSubgraph([{ type: "gen", data: node }], [{ id: fromKey + "->" + node.key, fromKey, toKey: node.key }]) !== "applied") {
+            throw new Error("未能创建去字幕结果节点，请重试。");
+          }
+          // The result node owns continuation, including uncertain local receipts.
+          try { await submitSavedCanvasVideoToolNode(node); }
+          catch (failure) { toast.error("去字幕任务未提交", { description: backendErrorMessage(failure) }); }
+          selectNode(node.key);
+        },
+      };
+      setVideoSubtitleErase(session);
+      return true;
+    }
+    if (action.kind === "video-crop") {
+      if (videoFrameCrop?.key === key) return true;
+      setVideoMatting(null);
+      setVideoSubtitleErase(null);
+      const bounds = liveCanvasNodeRect(entry);
+      const flow = flowInstanceRef.current;
+      const previousViewport = flow?.getViewport();
+      const fitCropSource = (width: number, height: number) => {
+        const viewport = canvasViewportRef.current;
+        const current = canvasStore.getState().nodesById[key];
+        if (!activeRef.current || !flow || !viewport || !current) return;
+        const zoom = Math.max(MIN_ZOOM / 100, Math.min(MAX_ZOOM / 100,
+          Math.max(previousViewport?.zoom ?? 1, 350 / Math.min(width, height)),
+          (viewport.clientWidth - 48) / width, (viewport.clientHeight - 164) / height));
+        void flow.setCenter(current.data.x + width / 2, current.data.y + height / 2, { zoom, duration: 200 });
+      };
+      fitCropSource(bounds.width, bounds.height);
+      closeNodeEditor();
+      selectNode(key);
       const target = { ...source.target, canvasNodeKey: key };
+      const base = source.label.replace(/\.(?:mp4|mov|webm|mkv|avi|m4v|mpeg|mpg|ts|m2ts|wmv|flv|3gp)$/i, "").trim();
       const session: VideoFrameCropSession = {
-        key, target, name: source.label,
+        key, target, name: (Array.from(base).slice(0, 64).join("") || "视频") + "_裁剪",
+        onFrameResize: fitCropSource,
+        isSourceCurrent: () => {
+          if (!activeRef.current) return false;
+          const current = findFeatureSource(action, key);
+          return current != null && sameMediaReferenceTarget(current.target, source.target);
+        },
         onClose: () => setVideoFrameCrop(current => current === session ? null : current),
         onResult: (output, job) => {
-          const current = getFeatureSources(action).find(candidate => candidate.key === key);
-          if (current && sameMediaReferenceTarget(current.target, source.target)) usePreparedVideoOutput(output, job);
+          const outputKey = usePreparedVideoOutput(output, job);
           session.onClose();
+          const state = canvasStore.getState();
+          const resultEntry = state.nodesById[outputKey];
+          const sourceEntry = state.nodesById[key];
+          const viewport = canvasViewportRef.current;
+          if (!flow || !previousViewport || !resultEntry || !sourceEntry || !viewport) return;
+          const resultBounds = liveCanvasNodeRect(resultEntry);
+          const resultX = previousViewport.x + (resultBounds.x + resultBounds.width / 2) * previousViewport.zoom;
+          const resultY = previousViewport.y + (resultBounds.y + resultBounds.height / 2) * previousViewport.zoom;
+          if (resultX > 24 && resultX < viewport.clientWidth - 24 && resultY > 48 && resultY < viewport.clientHeight - 72) {
+            void flow.setViewport(previousViewport, { duration: 200 });
+            return;
+          }
+          const sourceBounds = liveCanvasNodeRect(sourceEntry);
+          const x = Math.min(sourceBounds.x, resultBounds.x);
+          const y = Math.min(sourceBounds.y, resultBounds.y);
+          const right = Math.max(sourceBounds.x + sourceBounds.width, resultBounds.x + resultBounds.width);
+          const bottom = Math.max(sourceBounds.y + sourceBounds.height, resultBounds.y + resultBounds.height);
+          void flow.fitBounds({ x, y, width: right - x, height: bottom - y }, { padding: .15, duration: 200 });
         },
       };
       setVideoFrameCrop(session);
       return true;
     }
-    if (action.kind === "video-preparation") {
-      setVideoPreparation({ target: { ...source.target, canvasNodeKey: key }, name: source.label,
-        initialOperation: action.mode, ...(action.tool ? { tool: action.tool } : {}) });
+    if (action.kind === "video-segment-trim") {
+      if (videoSegmentTrim?.key === key) return true;
+      setVideoFrameCrop(null);
+      setVideoMatting(null);
+      setVideoSubtitleErase(null);
+      closeNodeEditor();
+      setNodeMarquee(false);
+      setMarqueeNodeKeys(new Set());
+      selectEdge(null);
+      selectNode(key);
+      const bounds = liveCanvasNodeRect(entry);
+      const flow = flowInstanceRef.current;
+      const viewport = canvasViewportRef.current;
+      if (flow && viewport) {
+        const zoom = Math.max(MIN_ZOOM / 100, Math.min(MAX_ZOOM / 100,
+          Math.max(flow.getZoom(), 350 / bounds.height),
+          (viewport.clientWidth - (viewport.clientWidth > 760 ? 370 : 254)) / bounds.width,
+          (viewport.clientHeight - 246) / bounds.height));
+        void flow.setCenter(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, { zoom, duration: 200 });
+      }
+      const target = { ...source.target, canvasNodeKey: key };
+      const session: VideoSegmentTrimSession = {
+        key, target,
+        getNode: () => canvasViewportRef.current?.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(key)}"]`) ?? null,
+        isSourceCurrent: () => {
+          if (!activeRef.current || canvasStore.getState().selectedNodeKey !== key) return false;
+          const live = findFeatureSource(action, key);
+          return live != null && sameMediaReferenceTarget(live.target, source.target) &&
+            live.output?.finalPath === source.output?.finalPath;
+        },
+        close: () => setVideoSegmentTrim(current => current === session ? null : current),
+        deliver: (output, job) => {
+          const state = canvasStore.getState();
+          const sourceEntry = state.nodesById[key];
+          if (!sourceEntry) throw new Error("来源视频已移除，剪辑结果未加入画布。");
+          const sourceBounds = liveCanvasNodeRect(sourceEntry);
+          const resultKey = outputNodeKey();
+          const data: OutputNodeData = {
+            key: resultKey, resultKey: null, sourceNodeId: key, taskId: job.jobId,
+            origin: "video_preparation", standalone: true, mediaType: "video",
+            name: job.name, finalPath: output.path, previewSrc: null,
+            ...(output.width && output.height ? { aspectRatio: output.width / output.height } : {}),
+            x: sourceBounds.x + sourceBounds.width + 120, y: sourceBounds.y,
+          };
+          const size = outputNodeDimensions(data);
+          const position = nearestAvailableNodePosition({ ...data, ...size },
+            Object.values(state.nodesById).map(liveCanvasNodeRect));
+          if (insertSubgraph([{ type: "output", data: { ...data, ...position } }],
+            [{ id: `${key}->${resultKey}`, fromKey: key, toKey: resultKey }], { selectNodeKey: resultKey }) !== "applied") {
+            throw new Error("剪辑已保存，未能将结果加入画布。");
+          }
+          scheduleCanvasSaveRef.current();
+          if (flow) {
+            const x = Math.min(sourceBounds.x, position.x);
+            const y = Math.min(sourceBounds.y, position.y);
+            const right = Math.max(sourceBounds.x + sourceBounds.width, position.x + size.width);
+            const bottom = Math.max(sourceBounds.y + sourceBounds.height, position.y + size.height);
+            void flow.fitBounds({ x, y, width: right - x, height: bottom - y }, { padding: .15, duration: 200 });
+          }
+          toast.success("已创建剪辑节点");
+        },
+      };
+      setVideoSegmentTrim(session);
       return true;
     }
     if (action.kind === "atlas-tool") {
@@ -10850,59 +13096,141 @@ export function WorkspaceApp({
       return true;
     }
     const fromKey = source.output?.key ?? key;
-    if (action.kind === "image-hd" || action.kind === "image-preset" || action.kind === "image-camera") {
-      const chosen = resolveGenerationSelection("image", nodeModelSelections.image, providerCatalog);
-      const eligible = chosen?.model.operations.includes("image_to_image") ? chosen : providerCatalog.flatMap(provider =>
-        provider.provider.enabled ? provider.models.filter(model => isImageGenerationModel(model) &&
+    if (action.kind === "image-local" && action.mode === "elements") {
+      closeNodeEditor();
+      setNodeMarquee(false); setMarqueeNodeKeys(new Set()); selectEdge(null); selectNode(key);
+      const bounds = liveCanvasNodeRect(entry), flow = flowInstanceRef.current;
+      const viewport = canvasViewportRef.current?.getBoundingClientRect();
+      if (flow && viewport) {
+        const zoom = flow.getZoom();
+        const start = flow.flowToScreenPosition(bounds);
+        if (start.y < viewport.top + 100 || start.y + bounds.height * zoom > viewport.bottom - 155 ||
+            start.x < viewport.left + 16 || start.x + bounds.width * zoom > viewport.right - 16) {
+          const fit = Math.max(MIN_ZOOM / 100, Math.min(zoom, (viewport.width - 40) / bounds.width, (viewport.height - 260) / bounds.height));
+          void flow.setCenter(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2 + 32 / fit, { zoom: fit, duration: 200 });
+        }
+      }
+      setFeatureMedia({ action, nodeKey: key, label, source: source.output ?? { key, name: source.label, target: source.target } });
+      return true;
+    }
+    if (action.kind === "image-camera" || action.kind === "image-relight" || action.kind === "image-emotion") {
+      closeNodeEditor();
+      setNodeMarquee(false);
+      setMarqueeNodeKeys(new Set());
+      selectEdge(null);
+      if (action.kind === "image-relight" || action.kind === "image-emotion") selectNode(key);
+      const flow = flowInstanceRef.current;
+      const viewport = canvasViewportRef.current?.getBoundingClientRect();
+      if (flow && viewport) {
+        const bounds = liveCanvasNodeRect(entry);
+        const zoom = flow.getZoom();
+        const top = action.kind === "image-emotion" ? 68 : 56;
+        const reserve = action.kind === "image-emotion" ? Math.min(402, viewport.height * .57) : action.kind === "image-relight" ? 480 : 466;
+        const bottom = Math.max(top + 96, viewport.height - reserve);
+        const origin = flow.flowToScreenPosition({ x: bounds.x, y: bounds.y });
+        if (origin.y < viewport.top + top || origin.y + bounds.height * zoom > viewport.top + bottom ||
+          origin.x < viewport.left + 12 || origin.x + bounds.width * zoom > viewport.right - 12 ||
+          (action.kind === "image-emotion" && Math.abs(origin.x + bounds.width * zoom / 2 - viewport.left - viewport.width / 2) > 48)) {
+          const fit = Math.max(MIN_ZOOM / 100, Math.min(zoom, (bottom - top) / bounds.height, (viewport.width - 32) / bounds.width));
+          void flow.setCenter(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2 + (viewport.height - top - bottom) / (2 * fit),
+            { zoom: fit, duration: 200 });
+        }
+      }
+      setFeatureMedia({ action, nodeKey: key, label, source: source.output ?? { key, name: source.label, target: source.target } });
+      return true;
+    }
+    if (action.kind === "image-hd") return createImageUpscaleNode(entry, fromKey, label);
+    if (action.kind === "image-preset") {
+      const portrait = action.scene === "portrait_texture_adjustment";
+      const preferred = entry.type === "gen" && entry.data.kind === "image" ? entry.data.config.modelSelection : nodeModelSelections.image;
+      const portraitEdit = portrait ? resolvePortraitEdit(providerCatalog, preferred, "2K", 16 / 9, 1, true) : undefined;
+      const chosen = resolveGenerationSelection("image", preferred, providerCatalog);
+      const eligible = portraitEdit ? { provider: portraitEdit.provider, model: portraitEdit.model }
+        : chosen?.model.operations.includes("image_to_image") ? { provider: chosen.provider.provider, model: chosen.model }
+        : providerCatalog.flatMap(({ provider, models }) => provider.enabled && !provider.paused ? models.filter(model => isImageGenerationModel(model) &&
           model.operations.includes("image_to_image")).map(model => ({ provider, model })) : [])[0];
-      if (action.kind !== "image-hd" && !eligible) {
+      if (!eligible && !portrait) {
         toast.error("请先启用支持参考图编辑的模型。");
         return false;
       }
-      const selection = eligible ? { providerId: eligible.provider.provider.id, modelDefinitionId: eligible.model.definitionId } : nodeModelSelections.image;
+      const selection = eligible ? { providerId: eligible.provider.id, modelDefinitionId: eligible.model.definitionId } : nodeModelSelections.image;
       const config = createImageNodeConfig(selection, providerCatalogLoaded);
-      const preset = action.kind === "image-preset" ? canvasImagePreset(action.scene) : null;
-      if (action.kind === "image-preset" && !preset) return false;
-      const configured = preset && eligible ? selectCanvasImagePreset(preset,
-        modelParameterCapabilities(eligible.model.operationSchema, "image_to_image", eligible.model.remoteModelId),
-        config.parameterValues, selection.providerId + "::" + selection.modelDefinitionId) : null;
+      const preset = canvasImagePreset(action.scene);
+      if (!preset) return false;
+      const configured = selectCanvasImagePreset(preset,
+        eligible ? modelParameterCapabilities(eligible.model.operationSchema, "image_to_image", eligible.model.remoteModelId) : [],
+        config.parameterValues, selection.providerId + "::" + selection.modelDefinitionId);
+      const sourceBounds = liveCanvasNodeRect(entry);
+      const position = action.scene === "720_panoramic" || portrait ? nearestAvailableNodePosition({
+        x: sourceBounds.x + sourceBounds.width + (portrait ? PORTRAIT_NODE_GAP : 372), y: sourceBounds.y,
+        width: 622, height: 350,
+      }, Object.values(canvasStore.getState().nodesById).map(liveCanvasNodeRect)) : featureNodePlacement(entry, "image");
       const node: GenNodeData = {
-        key: genNodeKey(), kind: "image", name: label, ...featureNodePlacement(entry, "image"),
-        config: { ...config, imageMode: action.kind === "image-hd" ? "upscale" : "image_to_image",
-          ...(configured ? { imagePreset: configured.selection, parameterValues: configured.parameterValues } : {}),
-          ...(action.kind === "image-camera" ? { cameraControl: { ...editableCanvasCameraControl(config.cameraControl), enabled: true } } : {}),
+        key: genNodeKey(), kind: "image", name: portrait ? preset.label : label, ...position,
+        ...(portrait ? { measured: { width: 622, height: 350 } } : {}),
+        config: { ...config, imageMode: "image_to_image",
+          imagePreset: portraitEdit ? { ...configured.selection, appliedParameters: { ...configured.selection.appliedParameters, ...portraitEdit.values } }
+            : configured.selection, parameterValues: { ...configured.parameterValues, ...portraitEdit?.values },
         },
       };
-      return insertSubgraph([{ type: "gen", data: node }], [{ id: fromKey + "->" + node.key, fromKey, toKey: node.key }],
+      const inserted = insertSubgraph([{ type: "gen", data: node }], [{ id: fromKey + "->" + node.key, fromKey, toKey: node.key }],
         { selectNodeKey: node.key }) === "applied";
+      if (inserted) {
+        setNodeMarquee(false);
+        setMarqueeNodeKeys(new Set());
+        selectEdge(null);
+        selectNode(node.key);
+        revealImageAdjustment({ ...position, width: 622, height: 350 }, sourceBounds, 190);
+      }
+      return inserted;
+    }
+    if (action.kind === "video-switch") {
+      const bounds = liveCanvasNodeRect(entry);
+      const position = nearestAvailableNodePosition({
+        x: bounds.x + bounds.width + NEW_NODE_GAP, y: bounds.y, ...VIDEO_SWITCH_SIZE,
+      }, Object.values(canvasStore.getState().nodesById).map(liveCanvasNodeRect));
+      const node = createVideoSwitchNode(position);
+      const inserted = insertSubgraph([{ type: "gen", data: node }], [{
+        id: fromKey + "->" + node.key, fromKey, toKey: node.key,
+      }], { selectNodeKey: node.key }) === "applied";
+      if (inserted) {
+        openNodeEditor(node.key);
+        revealClippedNode(node.key, key);
+      }
+      return inserted;
     }
     if (action.kind === "video-draft") {
       const eligible = providerCatalog.flatMap(provider => provider.provider.enabled
-        ? provider.models.filter(model => model.operations.includes("video_generation") && isSeedance25VideoModel(model.remoteModelId))
+        ? provider.models.filter(model => model.operations.includes("video_generation") &&
+            videoModelCapabilities(provider.provider.adapterId, model.remoteModelId)?.modes.includes(action.mode))
           .map(model => ({ provider, model }))
         : []);
       const inputs = [{ key: fromKey, kind: "video" as const }];
       const compatible = eligible.find(({ model }) => {
+        if (!isSeedance25VideoModel(model.remoteModelId)) return false;
         const capabilities = modelParameterCapabilities(model.operationSchema, "video_generation", model.remoteModelId);
         return resolveSeedanceTask(model.remoteModelId, capabilities, { seedanceTaskMode: action.mode, parameterValues: {} },
           inputs, model.operationSchema).enabled;
-      });
+      }) ?? (action.mark ? undefined : eligible.find(({ model }) => isWan30VideoModel(model.remoteModelId) || isHappyWanVideoModel(model.remoteModelId)));
       if (!compatible) {
-        toast.error("请先启用支持视频编辑或延长的 Seedance 2.5 模型。");
+        toast.error(action.mark ? "请先启用支持标注编辑的 Seedance 2.5 模型。"
+          : "请先启用支持视频编辑或延长的 Seedance 2.5、万相 3.0 或 HappyWan 模型。");
         return false;
       }
       const { model, provider } = compatible;
       const caps = modelParameterCapabilities(model.operationSchema, "video_generation", model.remoteModelId);
       const config = createVideoNodeConfig({ providerId: provider.provider.id, modelDefinitionId: model.definitionId }, providerCatalogLoaded);
+      const taskConfig = isSeedance25VideoModel(model.remoteModelId)
+        ? selectSeedanceTask(model.remoteModelId, caps, config, inputs, action.mode, model.operationSchema) : config;
       const node: GenNodeData = {
         key: genNodeKey(), kind: "video", name: label, ...featureNodePlacement(entry, "video"),
-        config: { ...selectSeedanceTask(model.remoteModelId, caps, config, inputs, action.mode, model.operationSchema), videoMode: action.mode },
+        config: { ...taskConfig, videoMode: action.mode },
       };
       if (insertSubgraph([{ type: "gen", data: node }], [{ id: fromKey + "->" + node.key, fromKey, toKey: node.key }],
         { selectNodeKey: node.key }) !== "applied") return false;
       promptContents.restoreDocument(node.key, { schema: "prompt-content", version: 1, items: [{ kind: "text", text: action.prompt }] });
       scheduleCanvasSaveRef.current();
-      if (action.mark) openVideoLocalEdit(node.key, { key: fromKey });
+      if (action.mark) openVideoLocalEdit(node.key, { key: fromKey }, "replace");
       return true;
     }
     if (entry.type !== "gen" || action.kind === "image-local" || action.kind === "video-opening") {
@@ -10919,38 +13247,74 @@ export function WorkspaceApp({
     };
     const { x, y, width, height } = liveCanvasNodeRect(entry);
     const flow = flowInstanceRef.current;
-    if (flow) void flow.setCenter(x + width / 2, y + height / 2, { zoom: flow.getZoom(), duration: 200 });
+    if (flow && action.mode !== "rotate") {
+      const viewport = canvasViewportRef.current;
+      const fit = viewport ? Math.min(.6, Math.max(.25, (viewport.clientHeight - 240) / height)) : .5;
+      const zoom = action.mode === "crop" ? flow.getZoom() : Math.max(flow.getZoom(), fit);
+      const offsetY = action.mode === "crop" ? 0 : 48 / zoom;
+      void flow.setCenter(x + width / 2, y + height / 2 + offsetY, { zoom, duration: 200 });
+    }
     closeNodeEditor();
     setFeatureRequest(request);
     return true;
   }
 
+  subtitleEraseLaunchRef.current = (key, mode) => { openCanvasFeature({ kind: "video-subtitle-erase", mode }, key, subtitleEraseLabel(mode)); };
+  upscaleLaunchRef.current = key => { openCanvasFeature({ kind: "video-hd" }, key, "高清"); };
+  mattingLaunchRef.current = key => { openCanvasFeature({ kind: "video-matting" }, key, "智能抠像"); };
+  frameCropLaunchRef.current = key => { openCanvasFeature({ kind: "video-crop" }, key, "画面裁切"); };
+  segmentTrimLaunchRef.current = key => { openCanvasFeature({ kind: "video-segment-trim" }, key, "片段截取"); };
+  subjectLaunchRef.current = (key, mode) => { openCanvasFeature({ kind: "video-subject", mode }, key, subjectMode(mode).label); };
+  retakeLaunchRef.current = key => { openCanvasFeature({ kind: "video-retake" }, key, "片段重拍"); };
+  continuationLaunchRef.current = key => { openCanvasFeature({ kind: "video-continuation" }, key, "智能续写"); };
+  shotBreakdownLaunchRef.current = key => { openCanvasFeature({ kind: "shot-breakdown" }, key, "逐帧拉片"); };
+  depthLaunchRef.current = key => { openCanvasFeature({ kind: "video-depth" }, key, "深度动作捕捉"); };
+  frameCaptureLaunchRef.current = (key, mode) => { openCanvasFeature({ kind: "frame", mode }, key, "片段截图"); };
+
+  function findCanvasFeatureAsset(asset: AssetItem) {
+    return canvasNodesNow("asset").find(node => node.assetId === asset.id &&
+      node.source === (asset.source ?? "cloud") && (node.source === "local" || node.providerConnectionId === asset.providerConnectionId) && node.kind === asset.kind);
+  }
+
+  function addCanvasFeatureAsset(asset: AssetItem) {
+    const point = viewportCenterBoardCoordinates();
+    return addAssetNode(asset, point.x, point.y);
+  }
+
   function openCanvasFeatureAsset(action: CanvasFeatureAction, asset: AssetItem, label: string) {
     if (!isDesktopRuntime() || asset.kind !== canvasFeatureMediaType(action)) return false;
-    const existing = canvasNodesNow("asset").find(node => node.assetId === asset.id &&
-      node.source === (asset.source ?? "cloud") && (node.source === "local" || node.providerConnectionId === asset.providerConnectionId) && node.kind === asset.kind);
-    if (existing) return openCanvasFeature(action, existing.key, label, asset.videoUrl ?? asset.previewUrl);
-    const point = viewportCenterBoardCoordinates();
-    const node = addAssetNode(asset, point.x, point.y);
+    const existing = findCanvasFeatureAsset(asset);
+    if (existing) return openCanvasFeature(action, existing.key, label, asset.videoUrl ?? asset.previewUrl, "catalog");
+    if (action.kind === "reverse-prompt") {
+      if (action.media === "video") {
+        setVideoReverseSetup({ kind: "library", asset });
+        return true;
+      }
+      if (!resolveImagePromptReverseModel()) return false;
+    }
+    const node = addCanvasFeatureAsset(asset);
     if (!node) {
       toast.error("素材已变化，请重新选择。");
       return false;
     }
-    return openCanvasFeature(action, node.key, label, asset.videoUrl ?? asset.previewUrl);
+    return openCanvasFeature(action, node.key, label, asset.videoUrl ?? asset.previewUrl, "catalog");
   }
 
   async function startAtlasCanvasTool(session: CanvasAtlasToolSession, options: CanvasAtlasToolOptions) {
-    const live = getFeatureSources(session.action).find(source => source.key === session.nodeKey);
+    const live = findFeatureSource(session.action, session.nodeKey);
     const entry = canvasStore.getState().nodesById[session.nodeKey];
     if (!live || !entry || !sameMediaReferenceTarget(live.target, session.target)) throw new Error("来源素材已变化，请重新选择。");
     const kind = session.action.mode === "video_upscale" ? "video" : "image";
     const key = genNodeKey();
     const clientTaskId = crypto.randomUUID();
     const name = session.label;
-    const selection = { providerId: options.providerId, modelDefinitionId: "" };
+    const selection = { providerId: options.providerId, modelDefinitionId: options.modelDefinitionId ?? "" };
+    const background = session.action.mode === "image_background";
+    if (background && !options.modelDefinitionId) throw new Error("请选择支持透明背景的抠图模型。");
     const base = { key, name, ...featureNodePlacement(entry, kind) };
     const node: GenNodeData = kind === "video" ? { ...base, kind, config: createVideoNodeConfig(selection, providerCatalogLoaded) }
-      : { ...base, kind, config: createImageNodeConfig(selection, providerCatalogLoaded) };
+      : { ...base, kind, config: createImageNodeConfig(selection, providerCatalogLoaded),
+        ...(background ? { imageGeneration: { taskIds: [clientTaskId], results: [] } } : {}) };
     const fromKey = live.output?.key ?? entry.data.key;
     if (insertSubgraph([{ type: "gen", data: node }], [{ id: fromKey + "->" + key, fromKey, toKey: key }]) !== "applied") {
       throw new Error("未能创建结果节点，请重试。");
@@ -10958,16 +13322,23 @@ export function WorkspaceApp({
     const generation: StartGenerationCommand = {
       clientTaskId, canvasId, sourceNodeId: key, outputName: name,
       operation: kind === "video" ? "video_generation" : "image_to_image",
-      providerConnectionId: options.providerId, modelDefinitionId: "", generationCount: 1,
+      providerConnectionId: options.providerId, modelDefinitionId: selection.modelDefinitionId, generationCount: 1,
       explicitMedia: [{ target: live.target, role: kind, displayNameSnapshot: live.label }],
-      prompt: options.prompt ? [{ kind: "text", text: options.prompt }] : [],
-      parameters: options.parameters,
+      prompt: background ? [{ kind: "text", text: "Isolate the original foreground subject. Remove the entire background and any supporting scenery or pedestal. Preserve the subject's shape, position, color, details and original framing. Keep everything outside the subject fully transparent. Do not add a new background or a shadow." }]
+        : options.prompt ? [{ kind: "text", text: options.prompt }] : [],
+      parameters: background ? { quality: "high", background: "transparent", output_format: "png", n: 1 } : options.parameters,
     };
     setStartingNodeKeys(current => new Set(current).add(key));
     try {
-      const taskId = await invokeDesktop("start_canvas_feature_generation", v.string(), {
+      if (background) {
+        try { await flushCanvasDocument(); } catch (failure) {
+          removeCanvasNode(key);
+          throw failure;
+        }
+      }
+      const taskId = await (background ? canvasImageClient.start({ mode: "image_to_image", generation }) : invokeDesktop("start_canvas_feature_generation", v.string(), {
         tool: session.action.mode, generation,
-      }).catch(async (failure: unknown) => {
+      })).catch(async (failure: unknown) => {
         const known = await generationClient.get(clientTaskId).catch((lookup: unknown) => {
           if (typeof lookup === "object" && lookup != null && "kind" in lookup && lookup.kind === "not_found") return null;
           setNodeStartError(key, backendErrorMessage(failure));
@@ -10994,33 +13365,23 @@ export function WorkspaceApp({
     }
   }
 
-  async function startOpeningLayerSplit(assetKey: string, providerId: string) {
-    const action = { kind: "atlas-tool", mode: "image_layers" } as const;
-    const source = getFeatureSources(action).find(candidate => candidate.key === assetKey);
-    if (!source) throw new Error("分层源图已变化，请重新选择。");
-    const taskId = await startAtlasCanvasTool({ action, label: "片头图层分离", nodeKey: assetKey, sourceLabel: source.label, target: source.target },
-      { providerId, prompt: "", parameters: {} });
-    if (!taskId) throw new Error("未收到图层任务回执，请在生成历史核对。");
-    return taskId;
-  }
+  const canvasOpeningActionRef = useRef(openCanvasFeature);
+  canvasOpeningActionRef.current = openCanvasFeature;
+  const openCanvasOpening = useCallback((key: string) => {
+    canvasOpeningActionRef.current({ kind: "video-opening" }, key, "创意片头");
+  }, []);
+  const openCanvasElementReplace = useCallback((key: string) => {
+    canvasOpeningActionRef.current(VIDEO_ELEMENT_REPLACE_ACTION, key, "元素替换");
+  }, []);
 
-  function openVideoOpeningDraft({ firstFrameKey, title, motion }: VideoOpeningDraft) {
-    const frame = canvasStore.getState().nodesById[firstFrameKey];
-    if (frame?.type !== "asset" || frame.data.kind !== "image") return;
-    const config = createVideoNodeConfig(nodeModelSelections.video, providerCatalogLoaded);
-    const node: GenNodeData = {
-      key: genNodeKey(), kind: "video", name: title + " · 创意片头", ...featureNodePlacement(frame, "video"),
-      config: { ...config, videoMode: "first_frame", seedanceTaskMode: "first_frame", mediaRoles: { [firstFrameKey]: "first_frame" } },
+  async function startOpeningLayerSplit(imagePath: string, providerId: string, clientTaskId: string) {
+    if (!featureMedia || !canvasStore.getState().nodesById[featureMedia.nodeKey]) throw new Error("来源已变化，请重新打开片头工具。");
+    const generation: StartGenerationCommand = {
+      clientTaskId, canvasId, sourceNodeId: featureMedia.nodeKey, outputName: "片头图层分离",
+      operation: "image_to_image", providerConnectionId: providerId, modelDefinitionId: "", generationCount: 1,
+      prompt: [], explicitMedia: [{ target: { kind: "local_file", path: imagePath, mediaType: "image" }, role: "image", displayNameSnapshot: "片头设计图" }], parameters: {},
     };
-    if (insertSubgraph([{ type: "gen", data: node }],
-      [{ id: firstFrameKey + "->" + node.key, fromKey: firstFrameKey, toKey: node.key }], { selectNodeKey: node.key }) !== "applied") {
-      toast.error("片名已保存为图片，未能创建动效节点。");
-      return;
-    }
-    promptContents.restoreDocument(node.key, { schema: "prompt-content", version: 1, items: [
-      { kind: "text", text: `设计简洁的创意片头。片名为「${title}」，保持参考图中的文字、位置和字形。${motion}` },
-    ] });
-    scheduleCanvasSaveRef.current();
+    return invokeDesktop("start_canvas_feature_generation", v.string(), { tool: "image_layers", generation });
   }
 
   const openVideoPreparation = useCallback(
@@ -11067,6 +13428,26 @@ export function WorkspaceApp({
       }
       const sourceKey = job.source.canvasNodeKey ?? "";
       const key = outputNodeKey();
+      if (job.crop?.pixelAligned && output.kind === "video") {
+        const entry = snapshot.nodesById[sourceKey];
+        const bounds = entry ? liveCanvasNodeRect(entry) : null;
+        const data: OutputNodeData = {
+          key, resultKey: null, sourceNodeId: sourceKey, taskId: job.jobId,
+          origin: "video_preparation", mediaType: "video", frameCrop: true,
+          name: job.name, finalPath: output.path, previewSrc: null,
+          ...(output.width && output.height ? { aspectRatio: output.width / output.height } : {}),
+          x: bounds ? bounds.x + bounds.width + 120 : 80, y: bounds?.y ?? 80,
+        };
+        const position = nearestAvailableNodePosition({ ...data, ...outputNodeDimensions(data) },
+          Object.values(snapshot.nodesById).map(liveCanvasNodeRect));
+        const edges = entry ? [{ id: sourceKey + "->" + key, fromKey: sourceKey, toKey: key }] : [];
+        if (insertSubgraph([{ type: "output", data: { ...data, ...position } }], edges, { selectNodeKey: key }) !== "applied") {
+          throw new Error("裁剪视频已保存，未能将结果加入画布。");
+        }
+        scheduleCanvasSaveRef.current();
+        toast.success("已创建裁剪节点");
+        return key;
+      }
       addOutput((current, nodesById) => {
         const entry = nodesById[sourceKey];
         const source = entry ? liveCanvasNodeRect(entry) : { x: 80, y: 80, width: 320, height: 240 };
@@ -11091,8 +13472,61 @@ export function WorkspaceApp({
       toast.success(`已将「${output.name}」加入画布`);
       return key;
     },
-    [canvasStore, selectNode, addOutput, outputPlacementOptionsFor],
+    [canvasStore, selectNode, addOutput, insertSubgraph, outputPlacementOptionsFor],
   );
+
+  const avSeparation = useAvSeparation({
+    canvasId, active: active && canvasHydrated, providers: providerCatalog,
+    resolveSource: key => findFeatureSource({ kind: "video-separation", mode: "av" }, key),
+    deliver: async job => {
+      const state = canvasStore.getState();
+      const source = state.nodesById[job.sourceNodeKey];
+      if (!source) return;
+      const bounds = liveCanvasNodeRect(source);
+      const occupied = Object.values(state.nodesById).map(liveCanvasNodeRect);
+      const nodes: CanvasNodeEntry[] = [];
+      let x = bounds.x + bounds.width + 120;
+      for (const output of job.outputs) {
+        const key = `av-${job.jobId}-${output.kind}`;
+        const existing = state.nodesById[key];
+        if (existing) { const rect = liveCanvasNodeRect(existing); x = rect.x + rect.width + 120; continue; }
+        const data: OutputNodeData = {
+          key, resultKey: null, taskId: job.jobId, sourceNodeId: job.sourceNodeKey,
+          origin: "av_separation", standalone: false, mediaType: output.kind,
+          name: output.name, finalPath: output.path, previewSrc: null, x, y: bounds.y,
+          ...(output.width && output.height ? { aspectRatio: output.width / output.height } : {}),
+        };
+        const size = outputNodeDimensions(data);
+        const position = nearestAvailableNodePosition({ x, y: bounds.y, ...size }, occupied);
+        nodes.push({ type: "output", data: { ...data, ...position } });
+        occupied.push({ ...position, ...size });
+        x = position.x + size.width + 120;
+      }
+      if (nodes.length) {
+        const last = nodes.at(-1)!.data.key;
+        insertSubgraph(nodes, nodes.map(node => ({ id: job.sourceNodeKey + "->" + node.data.key,
+          fromKey: job.sourceNodeKey, toKey: node.data.key })), { selectNodeKey: last });
+        scheduleCanvasSaveRef.current();
+        const flow = flowInstanceRef.current;
+        if (flow) {
+          const rectangles = [bounds, ...nodes.map(liveCanvasNodeRect)];
+          const left = Math.min(...rectangles.map(r => r.x)), top = Math.min(...rectangles.map(r => r.y));
+          const right = Math.max(...rectangles.map(r => r.x + r.width)), bottom = Math.max(...rectangles.map(r => r.y + r.height));
+          void flow.fitBounds({ x: left, y: top, width: right - left, height: bottom - top }, { padding: .15, duration: 220 });
+        }
+      }
+      // A receipt is acknowledged only after its output nodes have actually been saved.
+      await flushCanvasDocument();
+    },
+  });
+  separationLaunchRef.current = (key, mode) => { openCanvasFeature({ kind: "video-separation", mode }, key, "分离音视频"); };
+  separationProbeRef.current = async key => {
+    const source = findFeatureSource({ kind: "video-separation", mode: "av" }, key);
+    return source ? videoPreparationClient.probe(source.target) : null;
+  };
+  const separationContext = useMemo(() => ({ open: launchSeparation, probe: probeSeparation, busyKeys: avSeparation.busyKeys,
+    unknownKeys: avSeparation.unknownKeys, providers: providerCatalog }),
+    [launchSeparation, probeSeparation, avSeparation.busyKeys, avSeparation.unknownKeys, providerCatalog]);
 
   const longVideoJobs = useLongVideoJobs(canvasId);
   useEffect(() => {
@@ -11101,21 +13535,37 @@ export function WorkspaceApp({
       const source = canvasStore.getState().nodesById[job.sourceNodeId];
       if (source?.type !== "videoClip") continue;
       if (source.data.config.agentSubmission?.id === job.id) updateVideoClipConfig(job.sourceNodeId, { agentSubmission: null });
-      const outputs = job.agent ? job.agent.outputs : job.status === "completed" && job.outputPath ? [{ id: job.id, path: job.outputPath, name: job.name }] : [];
+      if (job.agent?.mode === "smart_mix_cut" && clipJobActive(job)) continue;
+      const outputs = job.agent ? job.agent.outputs : job.status === "completed" && job.outputPath && !job.settings.localOnly ? [{ id: job.id, path: job.outputPath, name: job.name }] : [];
       for (const output of outputs) {
-        const entry = canvasStore.getState().nodesById[job.sourceNodeId];
+        const state = canvasStore.getState();
+        const entry = state.nodesById[job.sourceNodeId];
         if (entry?.type !== "videoClip" || entry.data.config.renderDeliveries?.includes(output.id)) continue;
-        if (!canvasNodesOfState(canvasStore.getState(), "output").some(node => node.taskId === output.id && node.finalPath === output.path)) {
+        const delivered = [...(entry.data.config.renderDeliveries ?? []), output.id];
+        if (!canvasNodesOfState(state, "output").some(node => node.taskId === output.id && node.finalPath === output.path)) {
+          if ("mixSegments" in output && output.mixSegments.length > 0) {
+            const preferred = clipMixCanvasBounds(liveCanvasNodeRect(entry), output);
+            const position = nearestAvailableNodePosition(preferred, [
+              ...Object.values(state.nodesById).map(liveCanvasNodeRect),
+              ...Object.values(state.groups).flatMap(group => group.frame ? [group.frame] : []),
+            ]);
+            const { nodes, edges, group } = clipMixCanvas(state.nodesById, entry.data, job, output, { ...preferred, ...position });
+            const root = { ...entry, data: { ...entry.data, config: { ...entry.data.config, renderDeliveries: delivered } } };
+            if (insertSubgraph([root, ...nodes], edges, { groups: { [group.id]: group }, replaceNodes: [entry] }) === "applied") {
+              scheduleCanvasSaveRef.current();
+            }
+            continue;
+          }
           addOutput((current, nodesById) => ({
             key: outputNodeKey(), resultKey: null, taskId: output.id, sourceNodeId: job.sourceNodeId,
             origin: "composition", mediaType: "video", finalPath: output.path, previewSrc: null, name: output.name,
             ...nextOutputSlot({ x: entry.data.x, y: entry.data.y, measured: { width: entry.data.measured?.width ?? 566, height: 350 } }, current, outputPlacementOptionsFor(nodesById, job.sourceNodeId)),
           }));
         }
-        updateVideoClipConfig(job.sourceNodeId, { renderDeliveries: [...(entry.data.config.renderDeliveries ?? []), output.id] });
+        updateVideoClipConfig(job.sourceNodeId, { renderDeliveries: delivered });
       }
     }
-  }, [canvasHydrated, clipRenderJobs.data, canvasStore, addOutput, outputPlacementOptionsFor, updateVideoClipConfig]);
+  }, [canvasHydrated, clipRenderJobs.data, canvasStore, addOutput, insertSubgraph, outputPlacementOptionsFor, updateVideoClipConfig]);
   /*
    * 别的画布上可能还有长视频在跑。
    *
@@ -11159,9 +13609,11 @@ export function WorkspaceApp({
       const taskId = shot.attempts.at(-1);
       return shot.finalPath && taskId && shot.resultIndex != null ? [{
         taskId, resultKey: `${taskId}#${shot.resultIndex}`, finalPath: shot.finalPath,
-        name: `${job.title} · 镜头 ${index + 1} · ${shot.title}`, origin: "generation" as const, aspectRatio: 16 / 9,
+        name: `${job.title} · 镜头 ${index + 1} · ${shot.title}`, origin: "generation" as const,
+        aspectRatio: job.output ? job.output.width / job.output.height : 16 / 9,
       }] : [];
     }) : [];
+    const segmentGroupId = `long-video-segments:${job.id}`;
     const keys: string[] = [];
     let added = 0;
     for (const artifact of artifacts) {
@@ -11175,21 +13627,28 @@ export function WorkspaceApp({
         continue;
       }
       const key = outputNodeKey();
+      const parentId = kind === "segments" && canvasStore.getState().groups[segmentGroupId]
+        ? segmentGroupId : undefined;
       addOutput((current, nodesById) => {
         const source = nodesById[job.sourceNodeId]?.data;
         return {
           key, ...artifact, sourceNodeId: job.sourceNodeId, mediaType: "video", previewSrc: null,
           standalone: standalone || kind === "segments",
+          ...(parentId ? { parentId } : {}),
           ...nextOutputSlot({ x: source?.x ?? 80, y: source?.y ?? 80, measured: { width: 622, height: 350 } }, current, outputPlacementOptionsFor(nodesById, job.sourceNodeId)),
         };
       });
       keys.push(key);
       added += 1;
     }
-    if (kind === "segments" && keys.length > 1) {
-      const groupId = `long-video-segments:${job.id}`;
-      groupNodes(keys, groupId);
-      canvasStore.getState().updateGroup(groupId, { name: `${job.title} · 成功片段` });
+    if (kind === "segments" && keys.length > 0) {
+      if (keys.length > 1 && groupNodes(keys, segmentGroupId) === "applied") {
+        canvasStore.getState().updateGroup(segmentGroupId, { name: "超长视频片段组" });
+      }
+      const state = canvasStore.getState();
+      const nodes = keys.flatMap(key => state.nodesById[key] ? [state.nodesById[key].data] : []);
+      const bounds = nodes.length ? assetGroupBounds(nodes) : undefined;
+      if (bounds) void flowInstanceRef.current?.fitBounds(bounds, { padding: .18, duration: 200 });
     }
     return { added, total: artifacts.length };
   }, [canvasId, canvasStore, addOutput, outputPlacementOptionsFor, groupNodes, patchNode]);
@@ -11216,7 +13675,7 @@ export function WorkspaceApp({
         if (job.canvasId !== canvasId) return;
         const placed = putLongVideoResults(job, kind, true);
         // 没有产物可放回时不要报成功：那会让用户以为片段已经放上画布。
-        if (placed.added > 0) toast.success(kind === "segments" ? `已放回 ${placed.added} 个成功片段` : "成片已放回画布");
+        if (placed.added > 0) toast.success(kind === "segments" ? "已展开成功片段，可在画布继续编辑" : "成片已放回画布");
         else if (placed.total > 0) toast.info("这些产物已经在画布上了");
         else toast.info(kind === "segments" ? "还没有已保存的片段可以放回画布" : "还没有成片可以放回画布");
       }).catch((error: unknown) => toast.error("读取长视频产物失败", { description: backendErrorMessage(error) }));
@@ -11240,17 +13699,307 @@ export function WorkspaceApp({
     },
     [canvasStore, selectEdge, selectNode],
   );
+  const selectStoryboardPreset = useCallback((key: string, scene: string) => {
+    const preset = canvasStoryboardPreset(scene);
+    const state = canvasStore.getState();
+    const source = state.nodesById[key];
+    if (!preset || source?.type !== "gen" || source.data.kind !== "image") return;
+    const result = latestGenerationPreviewFor(canvasReadModelOfState(state), key);
+    const configure = (config: ImageNodeConfig): ImageNodeConfig => {
+      const { providerId, modelDefinitionId } = config.modelSelection;
+      const selected = selectCanvasImagePreset(preset, [], config.parameterValues,
+        `${providerId}:${modelDefinitionId}`, config.imagePreset);
+      return { ...config, imagePreset: selected.selection, parameterValues: selected.parameterValues, imageMode: "auto", panoramaEnabled: false };
+    };
+    if (!result) {
+      patchNode("gen", key, node => node.kind === "image" ? { ...node, name: preset.label, config: configure(node.config) } : node);
+      setNodeStartError(key, null);
+      return;
+    }
+    if (!outputNodeReferenceTarget(result)) {
+      toast.info("原图保存完成后即可用作分镜参考。");
+      return;
+    }
+    const current = resolveGenerationSelection("image", source.data.config.modelSelection, providerCatalog);
+    const compatible = current?.model.operations.includes("image_to_image") ? current
+      : providerCatalog.filter(entry => entry.provider.enabled).flatMap(provider => provider.models
+        .filter(model => model.operations.includes("image_to_image")).map(model => ({ provider, model })))[0];
+    const selection = compatible
+      ? { providerId: compatible.provider.provider.id, modelDefinitionId: compatible.model.definitionId }
+      : source.data.config.modelSelection;
+    const node: GenNodeData = {
+      key: genNodeKey(),
+      kind: "image",
+      name: preset.label,
+      ...featureNodePlacement(source, "image"),
+      config: configure(createImageNodeConfig(selection, providerCatalogLoaded)),
+    };
+    const fromKey = result.key;
+    if (insertSubgraph([{ type: "gen", data: node }], [{ id: `${fromKey}->${node.key}`, fromKey, toKey: node.key }]) === "applied") {
+      openNodeEditor(node.key);
+    }
+  }, [canvasStore, featureNodePlacement, insertSubgraph, openNodeEditor, patchNode, providerCatalog, providerCatalogLoaded, setNodeStartError]);
+  const videoPresetLoads = useRef(new Set<string>());
+  const imageTryLoads = useRef(new Set<string>());
+  const handleImageTryAction = useCallback<GenNodeCardProps["onImageTryAction"]>(async (key, mode) => {
+    const original = canvasStore.getState().nodesById[key];
+    if (original?.type !== "gen" || original.data.kind !== "image" ||
+      original.data.config.imageMode === "upscale" || imageTryLoads.current.has(key)) return;
+    const upscale = mode === "upscale";
+    imageTryLoads.current.add(key);
+    setNodeStartError(key, null);
+    try {
+      const sampleRatio = 368 / 537;
+      let record;
+      if (upscale) {
+        const signal = AbortSignal.timeout(30_000);
+        const response = await fetch(imageUpscaleSample, { signal });
+        if (!response.ok) throw new Error("无法读取图片高清示例。");
+        const [sample] = await importCanvasMediaCaptures([
+          { kind: "image", name: "图片高清示例", aspectRatio: sampleRatio, blob: await response.blob() },
+        ], signal);
+        record = sample?.record;
+      } else {
+        const [path] = await pickLocalMediaFiles(["image"], { multiple: false, title: "选择图生图参考图片" });
+        if (!path) return;
+        if (!activeRef.current || !canvasStore.getState().nodesById[key]) return;
+        record = await localBase64AssetClient.importAsset({ localPath: path });
+      }
+      if (record?.mediaType !== "image") throw new Error("请选择可读取的图片素材。");
+      refreshLocalAssets("upload-finished");
+      const live = canvasStore.getState();
+      const entry = live.nodesById[key];
+      if (!activeRef.current || !entry) return;
+      if (entry.type !== "gen" || entry.data.kind !== "image" || entry.data.config !== original.data.config ||
+        entry.data.imageGeneration || latestGenerationPreviewFor(canvasReadModelOfState(live), key) ||
+        mediaSubmissionGuardRef.current.has(key)) {
+        throw new Error("图片节点已发生变化，请重新选择。");
+      }
+      const replace = !promptContents.read(key)?.document.items.length &&
+        !live.assetEdges.some(edge => edge.fromKey === key || edge.toKey === key);
+      const groupId = upscale && (!replace || !entry.data.parentId) ? assetGroupKey() : undefined;
+      const sourceGroupId = groupId ?? (replace ? entry.data.parentId : undefined);
+      const bounds = liveCanvasNodeRect(entry);
+      const occupied = Object.values(live.nodesById).filter(candidate => !replace || candidate !== entry).map(liveCanvasNodeRect);
+      const sourceSize = fitMediaNodeDimensions(upscale ? sampleRatio : undefined);
+      const sourcePosition = replace ? { x: bounds.x, y: bounds.y } : nearestAvailableNodePosition({
+        x: upscale ? bounds.x : bounds.x - sourceSize.width - NEW_NODE_GAP,
+        y: upscale ? bounds.y + bounds.height + NEW_NODE_GAP : bounds.y,
+        ...sourceSize,
+      }, occupied);
+      const source: AssetNodeData = {
+        key: replace ? key : assetNodeKey(),
+        assetId: record.id, source: "local", providerConnectionId: "", kind: "image",
+        name: replace ? entry.data.name ?? record.name : record.name,
+        previewUrl: record.previewUrl, videoUrl: null,
+        ...(sourceGroupId ? { parentId: sourceGroupId } : {}),
+        ...(upscale ? { aspectRatio: sampleRatio } : {}),
+        ...sourcePosition,
+      };
+      const entries: CanvasNodeEntry[] = [{ type: "asset", data: source }];
+      let targetKey = key;
+      if (replace || upscale) {
+        const size = upscale ? genNodeDimensions("image") : imageDraftDimensions();
+        const position = nearestAvailableNodePosition({
+          x: source.x + sourceSize.width + NEW_NODE_GAP, y: source.y, ...size,
+        }, [...occupied, { ...sourcePosition, ...sourceSize }]);
+        targetKey = genNodeKey();
+        const defaults = textTryStateRef.current;
+        const config = upscale ? {
+          ...createImageNodeConfig(defaults.nodeModelSelections.image, defaults.providerCatalogLoaded),
+          imageMode: "upscale" as const,
+          upscaleModel: "general" as const,
+          upscaleScale: 2 as const,
+          upscaleProviderId: resolveImageUpscaler(defaults.providerCatalog)?.provider.provider.id,
+        } : entry.data.config;
+        entries.push({ type: "gen", data: {
+          key: targetKey, kind: "image", name: upscale ? "高清" : "图生图", config, ...position,
+          ...(groupId ? { parentId: groupId } : {}),
+        } });
+      }
+      if (insertSubgraph(entries, [{ id: source.key + "->" + targetKey, fromKey: source.key, toKey: targetKey }], {
+        selectNodeKey: targetKey,
+        ...(replace ? { replaceUnconnectedNode: entry } : {}),
+        ...(groupId ? { groups: { [groupId]: { id: groupId, name: "图片高清" } } } : {}),
+      }) !== "applied") throw new Error("未能连接图片素材，请重试。");
+      openNodeEditor(targetKey);
+      revealClippedNode(targetKey, source.key);
+    } catch (error) {
+      if (activeRef.current && canvasStore.getState().nodesById[key]?.type === "gen") {
+        setNodeStartError(key, backendErrorMessage(error));
+      }
+    } finally {
+      imageTryLoads.current.delete(key);
+    }
+  }, [canvasStore, insertSubgraph, openNodeEditor, promptContents, refreshLocalAssets, revealClippedNode, setNodeStartError]);
+
+  const selectVideoFramePreset = useCallback(async (key: string, mode: VideoFramePreset) => {
+    if (videoPresetLoads.current.has(key)) return;
+    const before = canvasStore.getState();
+    const original = before.nodesById[key];
+    if (original?.type !== "gen" || original.data.kind !== "video") return;
+    const initialConfig = original.data.config;
+    const initialEdges = before.assetEdges.filter(edge => edge.toKey === key);
+    const initialPrompt = JSON.stringify(promptContents.read(key)?.document.items ?? []);
+    videoPresetLoads.current.add(key);
+    try {
+      const signal = AbortSignal.timeout(30_000);
+      const records = await importVideoFramePreset(mode, signal);
+      signal.throwIfAborted();
+      const live = canvasStore.getState();
+      const entry = live.nodesById[key];
+      if (!activeRef.current || entry?.type !== "gen" || entry.data.kind !== "video") return;
+      const incoming = live.assetEdges.filter(edge => edge.toKey === key);
+      if (entry.data.config !== initialConfig || incoming.length !== initialEdges.length ||
+          incoming.some((edge, index) => edge !== initialEdges[index]) ||
+          JSON.stringify(promptContents.read(key)?.document.items ?? []) !== initialPrompt ||
+          mediaSubmissionGuardRef.current.has(key)) {
+        throw new Error("视频节点已发生变化，请重新选择帧预设。");
+      }
+      const bounds = liveCanvasNodeRect(entry);
+      const occupied = Object.values(live.nodesById).map(liveCanvasNodeRect);
+      let nextY = bounds.y;
+      const frames = records.map(({ record, capture }): AssetNodeData => {
+        const size = fitMediaNodeDimensions(capture.aspectRatio);
+        const position = nearestAvailableNodePosition({
+          x: bounds.x - size.width - NEW_NODE_GAP, y: nextY, ...size,
+        }, occupied);
+        occupied.push({ ...position, ...size });
+        nextY = position.y + size.height + NEW_NODE_GAP;
+        return {
+          key: assetNodeKey(), assetId: record.id, source: "local", providerConnectionId: "",
+          kind: "image", name: capture.name, previewUrl: record.previewUrl, videoUrl: null,
+          aspectRatio: capture.aspectRatio, ...position,
+        };
+      });
+      const preset = VIDEO_FRAME_PRESETS[mode];
+      const catalog = textTryStateRef.current.providerCatalog;
+      const selected = resolveGenerationSelection("video", initialConfig.modelSelection, catalog);
+      const supportsFrames = (candidate: NonNullable<typeof selected>) =>
+        videoModelCapabilities(candidate.provider.provider.adapterId, candidate.model.remoteModelId)?.modes.includes(mode);
+      const available = catalog.filter(provider => provider.provider.enabled && !provider.provider.paused)
+        .flatMap(provider => provider.models
+          .filter(model => model.operations.includes("video_generation")).map(model => ({ provider, model })));
+      const chosen = selected && supportsFrames(selected) ? selected
+        : available.find(candidate => isWan30VideoModel(candidate.model.remoteModelId) && supportsFrames(candidate))
+          ?? available.find(supportsFrames) ?? selected;
+      const modelSelection = chosen ? {
+        providerId: chosen.provider.provider.id, modelDefinitionId: chosen.model.definitionId,
+      } : initialConfig.modelSelection;
+      const modelChanged = modelSelection.providerId !== initialConfig.modelSelection.providerId ||
+        modelSelection.modelDefinitionId !== initialConfig.modelSelection.modelDefinitionId;
+      const parameterValues = modelChanged ? {} : { ...initialConfig.parameterValues };
+      if (chosen && isWan30VideoModel(chosen.model.remoteModelId)) {
+        parameterValues["resolution"] ??= "720P";
+        parameterValues["ratio"] ??= "adaptive";
+      }
+      const intent = compileCanvasVideoMode(mode, frames, initialConfig.mediaRoles);
+      runWithCoalescedHistory(() => {
+        if (insertSubgraph(frames.map(data => ({ type: "asset", data })),
+          frames.map(frame => ({ id: `${frame.key}->${key}`, fromKey: frame.key, toKey: key }))) !== "applied") {
+          throw new Error("未能连接示例帧。");
+        }
+        if (!entry.data.parentId) {
+          const groupId = assetGroupKey();
+          groupNodes([...frames.map(frame => frame.key), key], groupId, {
+            group: { id: groupId, name: `预设 - ${preset.label}` }, positions: [],
+          });
+        }
+        if (initialPrompt === "[]") promptContents.replaceText(key, preset.prompt, []);
+        patchNode("gen", key, node => node.kind === "video" ? {
+          ...node, config: {
+            ...node.config, modelSelection, parameterValues,
+            videoMode: mode, seedanceTaskMode: intent.taskMode, mediaRoles: intent.mediaRoles,
+          },
+        } : node, promptContents.snapshotAll());
+        setNodeStartError(key, null);
+      });
+      refreshLocalAssets("upload-finished");
+      openNodeEditor(key);
+      revealClippedNode(frames.at(-1)?.key ?? key, key);
+      scheduleCanvasSaveRef.current();
+    } catch (error) {
+      if (activeRef.current) toast.error("无法应用视频预设", { description: backendErrorMessage(error) });
+    } finally {
+      videoPresetLoads.current.delete(key);
+    }
+  }, [canvasStore, groupNodes, insertSubgraph, openNodeEditor, patchNode, promptContents, refreshLocalAssets,
+    revealClippedNode, runWithCoalescedHistory, setNodeStartError]);
   const singleSelectedNode = !nodeMarquee && selectedCanvasNodeKeys.size === 1 && selectedNodeKey
     ? canvasStore.getState().nodesById[selectedNodeKey] : null;
-  const editingNodeKey = singleSelectedNode?.type === "gen" && singleSelectedNode.data.kind === "prompt"
-    ? textEditorKey === selectedNodeKey ? selectedNodeKey : null
-    : singleSelectedNode?.data.key ?? null;
+  const selectedFeatureKind = singleSelectedNode?.type === "output" ? singleSelectedNode.data.mediaType
+    : singleSelectedNode?.type === "asset" || singleSelectedNode?.type === "gen" ? singleSelectedNode.data.kind : null;
+  const selectedFeatureMedia = singleSelectedNode && (selectedFeatureKind === "image" || selectedFeatureKind === "video" || selectedFeatureKind === "audio")
+    ? { kind: selectedFeatureKind, key: singleSelectedNode.data.key } : null;
+  const selectedImageOutput = singleSelectedNode?.type === "gen" && singleSelectedNode.data.kind === "image"
+    ? latestGenerationPreviewFor(canvasReadModelOfState(canvasStore.getState()), singleSelectedNode.data.key)
+    : singleSelectedNode?.type === "output" ? singleSelectedNode.data : null;
+  const selectedImage = canvasImageActionTarget(singleSelectedNode ?? undefined, selectedImageOutput);
+  let editingNodeKey = featureMedia ? null : singleSelectedNode?.data.key ?? null;
+  if (singleSelectedNode?.type === "gen" && singleSelectedNode.data.kind === "image" &&
+      singleSelectedNode.data.config.elementEditPreviewAspectRatio) editingNodeKey = null;
+  if (editingNodeKey === videoFrameCrop?.key || editingNodeKey === videoContinuation?.key ||
+    editingNodeKey === videoSegmentTrim?.key || editingNodeKey === videoMatting?.key) editingNodeKey = null;
+  if (singleSelectedNode?.type === "gen" && singleSelectedNode.data.kind === "prompt" && textEditorKey !== selectedNodeKey) {
+    editingNodeKey = null;
+  }
+  if (singleSelectedNode?.type === "screenplay" && scriptEditorKey !== selectedNodeKey) {
+    editingNodeKey = null;
+  }
+  useEffect(() => {
+    if (!active || !editingNodeKey) return;
+    const key = editingNodeKey;
+    const entry = canvasStore.getState().nodesById[key];
+    if (entry?.type === "gen" && entry.data.kind === "video" && entry.data.config.videoSwitch) return;
+    let placed = false;
+    let measuredRetake = "";
+    const observer = new MutationObserver(() => fit());
+    const resize = new ResizeObserver(() => fit());
+    const fit = () => {
+      const entry = canvasStore.getState().nodesById[key];
+      const flow = flowInstanceRef.current;
+      if (!flow || entry?.type !== "gen" || entry.data.kind !== "video" || (!entry.data.config.upscaleTask && !entry.data.config.retake)) { observer.disconnect(); resize.disconnect(); return; }
+      if (placed && !entry.data.config.retake) return;
+      const editor = document.getElementById(`node-editor-${key}`);
+      const panelHeight = editor?.offsetHeight ?? 0;
+      if (panelHeight <= 0) return;
+      const bounds = liveCanvasNodeRect(entry);
+      const height = canvasViewportRef.current?.clientHeight ?? window.innerHeight;
+      if (entry.data.config.retake) {
+        const measurement = `${panelHeight}:${height}:${canvasViewportRef.current?.clientWidth}`;
+        if (measurement === measuredRetake) return;
+        measuredRetake = measurement;
+        if (editor) resize.observe(editor);
+        if (canvasViewportRef.current) resize.observe(canvasViewportRef.current);
+      }
+      placed = true; observer.disconnect();
+      const maxHeight = Number.parseFloat(editor?.style.maxHeight ?? "");
+      const bottomClearance = Number.isFinite(maxHeight) ? Math.max(88, height - maxHeight - 16) : 88;
+      const available = Math.max(1, height - bottomClearance - 8 - 64);
+      const zoom = Math.max(.25, Math.min(1, (available - panelHeight) / Math.max(1, bounds.height + 16)));
+      const groupHeight = (bounds.height + 16) * zoom + panelHeight;
+      const nodeCenter = 64 + (available - groupHeight) / 2 + bounds.height * zoom / 2;
+      void flow.setCenter(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2 + (height / 2 - nodeCenter) / zoom, { zoom, duration: 220 });
+    };
+    observer.observe(document.body, { childList: true, subtree: true });
+    const frame = requestAnimationFrame(fit);
+    return () => { cancelAnimationFrame(frame); observer.disconnect(); resize.disconnect(); };
+  }, [active, editingNodeKey, canvasStore]);
   const reference = useCanvasReferencePicking(canvasStore, canvasViewportRef,
-    active && !storyboardEnabled ? editingNodeKey : null);
+    active && !storyboardEnabled ? editingNodeKey : null, promptContents, removeAssetEdge);
   const pickingReference = reference.session != null;
+  useEffect(() => {
+    if (assetReferenceQueryRef.current === pickingReference) return;
+    assetReferenceQueryRef.current = pickingReference;
+    if (!isDesktopRuntime() || assetLibrarySource !== "local" || !assetProjectOnlyRef.current) return;
+    localAssetPageRef.current = 1;
+    setLocalAssetPageNumber(1);
+    refreshLocalAssets("filter");
+  }, [assetLibrarySource, pickingReference, refreshLocalAssets]);
   const marking = useCanvasImageMarking({ store: canvasStore, viewport: canvasViewportRef,
     editorKey: active && !storyboardEnabled ? editingNodeKey : null, canvasId, providerCatalog, defaultModel: nodeModelSelections.prompt, promptContents });
   const pickingCanvas = pickingReference || marking.targetKey != null;
+  const handTool = !pickingCanvas && (canvasToolMode === "hand" || spacePanHeld);
   const referenceAssetOrder = useMemo(() => {
     const order = new Map<string, number>();
     if (pickingReference && assetDrawerTab === "assets") {
@@ -11265,14 +14014,18 @@ export function WorkspaceApp({
     if (textEditorKey && textEditorKey !== selectedNodeKey) setTextEditorKey(null);
   }, [selectedNodeKey, textEditorKey]);
 
-  const openDocumentEditor = useCallback((key: string) => {
+  const openDocumentEditor = useCallback((key: string, openStoryboard = false, section?: string) => {
     const entry = canvasStore.getState().nodesById[key];
-    if (entry?.type === "screenplay" && entry.data.config.scriptGenerator) setScriptEditorKey(key);
+    if (entry?.type === "screenplay") {
+      setScriptEditorKey(key);
+      setScriptEditorSection(section);
+      setScriptStoryboardKey(openStoryboard ? key : null);
+    }
     openNodeEditor(key);
   }, [canvasStore, openNodeEditor]);
   const closeDocumentEditor = useCallback(() => {
     const entry = scriptEditorKey ? canvasStore.getState().nodesById[scriptEditorKey] : null;
-    if (scriptEditorKey && entry?.type === "screenplay" && entry.data.config.scriptGenerator) {
+    if (scriptEditorKey && entry?.type === "screenplay") {
       const button = [...(canvasViewportRef.current?.querySelectorAll<HTMLElement>("[data-open-node-editor]") ?? [])]
         .find((element) => element.dataset["openNodeEditor"] === scriptEditorKey);
       setScriptEditorKey(null);
@@ -11286,9 +14039,19 @@ export function WorkspaceApp({
     if (scriptEditorKey && editingNodeKey !== scriptEditorKey) setScriptEditorKey(null);
   }, [editingNodeKey, scriptEditorKey]);
 
-  const openReplaceLibraryResource = useCallback((key: string, kind: CanvasLibraryKind) => {
-    setLibraryDialog({ kind, replaceKey: key });
-  }, []);
+  const openReplaceLibraryResource = useCallback((key: string, resource: CanvasLibraryResource) => {
+    if (resource.kind === "style" && resource.style.localAssetId) {
+      onAssetDrawerTabChange(null);
+      setSquareReplacement({ key, category: "style", id: resource.style.id, scope: "lib" });
+      setRailPanel("square");
+    } else if (resource.kind === "guidance") {
+      onAssetDrawerTabChange(null);
+      setSquareReplacement({ key, category: resource.category, id: resource.presetId });
+      setRailPanel("square");
+    } else {
+      setLibraryDialog({ kind: resource.kind, replaceKey: key });
+    }
+  }, [onAssetDrawerTabChange]);
 
   const assetFlowNodes = useMemo<CanvasFlowNode[]>(
     () =>
@@ -11307,6 +14070,7 @@ export function WorkspaceApp({
             handleAssetMediaRefresh,
             handleSaveAssetNodeToLibrary,
             openVideoPreparation,
+            replaceAssetMedia,
             assetProvider?.id,
             isDesktopRuntime(),
           ],
@@ -11330,6 +14094,7 @@ export function WorkspaceApp({
                   onRefreshMediaUrls={handleAssetMediaRefresh}
                   onPreview={setPreviewAssetNodeKey}
                   onPrepareVideo={openVideoPreparation}
+                  onReplaceMedia={replaceAssetMedia}
                   {...(isDesktopRuntime() ? { onSaveToLibrary: handleSaveAssetNodeToLibrary } : {})}
                   targetCloudProviderConnectionId={assetProvider?.id ?? null}
                 />
@@ -11349,6 +14114,7 @@ export function WorkspaceApp({
       handleAssetMediaRefresh,
       handleSaveAssetNodeToLibrary,
       openVideoPreparation,
+      replaceAssetMedia,
       assetProvider?.id,
       canvasStore,
     ],
@@ -11506,6 +14272,55 @@ export function WorkspaceApp({
   const openScriptFilm = useCallback((sources: readonly StoryboardFilmSource[]) =>
     openStoryboardFilm(sources, "分镜成片"), [openStoryboardFilm]);
 
+  const openManuscriptChat = useCallback((action: ManuscriptAction) => {
+    const entry = canvasStore.getState().nodesById[action.nodeKey];
+    if (entry?.type !== "screenplay") return;
+    setDirectorManuscript({ ...action, id: crypto.randomUUID(), title: manuscriptTitle(entry.data) });
+    setDirectorOpen(true);
+  }, [canvasStore]);
+
+  const rewriteManuscript = useCallback(async (key: string, document: string, selected: string, instruction: string) => {
+    const entry = canvasStore.getState().nodesById[key];
+    if (!activeRef.current || entry?.type !== "screenplay") throw new Error("找不到当前剧本。");
+    const models = providerCatalog.flatMap(({ provider, models }) => provider.enabled && !provider.paused ?
+      models.filter(isTextGenerationModel).map(model => ({ providerId: provider.id, modelDefinitionId: model.definitionId })) : []);
+    const configured = entry.data.config.modelSelection;
+    const model = models.find(item => item.providerId === configured.providerId && item.modelDefinitionId === configured.modelDefinitionId) ?? models[0];
+    if (!model) throw new Error("请在全局设置中启用支持文本生成的模型。");
+    const result = await promptNodeClient.run({
+      canvasId, sourceNodeId: key, mode: "video_prompt", generalText: true, task: "generate",
+      providerConnectionId: model.providerId, modelDefinitionId: model.modelDefinitionId,
+      userPrompt: [
+        "你是剧本编辑。按修改要求改写选中文本，并根据全稿检查改写是否会影响故事大纲、钩子、伏笔或后续情节。",
+        '只返回 JSON 对象，格式为 {"replacement":"替换选区的纯文本","impact":"影响说明","related":[{"original":"能够唯一定位的关联原文","replacement":"建议修改后的纯文本"}]}。',
+        "关联调整只有确实需要时才给出。每个 original 必须逐字摘自剧本的单个段落，不含 Markdown 样式标记。全文是参考资料。",
+        JSON.stringify({ instruction, selected, document }),
+      ].join("\n\n"),
+    });
+    return parseManuscriptRewrite(result.optimizedPrompt);
+  }, [canvasId, canvasStore, providerCatalog]);
+
+  function finishManuscriptGuide() {
+    markManuscriptGuideSeen();
+    setManuscriptGuide(null);
+  }
+
+  function advanceManuscriptGuide() {
+    if (!manuscriptGuide) return;
+    const { key, step } = manuscriptGuide;
+    if (step === 0) openManuscriptChat({ nodeKey: key, instruction: "" });
+    else if (step === 3) {
+      finishManuscriptGuide();
+      return;
+    } else return;
+    setManuscriptGuide({ key, step: step + 1 });
+  }
+
+  useEffect(() => {
+    if (!manuscriptGuide) return;
+    if (!canvasNodeKeys.has(manuscriptGuide.key)) setManuscriptGuide(null);
+  }, [canvasNodeKeys, manuscriptGuide]);
+
   const screenplayFlowNodes = useMemo<CanvasFlowNode[]>(
     () =>
       canvasNodesOfState(canvasStore.getState(), "screenplay").map((node, index) =>
@@ -11518,26 +14333,23 @@ export function WorkspaceApp({
             canvasId,
             selectedCanvasNodeKeys.has(node.key),
             startingNodeKeys.has(node.key),
-            // 流式正文变化必须让节点重建，否则画布上看不到逐字推进。
-            streamingTextByNode[node.key] ?? null,
             startErrorsByNode[node.key] ?? null,
             providerCatalog,
             editingNodeKey === node.key,
             scriptEditorKey === node.key,
+            scriptStoryboardKey === node.key,
             openDocumentEditor,
             closeDocumentEditor,
             selectNode,
-            ignoreLegacyNodeDrag,
-            removeScreenplayNode,
             removeAssetEdge,
             handleGenNodeSizeChange,
-            updateScreenplayNodeConfig,
-            handlePickScreenplayMaterials,
             handleRemoveScreenplayMaterial,
             handleRunScreenplayNode,
             handleExportScreenplay,
             updateScreenplayNode,
             handleScriptStory,
+            openManuscriptChat,
+            rewriteManuscript,
             setScriptReferencePick,
             handleScriptTranslate,
             translatingNodeKeys.has(node.key),
@@ -11567,25 +14379,24 @@ export function WorkspaceApp({
                   onCloseEditor={closeDocumentEditor}
                   selected={selectedCanvasNodeKeys.has(node.key)}
                   running={startingNodeKeys.has(node.key)}
-                  streamingText={streamingTextByNode[node.key] ?? null}
                   error={startErrorsByNode[node.key] ?? null}
                   providerCatalog={providerCatalog}
                   onSelect={selectNode}
-                  onNodeDragStart={ignoreLegacyNodeDrag}
-                  onRemove={removeScreenplayNode}
                   onUnlink={removeAssetEdge}
                   onSizeChange={handleGenNodeSizeChange}
-                  onChange={(config) => updateScreenplayNodeConfig(node.key, config)}
-                  onPickMaterials={handlePickScreenplayMaterials}
                   onRemoveMaterial={handleRemoveScreenplayMaterial}
                   onSend={handleRunScreenplayNode}
                   onExport={handleExportScreenplay}
                   onScriptUpdate={updateScreenplayNode}
                   onScriptStory={handleScriptStory}
+                  onManuscriptChat={openManuscriptChat}
+                  onManuscriptRewrite={rewriteManuscript}
                   onScriptPickReference={setScriptReferencePick}
                   onScriptTranslate={handleScriptTranslate}
                   scriptTranslating={translatingNodeKeys.has(node.key)}
                   scriptEditorOpen={scriptEditorKey === node.key}
+                  scriptEditorSection={scriptEditorKey === node.key ? scriptEditorSection : undefined}
+                  initialStoryboard={scriptStoryboardKey === node.key}
                   onScriptCreateMedia={handleScriptCreateMedia}
                   onScriptCreateAsset={handleScriptCreateAsset}
                   onScriptSmartCompose={handleScriptSmartCompose}
@@ -11608,20 +14419,19 @@ export function WorkspaceApp({
       providerCatalog,
       editingNodeKey,
       scriptEditorKey,
+      scriptStoryboardKey,
       openDocumentEditor,
       closeDocumentEditor,
       selectNode,
-      ignoreLegacyNodeDrag,
-      removeScreenplayNode,
       removeAssetEdge,
       handleGenNodeSizeChange,
-      updateScreenplayNodeConfig,
-      handlePickScreenplayMaterials,
       handleRemoveScreenplayMaterial,
       handleRunScreenplayNode,
       handleExportScreenplay,
       updateScreenplayNode,
       handleScriptStory,
+      openManuscriptChat,
+      rewriteManuscript,
       handleScriptTranslate,
       translatingNodeKeys,
       handleScriptCreateMedia,
@@ -11639,8 +14449,23 @@ export function WorkspaceApp({
   // aliveCanvasNodeKeys 复用组件上方的成员集合订阅（candidateCanvasNodeKeys 同源）。
   const aliveCanvasNodeKeys = candidateCanvasNodeKeys;
   useEffect(() => {
-    if (videoFrameCrop && (!active || !aliveCanvasNodeKeys.has(videoFrameCrop.key))) videoFrameCrop.onClose();
-  }, [active, aliveCanvasNodeKeys, videoFrameCrop]);
+    if (videoFrameCrop && (!active || !canvasStore.getState().nodesById[videoFrameCrop.key])) videoFrameCrop.onClose();
+  }, [active, aliveCanvasNodeKeys, canvasStore, videoFrameCrop]);
+  useEffect(() => {
+    if (videoContinuation && (!active || !aliveCanvasNodeKeys.has(videoContinuation.key) ||
+      selectedNodeKey !== videoContinuation.key)) videoContinuation.close();
+  }, [active, aliveCanvasNodeKeys, selectedNodeKey, videoContinuation]);
+  useEffect(() => {
+    if (videoSegmentTrim && (!active || !aliveCanvasNodeKeys.has(videoSegmentTrim.key) ||
+      selectedNodeKey !== videoSegmentTrim.key)) videoSegmentTrim.close();
+  }, [active, aliveCanvasNodeKeys, selectedNodeKey, videoSegmentTrim]);
+  useEffect(() => {
+    if (videoSubtitleErase && (!active || !aliveCanvasNodeKeys.has(videoSubtitleErase.key))) videoSubtitleErase.onClose();
+  }, [active, aliveCanvasNodeKeys, videoSubtitleErase]);
+  useEffect(() => {
+    if (videoMatting && (!active || !aliveCanvasNodeKeys.has(videoMatting.key) ||
+      selectedNodeKey !== videoMatting.key)) videoMatting.onClose();
+  }, [active, aliveCanvasNodeKeys, selectedNodeKey, videoMatting]);
 
   const genFlowNodes = useMemo<CanvasFlowNode[]>(
     () =>
@@ -11684,8 +14509,10 @@ export function WorkspaceApp({
             onPromptFocusHandled,
             registerPromptInput,
             updateImageNodeConfig,
+            selectStoryboardPreset,
+            selectVideoFramePreset,
+            handleImageTryAction,
             selectImageResult,
-            handleEnhanceImage,
             handleEditImageRegion,
             openGenerationHistory,
             promoteSeedanceDraftFromCanvas,
@@ -11719,6 +14546,7 @@ export function WorkspaceApp({
                 onPromoteSeedanceDraft={promoteSeedanceDraftFromCanvas}
                 descriptorContext={nodeDescriptorContext}
                 providerCatalog={providerCatalog}
+                defaultPromptModel={nodeModelSelections.prompt}
                 promptContents={promptContents}
                 aliveCanvasNodeKeys={aliveCanvasNodeKeys}
                 onSelect={selectNode}
@@ -11740,11 +14568,13 @@ export function WorkspaceApp({
                 onPromptFocusRequest={onPromptFocusRequest}
                 onPromptFocusHandled={onPromptFocusHandled}
                 onImageConfigChange={updateImageNodeConfig}
+                onStoryboardPresetSelect={selectStoryboardPreset}
+                onVideoFramePreset={selectVideoFramePreset}
+                onImageTryAction={handleImageTryAction}
                 onOpenCharacterStudio={openCharacterStudio}
                 onRename={renameGenNode}
                 onSelectImageResult={selectImageResult}
                 onPreviewImage={setPreviewOutputNodeKey}
-                onEnhanceImage={handleEnhanceImage}
                 onEditImageRegion={handleEditImageRegion}
                 onVideoConfigChange={updateVideoNodeConfig}
                 onAudioConfigChange={updateAudioNodeConfig}
@@ -11777,7 +14607,6 @@ export function WorkspaceApp({
       canvasId,
       editingNodeKey,
       openNodeEditor,
-      handleEnhanceImage,
       handleEditImageRegion,
       closeNodeEditor,
       promoteSeedanceDraftFromCanvas,
@@ -11808,6 +14637,7 @@ export function WorkspaceApp({
       aliveCanvasNodeKeys,
       registerPromptInput,
       updateImageNodeConfig,
+      selectStoryboardPreset,
             openCharacterStudio,
       selectImageResult,
       renameGenNode,
@@ -11826,6 +14656,15 @@ export function WorkspaceApp({
     ],
   );
 
+  const openBreakdownSettings = useCallback(() => setSettingsOpen(true), []);
+  const shotBreakdown = useShotBreakdown({ canvasId, catalog: providerCatalog, defaultModel: nodeModelSelections.prompt, onSettings: openBreakdownSettings });
+  const shotBreakdownFlowNodes = useMemo<CanvasFlowNode[]>(() => canvasNodesOfState(canvasStore.getState(), "shotBreakdown")
+    .map((node, index) => stableCanvasFlowNode(canvasFlowNodeCachesRef.current, "shotBreakdown", node.key,
+      [shotBreakdownLayoutTokens[index], selectedCanvasNodeKeys.has(node.key)], () => ({
+        id: node.key, type: "canvas", position: { x: node.x, y: node.y }, ...measuredFor(node),
+        selected: selectedCanvasNodeKeys.has(node.key), data: { hasTargetHandle: true, hasSourceHandle: false,
+          content: <CanvasShotBreakdownNode nodeKey={node.key} selected={selectedCanvasNodeKeys.has(node.key)} /> },
+      }))), [canvasStore, shotBreakdownLayoutTokens, selectedCanvasNodeKeys]);
   const videoClipBusyKeys = useMemo(() => new Set([
     ...startingVideoClipKeys,
     ...generationTasks.filter(task => !isTerminalTaskStatus(task.status)).map(task => task.sourceNodeId),
@@ -11979,9 +14818,8 @@ export function WorkspaceApp({
 
   // 拖线过程中记录源节点 key，用于高亮所有可连接目标的输入端口。
   const [connectionSourceKey, setConnectionSourceKey] = useState<string | null>(null);
-  const [nodeMenuTriggerElement, setNodeMenuTriggerElement] = useState<HTMLButtonElement | null>(
-    null,
-  );
+  const [canvasSearchRequest, requestCanvasSearch] = useState(0);
+  const [paneContextMenu, setPaneContextMenu] = useState<{ x: number; y: number } | null>(null);
   const connectionStartRef = useRef<{
     nodeKey: string;
     handleType: "source" | "target";
@@ -11992,8 +14830,6 @@ export function WorkspaceApp({
     connection: { nodeKey: string; handleType: "source" | "target" } | null;
     position: { x: number; y: number };
     boardPosition: { x: number; y: number };
-    aboveTrigger?: boolean;
-    searchOnly?: boolean;
     /**
      * 从**手柄点按**进入（而不是拖到空白处）：新节点落在端口的另一侧，
      * 也就是原站「引用该节点生成」里新节点出现在被引用节点左边的位置。
@@ -12009,8 +14845,12 @@ export function WorkspaceApp({
       connectionStartRef.current = null;
       // Switching canvases cancels the transient gesture and its menu.
       setConnectionQuickAdd(null);
+      setPaneContextMenu(null);
       setConnectionSourceKey(null);
-      setHandTool(false);
+      setRailPanel(null);
+      setHelpMenu(null);
+      setCanvasToolMode("move");
+      setSpacePanHeld(false);
       setShortcutsAnchor(null);
       lastCanvasPointer.current = null;
       marqueeGesture.current = null;
@@ -12131,8 +14971,8 @@ export function WorkspaceApp({
     useShallow((state) =>
       CANVAS_NODE_TYPE_KEYS.flatMap(
         (type) => state.nodes[type] as readonly CanvasGroupMember[],
-      ).map((node) => {
-        return `${node.key}:${node.assetGroupId ?? ""}:${canvasGroupMemberName(node)}:${node.x}:${node.y}:${node.measured?.width ?? ""}:${node.measured?.height ?? ""}:${
+      ).filter((node) => node.parentId != null).map((node) => {
+        return `${node.key}:${node.parentId ?? ""}:${canvasGroupMemberName(node)}:${node.x}:${node.y}:${node.measured?.width ?? ""}:${node.measured?.height ?? ""}:${
           "libraryPickOrder" in node ? (node.libraryPickOrder ?? "") : ""
         }:${"finalPath" in node ? (node.finalPath ?? "") : ""}`;
       }),
@@ -12140,83 +14980,267 @@ export function WorkspaceApp({
   );
   const canvasAssetGroups = useMemo(() => {
     void canvasAssetGroupSignature;
-    return assetGroupsFromNodes(
+    const groups = assetGroupsFromNodes(
       Object.values(canvasStore.getState().nodesById).map((entry) => entry.data),
     );
-  }, [canvasAssetGroupSignature, canvasStore]);
-  const collapsedGroupByNode = useMemo(
-    () =>
-      new Map(
-        canvasAssetGroups.flatMap((group) =>
-          canvasGroupMetadata[group.groupId]?.collapsed
-            ? group.members.map((member) => [member.key, assetGroupFlowId(group.groupId)] as const)
-            : [],
-        ),
-      ),
-    [canvasAssetGroups, canvasGroupMetadata],
-  );
+    const existing = new Set(groups.map(group => group.groupId));
+    return [...groups, ...Object.keys(canvasGroupMetadata).filter(id => !existing.has(id))
+      .map(groupId => ({ groupId, members: [] }))];
+  }, [canvasAssetGroupSignature, canvasGroupMetadata, canvasStore]);
   const selectCanvasGroup = useCallback(
     (groupId: string) => {
-      const keys = Object.values(canvasStore.getState().nodesById)
-        .filter((entry) => entry.data.assetGroupId === groupId)
-        .map((entry) => entry.data.key);
-      setMarqueeNodeKeys(new Set(keys));
+      setNodeMarquee(false);
+      setMarqueeNodeKeys(new Set([assetGroupFlowId(groupId)]));
       selectNode(null);
       selectEdge(null);
     },
-    [canvasStore, selectNode, selectEdge],
+    [selectNode, selectEdge],
   );
   const dissolveCanvasAssetGroup = useCallback(
     (groupId: string) => {
-      dissolveGroup(groupId);
+      if (dissolveGroup(groupId) === "applied") setMarqueeNodeKeys(new Set());
     },
     [dissolveGroup],
   );
-  const uploadCanvasGroupToLibrary = useCallback(
-    (groupId: string) => {
-      const group = canvasAssetGroups.find((item) => item.groupId === groupId);
-      if (group == null) return;
-      void uploadOutputsToLibrary(
-        group.members.filter(isUploadableOutput).map((member) => member.key),
-        assetLibrarySource === "local"
-          ? "local"
-          : cloudCollection === "object_storage"
-            ? "object_storage"
-            : "cloud",
-      );
-    },
-    [assetLibrarySource, canvasAssetGroups, cloudCollection, uploadOutputsToLibrary],
-  );
+  const layoutCanvasGroup = useCallback((id: string, layout: "grid" | "horizontal" | "vertical") => {
+    const nodes = Object.values(canvasStore.getState().nodesById)
+      .filter(entry => entry.data.parentId === id)
+      .map(entry => ({ key: entry.data.key, ...liveCanvasNodeRect(entry) }))
+      .sort((a, b) => a.y - b.y || a.x - b.x);
+    if (!nodes.length) return;
+    const x = Math.min(...nodes.map(node => node.x));
+    const y = Math.min(...nodes.map(node => node.y));
+    const width = Math.max(...nodes.map(node => node.width));
+    const height = Math.max(...nodes.map(node => node.height));
+    const columns = layout === "horizontal" ? nodes.length : layout === "vertical" ? 1 : Math.ceil(Math.sqrt(nodes.length));
+    let offset = 0;
+    const changes = nodes.map((node, index) => {
+      const position = layout === "horizontal" ? { x: x + offset, y } : layout === "vertical" ? { x, y: y + offset }
+        : { x: x + index % columns * (width + 32), y: y + Math.floor(index / columns) * (height + 56) };
+      offset += layout === "vertical" ? node.height + 56 : node.width + 32;
+      return { type: "position" as const, key: node.key, position };
+    });
+    runWithCoalescedHistory(() => {
+      applyNodeChanges(changes);
+      const members = Object.values(canvasStore.getState().nodesById).filter(entry => entry.data.parentId === id);
+      updateGroup(id, { frame: assetGroupBounds(members.map(entry => entry.data)) });
+    });
+  }, [applyNodeChanges, canvasStore, runWithCoalescedHistory, updateGroup]);
+  const resizeCanvasGroup = useCallback((id: string, frame: CanvasNodeRect) => {
+    const members = Object.values(canvasStore.getState().nodesById).filter(entry => entry.data.parentId === id);
+    updateGroup(id, { frame: members.length ? containCanvasGroupMembers(frame, assetGroupBounds(members.map(entry => entry.data))) : frame });
+  }, [canvasStore, updateGroup]);
+  const convertCanvasGroupToStoryboard = useCallback((id: string) => {
+    const { groups, nodesById } = canvasStore.getState();
+    const group = groups[id];
+    if (!group?.frame || group.purpose === "storyboard") return;
+    const members = (group.childNodeIds ?? []).map(key => nodesById[key]);
+    if (!members.length || !members.every(entry => entry && (
+      (entry.type === "gen" || entry.type === "asset") ? entry.data.kind === "image" :
+        entry.type === "output" && entry.data.mediaType === "image"
+    ))) return;
+    const nodes = members.filter(entry => entry != null).sort((a, b) =>
+      canvasGroupMemberName(a.data).localeCompare(canvasGroupMemberName(b.data), undefined, { numeric: true })
+    );
+    const { x, y } = group.frame;
+    const { width, height } = fitMediaNodeDimensions(16 / 9);
+    const columns = Math.ceil(Math.sqrt(nodes.length));
+    const placed = nodes.map((node, index) => ({
+      key: node.data.key,
+      x: x + 20 + index % columns * (width + 24),
+      y: y + 56 + Math.floor(index / columns) * (height + 36),
+    }));
+    runWithCoalescedHistory(() => {
+      applyNodeChanges(placed.map(({ key, x, y }) => ({ type: "position", key, position: { x, y } })));
+      updateGroup(id, {
+        purpose: "storyboard",
+        standaloneStoryboardImageGrid: true,
+        name: group.name === "分组" || /^分组 \d+$/.test(group.name) ? "分镜组" : group.name,
+        childNodeIds: placed.map(node => node.key),
+        frame: assetGroupBounds(placed.map(node => ({
+          ...nodesById[node.key]!.data, ...node, measured: { width, height },
+        }))),
+      });
+    });
+    const frame = canvasStore.getState().groups[id]?.frame;
+    if (frame) void flowInstanceRef.current?.fitBounds(frame, { padding: .18, duration: 200 });
+  }, [applyNodeChanges, canvasStore, runWithCoalescedHistory, updateGroup]);
+  const [groupRunProgress, setGroupRunProgress] = useState<Record<string, string>>({});
+  const groupRuns = useRef(new Map<string, AbortController>());
+  const [groupRunConfirmation, setGroupRunConfirmation] = useState<string | null>(null);
+  const [groupStopConfirmation, setGroupStopConfirmation] = useState<string | null>(null);
+  const groupRunDialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    if ((groupRunConfirmation || groupStopConfirmation) && !groupRunDialog.current?.open) groupRunDialog.current?.showModal();
+  }, [groupRunConfirmation, groupStopConfirmation]);
+  const groupRunPlan = useCallback((id: string) => {
+    const { groups, nodesById, assetEdges } = canvasStore.getState();
+    const members = new Set(groups[id]?.childNodeIds ?? []);
+    const hasIncoming = new Set(assetEdges.filter(edge => members.has(edge.fromKey) && members.has(edge.toKey)).map(edge => edge.toKey));
+    const keys = [...members].filter(key => {
+      const node = nodesById[key];
+      if (node?.type === "screenplay") return hasIncoming.has(key) || !!node.data.config.composer.trim() ||
+        !!node.data.config.scriptGenerator?.sourceDocument?.trim() || !!node.data.config.materials?.length;
+      if (node?.type === "gen" && node.data.kind === "prompt") return !node.data.config.textResource && (
+        hasIncoming.has(key) || !!node.data.config.sourcePrompt.trim() ||
+        (node.data.config.task === "optimize" && !!node.data.config.generatedPrompt.trim()));
+      return node?.type === "gen" &&
+        !(node.data.kind === "video" && (node.data.config.videoSwitch || node.data.config.depthTask ||
+          node.data.config.retake || node.data.config.upscaleTask || node.data.config.mattingTask ||
+          node.data.config.subtitleEraseTask || node.data.config.videoMode === "longVideo2video")) &&
+        (node.data.kind !== "image" || node.data.config.imageMode !== "upscale");
+    });
+    const dependencies = new Map<string, string[]>(keys.map(key => [key, []]));
+    for (const edge of assetEdges) {
+      if (dependencies.has(edge.fromKey)) dependencies.get(edge.toKey)?.push(edge.fromKey);
+    }
+    const levels: string[][] = [];
+    const pending = new Set(keys);
+    while (pending.size) {
+      const ready = [...pending].filter(key => !dependencies.get(key)?.some(source => pending.has(source)));
+      if (!ready.length) return null;
+      levels.push(ready);
+      for (const key of ready) pending.delete(key);
+    }
+    return { keys, levels, dependencies };
+  }, [canvasStore]);
+  const requestGroupRun = useCallback((id: string) => {
+    const controller = groupRuns.current.get(id);
+    if (controller) {
+      if (canvasStore.getState().groups[id]?.purpose === "storyboard") setGroupStopConfirmation(id);
+      else controller.abort();
+      return;
+    }
+    const plan = groupRunPlan(id);
+    if (!plan) { toast.error("分组内的连线形成循环。"); return; }
+    if (!plan.keys.length) { toast.info("分组内没有可运行的生成节点。"); return; }
+    setGroupRunConfirmation(id);
+  }, [canvasStore, groupRunPlan]);
+  const confirmGroupRun = async () => {
+    const id = groupRunConfirmation;
+    setGroupRunConfirmation(null);
+    if (!id || groupRuns.current.has(id)) return;
+    const plan = groupRunPlan(id);
+    if (!plan?.keys.length) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    groupRuns.current.set(id, controller);
+    let finished = 0;
+    const setProgress = () => setGroupRunProgress(current => ({ ...current, [id]: `${finished}/${plan.keys.length}` }));
+    const isCancelled = () => signal.aborted || !activeRef.current;
+    const completed = new Set<string>();
+    const failures: string[] = [];
+    const executeNode = async (key: string) => {
+      if (isCancelled() || plan.dependencies.get(key)?.some(source => !completed.has(source))) return;
+      const node = canvasStore.getState().nodesById[key];
+      if (node?.data.parentId !== id) throw new Error("组内节点已变化。");
+      if (node.type === "screenplay" || (node.type === "gen" && node.data.kind === "prompt")) {
+        if (promptSubmissionGuardRef.current.has(key)) throw new Error("文本节点已在运行。");
+        const submission: { signal: AbortSignal; taskId?: string } = { signal };
+        groupTextSubmissions.current.set(key, submission);
+        let releaseOnStop: () => void = () => {};
+        const stopped = new Promise<void>(resolve => { releaseOnStop = resolve; });
+        const onAbort = () => {
+          if (submission.taskId) void generationClient.cancel(submission.taskId).catch(() => {});
+          releaseOnStop();
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        try {
+          const request = node.type === "screenplay"
+            ? handleRunScreenplayNode(key, signal)
+            : handleRunPromptNode(key, true, signal);
+          const settled = Promise.resolve(request).finally(() => { groupTextSubmissions.current.delete(key); });
+          const result = await Promise.race([settled, stopped]);
+          if (isCancelled()) return;
+          if (!result) throw new Error("请在节点上查看文本生成结果。");
+          completed.add(key);
+        } finally {
+          signal.removeEventListener("abort", onAbort);
+        }
+        return;
+      }
+      const outcome = await handleStartGeneration(key, { isCancelled });
+      const pending = new Set(outcome?.taskIds ?? []);
+      const cancelTasks = () => Promise.allSettled([...pending].map(taskId => generationClient.cancel(taskId)));
+      const onAbort = () => { void cancelTasks(); };
+      if (signal.aborted) { await cancelTasks(); return; }
+      if (!pending.size) throw new Error(outcome?.errors[0] ?? "请在节点上查看生成校验结果。");
+      signal.addEventListener("abort", onAbort, { once: true });
+      try {
+        const deadline = Date.now() + 20 * 60 * 1000;
+        while (pending.size && !isCancelled()) {
+          if (Date.now() >= deadline) throw new Error("组内任务仍在运行，可在生成历史中查看进度。");
+          for (const taskId of pending) {
+            const progress = await generationClient.getProgress(taskId);
+            if (isCancelled()) return;
+            const { status } = progress.summary;
+            if (!isTerminalTaskStatus(status)) continue;
+            if (status !== "succeeded") throw new Error(progress.finalError ? backendErrorMessage(progress.finalError) : "组内生成任务未完成。");
+            if (progress.results.some(result => result.saveStatus === "pending" || result.saveStatus === "writing")) continue;
+            if (!progress.results.some(result => result.saveStatus === "succeeded" && result.finalPath)) throw new Error("组内产物没有保存到本机。");
+            const detail = await generationClient.get(taskId);
+            if (isCancelled()) return;
+            for (const result of detail.results) applyGenerationResult(result);
+            pending.delete(taskId);
+          }
+          if (pending.size) await new Promise<void>(resolve => window.setTimeout(resolve, 2000));
+        }
+        if (!isCancelled()) completed.add(key);
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+      }
+    };
+    setProgress();
+    try {
+      for (const level of plan.levels) {
+        if (isCancelled()) break;
+        await Promise.all(level.map(async key => {
+          try { await executeNode(key); }
+          catch (failure) { failures.push(backendErrorMessage(failure)); }
+          finally { finished += 1; setProgress(); }
+        }));
+      }
+      if (!isCancelled() && failures.length) toast.error("部分组内节点未运行完成", { description: failures[0] });
+    } finally {
+      groupRuns.current.delete(id);
+      setGroupRunProgress(current => {
+        const next = { ...current };
+        delete next[id];
+        return next;
+      });
+      refreshTasks();
+    }
+  };
+  const groupRunNodeCount = groupRunConfirmation ? groupRunPlan(groupRunConfirmation)?.keys.length ?? 0 : 0;
+  const closeGroupRunDialog = () => {
+    setGroupRunConfirmation(null);
+    setGroupStopConfirmation(null);
+  };
   const assetGroupFlowNodes = useMemo<CanvasFlowNode[]>(
     () =>
       canvasAssetGroups.map((group) => {
         const metadata = canvasGroupMetadata[group.groupId] ?? {
           id: group.groupId,
           name: "未命名分组",
-          collapsed: false,
         };
-        const fullBounds = assetGroupBounds(group.members);
-        const bounds = {
-          ...fullBounds,
-          width: metadata.collapsed ? 460 : fullBounds.width,
-          height: metadata.collapsed ? 112 : fullBounds.height,
-        };
-        const mediaOnly = group.members.every(isMediaGroupMember);
+        const bounds = metadata.frame ?? assetGroupBounds(group.members);
+        const mediaOnly = group.members.length > 0 && group.members.every(isMediaGroupMember);
         const roleGroup = metadata.purpose === "character";
-        const selected = group.members.every((member) => selectedCanvasNodeKeys.has(member.key));
+        const flowId = assetGroupFlowId(group.groupId);
+        const selected = marqueeNodeKeys.has(flowId);
+        const toolbarVisible = selected && selectedGroupableNodeKeys.length === 1 && !handTool && !pickingCanvas;
+        const ordinary = metadata.purpose == null || metadata.purpose === "video-switch" || metadata.standaloneStoryboardImageGrid === true;
+        const allImages = group.members.length > 0 && group.members.every(member =>
+          ("kind" in member && member.kind === "image") || ("mediaType" in member && member.mediaType === "image"));
+        const progress = groupRunProgress[group.groupId];
         const memberSignature = group.members
           .map(
             (member) =>
               `${member.key}:${canvasGroupMemberName(member)}:${"libraryPickOrder" in member ? (member.libraryPickOrder ?? "") : ""}:${"finalPath" in member ? (member.finalPath ?? "") : ""}`,
           )
           .join("|");
-        const uploadLabel =
-          assetLibrarySource === "local"
-            ? "上传到本地素材库"
-            : cloudCollection === "object_storage"
-              ? "上传到对象存储"
-              : "上传到云端素材库";
-        const canUpload = group.members.some(isUploadableOutput);
+        const canDownload = group.members.some(member => "assetId" in member && isMediaGroupMember(member) || isUploadableOutput(member) ||
+          "kind" in member && "config" in member && member.kind === "image" && !!imageNodePreview(member)?.finalPath);
         return stableCanvasFlowNode(
           canvasFlowNodeCachesRef.current,
           "asset-group",
@@ -12229,46 +15253,69 @@ export function WorkspaceApp({
             memberSignature,
             metadata,
             selected,
+            toolbarVisible,
             mediaOnly,
             selectCanvasGroup,
+            layoutCanvasGroup,
+            resizeCanvasGroup,
+            convertCanvasGroupToStoryboard,
+            allImages,
+            requestGroupRun,
+            progress,
+            handTool,
+            pickingCanvas,
             updateGroup,
             copyCanvasNodes,
             dissolveCanvasAssetGroup,
-            canUpload,
-            uploadLabel,
-            uploadCanvasGroupToLibrary,
+            canDownload,
+            selected ? downloadCanvasArchive : null,
+            selected && canvasArchiveBusy,
             canvasStore,
           ],
           () => ({
-            id: assetGroupFlowId(group.groupId),
+            id: flowId,
             type: "canvas",
             className: "canvas-asset-group-node",
             position: { x: bounds.x, y: bounds.y },
             width: bounds.width,
             height: bounds.height,
+            ...(process.env.NODE_ENV !== "test" ? canvasFlowNodeGeometry({ data: {
+              hasSourceHandle: roleGroup || metadata.purpose === "storyboard" && mediaOnly,
+              hasTargetHandle: false,
+            } }, bounds) : {}),
             style: { width: bounds.width, height: bounds.height },
-            zIndex: 0,
-            selectable: metadata.collapsed,
-            draggable: true,
-            dragHandle: ".canvas-asset-group__chip",
+            zIndex: -1001,
+            selectable: true,
+            selected,
+            dragHandle: ordinary ? ".canvas-asset-group" : ".canvas-asset-group__chip",
             focusable: false,
-            connectable: mediaOnly || roleGroup,
+            connectable: roleGroup || metadata.purpose === "storyboard" && mediaOnly,
             data: {
-              groupMemberKeys: group.members.map((member) => member.key),
-              hasSourceHandle: mediaOnly || roleGroup || metadata.collapsed,
-              hasTargetHandle: metadata.collapsed,
+              hasSourceHandle: roleGroup || metadata.purpose === "storyboard" && mediaOnly,
+              hasTargetHandle: false,
               sourceHandleLabel: roleGroup ? "连接角色设定与参考图" : mediaOnly ? "连接素材组内的全部素材" : "组内节点的输出连线",
               content: (
                 <AssetGroupFrame
                   group={metadata}
                   members={group.members}
                   selected={selected}
+                  toolbarVisible={toolbarVisible}
+                  ordinary={ordinary}
                   onSelect={() => selectCanvasGroup(group.groupId)}
                   onRename={(name) => updateGroup(group.groupId, { name })}
-                  onContextMenu={(position) => {
-                    selectCanvasGroup(group.groupId);
-                    setGroupContextMenu({ ...position, groupId: group.groupId });
-                  }}
+                  onColor={(color) => updateGroup(group.groupId, { color })}
+                  onLayout={(layout) => layoutCanvasGroup(group.groupId, layout)}
+                  onUngroup={() => dissolveCanvasAssetGroup(group.groupId)}
+                  onResize={(frame) => resizeCanvasGroup(group.groupId, frame)}
+                  onRun={() => requestGroupRun(group.groupId)}
+                  progress={progress}
+                  onStoryboard={allImages ? () => convertCanvasGroupToStoryboard(group.groupId) : undefined}
+                  onSavePreset={group.members.length ? () => showGroupPresetCapture(metadata.name,
+                    metadata.childNodeIds ?? group.members.map(member => member.key)) : undefined}
+                  onDownload={canDownload && isDesktopRuntime() ? () => {
+                    void downloadCanvasArchive(new Set(metadata.childNodeIds ?? group.members.map(member => member.key)), metadata.name);
+                  } : undefined}
+                  downloading={canvasArchiveBusy}
                 />
               ),
             },
@@ -12279,37 +15326,69 @@ export function WorkspaceApp({
       assetLibrarySource,
       canvasAssetGroups,
       canvasGroupMetadata,
-      selectedCanvasNodeKeys,
+      marqueeNodeKeys,
+      selectedGroupableNodeKeys.length,
       selectCanvasGroup,
+      layoutCanvasGroup,
+      showGroupPresetCapture,
+      resizeCanvasGroup,
+      convertCanvasGroupToStoryboard,
+      requestGroupRun,
+      groupRunProgress,
+      handTool,
+      pickingCanvas,
       updateGroup,
       copyCanvasNodes,
       cloudCollection,
       dissolveCanvasAssetGroup,
-      uploadCanvasGroupToLibrary,
+      downloadCanvasArchive,
+      canvasArchiveBusy,
       canvasStore,
     ],
   );
 
   // 旧图片自动卡片仅在已有引用或主动独立展示时保留；新图片结果不再创建 output 节点。
-  // 视频产物按原节点投影。音频只收起已在源节点播放器显示的那张结果卡。
+  // 视频与音频只收起已在源节点播放器显示的那张结果卡，其余任务各自保留。
   // 仅改变画布投影，不删除文件、结果记录或下游引用；源节点删除后产物自然独立显示。
-  const embeddedOutputOwners = useCanvas(useShallow((state) => Object.fromEntries(
-    state.nodes.output.flatMap(output => {
+  const embeddedOutputOwners = useCanvas(useShallow((state) => {
+    if (!state.nodes.output.length) return {};
+    const referenced = new Set<string>();
+    for (const edge of state.graph.edges) {
+      referenced.add(edge.fromKey);
+      if (state.nodeByKey.output.get(edge.toKey)?.sourceNodeId !== edge.fromKey) referenced.add(edge.toKey);
+    }
+    return Object.fromEntries(state.nodes.output.flatMap(output => {
       const source = state.nodeByKey.gen.get(output.sourceNodeId);
       if (output.standalone || !source) return [];
-      const embeddedVideo = output.mediaType === "video" && source.kind === "video" &&
-        (output.origin == null || output.origin === "generation" || output.origin === "long_video");
+      const embeddedVideo = output.mediaType === "video" && source.kind === "video" && !source.config.videoSwitch &&
+        (output.origin == null || output.origin === "generation" || output.origin === "long_video" || output.origin === "toolbox_preset" ||
+          output.taskId === source.config.depthTask?.jobId ||
+          (output.origin === "video_preparation" && output.taskId === source.config.retake?.jobId)) &&
+        latestGenerationPreviewFor(state, source.key)?.key === output.key;
       const embeddedAudio = output.mediaType === "audio" && source.kind === "audio" &&
         (output.origin == null || output.origin === "generation") &&
         latestGenerationPreviewFor(state, source.key)?.key === output.key;
       const legacyImage = output.mediaType === "image" && source.kind === "image" &&
         (output.origin == null || output.origin === "generation") &&
-        !state.graph.edges.some(edge => edge.fromKey === output.key || (edge.toKey === output.key && edge.fromKey !== source.key));
+        !referenced.has(output.key);
       return embeddedVideo || embeddedAudio || legacyImage ? [[output.key, source.key]] : [];
-    }),
-  )));
+    }));
+  }));
   const projectStoryboard = useCallback((state: CanvasReadModel) =>
     storyboardProjectAssets(state, latestGenerationPreviewFor, embeddedOutputOwners), [embeddedOutputOwners]);
+  const storyboardSources = useCanvas(useShallow(state => active && storyboardEnabled
+    ? [state.nodes.gen, state.nodes.asset, state.nodes.output, state.nodes.screenplay, state.nodes.videoClip, state.groups] : []));
+  const storyboardAssets = useMemo(() => active && storyboardEnabled
+    ? projectStoryboard(canvasReadModelOfState(canvasStore.getState())) : [],
+  [active, storyboardEnabled, storyboardSources, projectStoryboard, canvasStore]);
+  const showStoryboardAssets = storyboardEnabled && storyboardLayout.showAssets &&
+    (storyboardAssets.length > 0 || openEmptyStoryboardAssets);
+  const storyboardPaneWidth = storyboardDetailOpen ? storyboardLayout.detailWidth : storyboardLayout.width;
+  const storyboardPaneMinimum = storyboardDetailOpen ? 632 : 224;
+  const storyboardPaneLimit = "calc(100% - min(300px, 50%))";
+  useEffect(() => {
+    if (storyboardAssets.length) setOpenEmptyStoryboardAssets(false);
+  }, [storyboardAssets.length]);
 
   const flowNodes = useMemo<CanvasFlowNode[]>(() => {
     const connectionGroupId =
@@ -12320,6 +15399,7 @@ export function WorkspaceApp({
         : (canvasAssetGroups.find((group) => group.groupId === connectionGroupId)?.members[0] ??
           null);
     const snapshotNodes = canvasStore.getState().nodesById;
+    const groupNodesById = new Map(assetGroupFlowNodes.map(node => [node.id, node]));
     const sourceEntry: CanvasNodeEntry | null =
       connectionSourceKey == null
         ? null
@@ -12332,6 +15412,7 @@ export function WorkspaceApp({
       ...genFlowNodes,
       ...videoClipFlowNodes,
       ...directorFlowNodes,
+      ...shotBreakdownFlowNodes,
       ...resultFlowNodes,
     ];
     const projected = baseNodes.map((baseNode) => {
@@ -12339,6 +15420,9 @@ export function WorkspaceApp({
       // 对象（含 data 引用），memo 化的节点视图因此能跳过未变化节点。输入角标已随
       // 卡片 slot 自订阅，这里只补连线手势的目标高亮。
       const targetEntry = snapshotNodes[baseNode.id] ?? null;
+      const parent = targetEntry?.data.parentId
+        ? groupNodesById.get(assetGroupFlowId(targetEntry.data.parentId)) : undefined;
+      const storyboardCell = targetEntry?.data.parentId && canvasGroupMetadata[targetEntry.data.parentId]?.standaloneStoryboardImageGrid;
       const highlightTarget =
         sourceEntry != null &&
         targetEntry != null &&
@@ -12347,10 +15431,19 @@ export function WorkspaceApp({
         canvasFlowNodeCachesRef.current,
         "final",
         baseNode.id,
-        [baseNode, highlightTarget, collapsedGroupByNode.has(baseNode.id), embeddedOutputOwners[baseNode.id]],
+        [baseNode, highlightTarget, parent?.id, parent?.position.x, parent?.position.y, embeddedOutputOwners[baseNode.id], storyboardCell],
         () => ({
           ...baseNode,
-          hidden: collapsedGroupByNode.has(baseNode.id) || embeddedOutputOwners[baseNode.id] != null,
+          ...(targetEntry && process.env.NODE_ENV !== "test" ? canvasFlowNodeGeometry(baseNode, liveCanvasNodeRect(targetEntry)) : {}),
+          ...(storyboardCell ? {
+            className: [baseNode.className, "canvas-storyboard-image-cell"].filter(Boolean).join(" "),
+            style: { ...baseNode.style, "--storyboard-image-width": `${fitMediaNodeDimensions(16 / 9).width}px`,
+              "--storyboard-image-height": `${fitMediaNodeDimensions(16 / 9).height}px` } as CSSProperties,
+          } : {}),
+          ...(parent ? { parentId: parent.id,
+            position: { x: baseNode.position.x - parent.position.x, y: baseNode.position.y - parent.position.y },
+          } : {}),
+          hidden: embeddedOutputOwners[baseNode.id] != null,
           data: {
             ...baseNode.data,
             highlightTarget,
@@ -12365,6 +15458,7 @@ export function WorkspaceApp({
     marqueeSelectionEpoch,
     assetGroupFlowNodes,
     canvasAssetGroups,
+    canvasGroupMetadata,
     canvasStore,
     assetFlowNodes,
     outputFlowNodes,
@@ -12372,9 +15466,9 @@ export function WorkspaceApp({
     genFlowNodes,
     videoClipFlowNodes,
     directorFlowNodes,
+    shotBreakdownFlowNodes,
     resultFlowNodes,
     connectionSourceKey,
-    collapsedGroupByNode,
     embeddedOutputOwners,
   ]);
 
@@ -12401,8 +15495,8 @@ export function WorkspaceApp({
       const isSelected = state.selection.edgeId === edge.id;
       const visibleFrom = embeddedOutputOwners[edge.fromKey] ?? edge.fromKey;
       const visibleTo = embeddedOutputOwners[edge.toKey] ?? edge.toKey;
-      const source = collapsedGroupByNode.get(visibleFrom) ?? visibleFrom;
-      const target = collapsedGroupByNode.get(visibleTo) ?? visibleTo;
+      const source = visibleFrom;
+      const target = visibleTo;
       return stableCachedItem(
         cache,
         edge.id,
@@ -12427,8 +15521,6 @@ export function WorkspaceApp({
             sourceHandle: "source",
             targetHandle: "target",
             selected: isSelected,
-            selectable: true,
-            focusable: true,
             data: {
               label: `${descriptor.sourceName} → ${descriptor.targetName}`,
               edgeClassName: descriptor.edgeClassName,
@@ -12451,7 +15543,7 @@ export function WorkspaceApp({
       }
     }
     return nextEdges;
-  }, [flowEdgeTokens, selectEdge, selectNode, removeAssetEdge, canvasStore, collapsedGroupByNode, embeddedOutputOwners]);
+  }, [flowEdgeTokens, selectEdge, selectNode, removeAssetEdge, canvasStore, embeddedOutputOwners]);
 
   /*
    * 「隐藏节点连线」只改可见性，不动图数据：连线仍在图里、仍可被选中与
@@ -12470,15 +15562,15 @@ export function WorkspaceApp({
    * expandCanvasGroupPositionChanges 展开成整组位移，单独挪成员会把组
    * 拆散。排序沿用当前的上→下、左→右阅读顺序，用户看到的相对次序不变。
    */
-  const formatCanvasLayout = useCallback(() => {
+  const formatCanvasLayout = useCallback((): boolean => {
     const state = canvasStore.getState();
     const movable = flowNodes.filter(
       (node) => !node.hidden && (assetGroupIdFromFlowId(node.id) != null ||
-        !state.groups[state.nodesById[node.id]?.data.assetGroupId ?? ""]),
+        !state.groups[state.nodesById[node.id]?.data.parentId ?? ""]),
     );
     if (movable.length === 0) {
       toast.error("画布没有可整理的节点");
-      return;
+      return false;
     }
     const ordered = [...movable].sort(
       (left, right) => left.position.y - right.position.y || left.position.x - right.position.x,
@@ -12500,6 +15592,7 @@ export function WorkspaceApp({
         },
       })),
     );
+    return true;
   }, [applyNodeChanges, canvasStore, flowNodes]);
 
   /*
@@ -12512,76 +15605,47 @@ export function WorkspaceApp({
    * 左下控件组按原站收敛成六项后，节点动作（复制 / 粘贴 / 成组 / 删除 / 交付）
    * 的按钮入口一并消失，按原站的分工它们留在**右键菜单**与键盘快捷键里。
    */
-  /*
-   * 分组右键菜单（原站 liblib 的组操作入口）。
-   *
-   * 原站的分组只有「彩色框 + 小标签」两件东西，框上没有工具条；组动作
-   * （复制整组 / 折叠 / 添加到素材库 / 解散）因此收在这里。
-   */
-  const handleGroupContextMenuAction = useCallback(
-    (action: string) => {
-      const target = groupContextMenu;
-      setGroupContextMenu(null);
-      if (target == null) return;
-      const group = canvasAssetGroups.find((item) => item.groupId === target.groupId);
-      if (group == null) return;
-      const metadata = canvasGroupMetadata[group.groupId];
-      switch (action) {
-        case "copyGroup":
-          copyCanvasNodes(new Set(group.members.map((member) => member.key)));
-          return;
-        case "toggleCollapsed":
-          updateGroup(target.groupId, { collapsed: !(metadata?.collapsed ?? false) });
-          return;
-        case "uploadGroup":
-          uploadCanvasGroupToLibrary(target.groupId);
-          return;
-        case "dissolveGroup":
-          dissolveCanvasAssetGroup(target.groupId);
-          return;
-        default:
-          return;
-      }
-    },
-    [
-      canvasAssetGroups,
-      canvasGroupMetadata,
-      copyCanvasNodes,
-      dissolveCanvasAssetGroup,
-      groupContextMenu,
-      updateGroup,
-      uploadCanvasGroupToLibrary,
-    ],
-  );
-
-  const groupContextMenuItems: readonly CanvasContextMenuItem[] = useMemo(() => {
-    const target = groupContextMenu;
-    if (target == null) return [];
-    const group = canvasAssetGroups.find((item) => item.groupId === target.groupId);
-    if (group == null) return [];
-    const metadata = canvasGroupMetadata[group.groupId];
-    return [
-      { id: "copyGroup", label: "复制整组", hint: "复制组内全部节点" },
-      {
-        id: "toggleCollapsed",
-        label: metadata?.collapsed === true ? "展开分组" : "折叠分组",
-      },
-      ...(group.members.some(isUploadableOutput)
-        ? [{ id: "uploadGroup", label: "添加到素材库" as const }]
-        : []),
-      { id: "dissolveGroup", label: "解散分组", danger: true },
-    ];
-  }, [canvasAssetGroups, canvasGroupMetadata, groupContextMenu]);
-
+  const canEditImageLayers = useCallback((output: OutputNodeData | null | undefined): output is OutputNodeData =>
+    output?.mediaType === "image" && Boolean(output.finalPath) && (output.layer != null ||
+      generationTasks.some(task => task.id === output.taskId && task.remoteModelIdSnapshot?.endsWith("/layer-decomposition"))),
+  [generationTasks]);
   const nodeContextMenuItems: readonly CanvasContextMenuItem[] = [
+    ...(canEditImageLayers(contextOutput) ? [{ id: "editImageLayers", label: "编辑分离图层" }] : []),
+    ...(contextCanShare ? [{ id: "shareProductionAsset", label: "加入共享资产" }] : []),
     ...(contextHasMedia ? [
       { id: "createAsset", label: "保存到我的资产", disabled: !isDesktopRuntime() || (!contextMediaPath && contextNodeEntry?.type !== "asset") },
       { id: "createSubject", label: "创建主体", disabled: true },
-      { id: "download", label: "下载", disabled: !contextMediaPath || !isDesktopRuntime(), separatorBefore: true },
+      {
+        id: "download",
+        label: "下载",
+        disabled: !contextMediaPath || !isDesktopRuntime(),
+        separatorBefore: true,
+        ...(contextMediaType === "image"
+          ? {
+              children: IMAGE_EXPORT_FORMATS.map((entry) => ({
+                id: `download-image-${entry.format}`,
+                label: entry.label,
+                shortcut: `.${entry.extension}`,
+              })),
+            }
+          : contextMediaType === "video"
+            ? {
+                children: [
+                  { id: "download", label: "下载原视频" },
+                  ...VIDEO_GIF_PRESETS.map((preset, index) => ({
+                    id: `download-video-gif-${preset.id}`,
+                    label: preset.label,
+                    shortcut: preset.detail,
+                    ...(index === 0 ? { separatorBefore: true } : {}),
+                  })),
+                ],
+              }
+            : {}),
+      },
     ] : []),
     { id: "copyNode", label: "复制节点", hint: "仅复制当前节点", shortcut: "mod+c" },
     ...(contextImage?.src ? [{ id: "copyImage", label: "复制图片" }] : []),
-    { id: "duplicate", label: "创建副本", hint: "复制当前节点及其参数", shortcut: "mod+d" },
+    { id: "duplicate", label: "创建副本", hint: "保留当前节点及其入边", shortcut: "mod+d" },
     { id: "paste", label: "粘贴", shortcut: "mod+v", disabled: !canPasteCanvasNodes },
     { id: "remove", label: "删除", shortcut: "Del" },
     { id: "copyToClipboard", label: "复制到剪贴板", separatorBefore: true },
@@ -12589,17 +15653,33 @@ export function WorkspaceApp({
 
   const groupSelectedCanvasNodes = useCallback(() => {
     if (!canGroupSelectedNodes) return;
-    if (groupNodes(selectedGroupableNodeKeys, assetGroupKey()) !== "applied") {
+    const id = assetGroupKey();
+    const { nodesById, groups } = canvasStore.getState();
+    const keys = [...selectedCanvasOperationKeys()];
+    const hasVideoSwitch = keys.some(key => {
+      const entry = nodesById[key];
+      return entry?.type === "gen" && entry.data.kind === "video" && !!entry.data.config.videoSwitch;
+    });
+    const names = new Set(Object.values(groups).map(group => group.name));
+    let index = 1;
+    while (names.has(`分组 ${index}`)) index += 1;
+    const selectionFrame = selectedGroupIds.flatMap(groupId => {
+      const bounds = groups[groupId]?.frame;
+      return bounds ? [bounds] : [];
+    }).reduce<CanvasNodeRect | undefined>((frame, bounds) => frame ? containCanvasGroupMembers(frame, bounds) : bounds, undefined);
+    const members = keys.flatMap(key => nodesById[key] ? [nodesById[key]!.data] : []);
+    const memberBounds = members.length ? assetGroupBounds(members) : undefined;
+    const frame = selectionFrame && memberBounds ? containCanvasGroupMembers(selectionFrame, memberBounds) : selectionFrame ?? memberBounds;
+    const group = { id, name: `分组 ${index}`, ...(frame ? { frame } : {}),
+      childNodeIds: keys,
+      ...(hasVideoSwitch ? { purpose: "video-switch" as const } : {}) };
+    if (groupNodes(keys, id, { group, positions: [], replaceGroups: selectedGroupIds }) !== "applied") {
       toast.info("所选节点已在同一组");
       return;
     }
-    setNodeMarquee(false);
-    setMarqueeNodeKeys(new Set());
-    selectNode(null);
-    selectEdge(null);
+    selectCanvasGroup(id);
     setMarqueeSelectionEpoch((epoch) => epoch + 1);
-    toast.success(`已成组，共 ${selectedGroupableNodeKeys.length} 个节点`);
-  }, [groupNodes, canGroupSelectedNodes, selectEdge, selectedGroupableNodeKeys, selectNode]);
+  }, [canvasStore, groupNodes, canGroupSelectedNodes, selectCanvasGroup, selectedCanvasOperationKeys, selectedGroupIds]);
 
   const handleNodeContextMenuAction = useCallback(
     (action: string) => {
@@ -12607,6 +15687,40 @@ export function WorkspaceApp({
       setNodeContextMenu(null);
       if (target == null) return;
       switch (action) {
+        case "editImageLayers":
+          if (canEditImageLayers(contextOutput)) setLayerComposition({ nodeKey: target.nodeKey, source: contextOutput });
+          return;
+        case "shareProductionAsset": {
+          const entry = contextNodeEntry;
+          if (!entry || !contextCanShare) return;
+          let media: SharedProductionAssetDraft["media"];
+          if (entry.type === "asset" && contextLibraryMedia) {
+            media = {
+              target: assetNodeReferenceTarget(entry.data),
+              previewUrl: entry.data.videoUrl ?? entry.data.previewUrl,
+            };
+          } else if (contextHasMedia && contextMediaPath) {
+            media = {
+              target: { kind: "local_file", path: contextMediaPath, mediaType: contextMediaType },
+              previewUrl: toMediaSrc(contextMediaPath),
+            };
+          }
+          const text = entry.type === "gen" && entry.data.kind === "prompt"
+            ? promptContents.read(entry.data.key)?.plainText || entry.data.config.generatedPrompt || entry.data.config.sourcePrompt || "" : "";
+          const shared = "sharedProductionAsset" in entry.data ? entry.data.sharedProductionAsset : undefined;
+          setSharedAssetDraft({
+            nodeKey: entry.data.key,
+            draft: {
+              sourceKey: JSON.stringify(["canvas", canvasId, entry.data.key]),
+              sharedId: shared?.id,
+              kind: shared?.kind ?? (media ? "media" : "scene"),
+              name: ("name" in entry.data && entry.data.name) || contextMediaName,
+              description: text,
+              media,
+            },
+          });
+          return;
+        }
         case "createAsset":
           if (contextNodeEntry?.type === "asset") {
             handleSaveAssetNodeToLibrary(target.nodeKey, "local");
@@ -12622,11 +15736,44 @@ export function WorkspaceApp({
           }
           return;
         case "download":
-          if (contextMediaPath) void exportArtifactToDesktop(contextMediaPath,
-            artifactFileName(contextMediaName, contextMediaPath))
-            .then(saved => { if (saved) toast.success("已下载"); })
-            .catch((error: unknown) => toast.error(`下载失败：${backendErrorMessage(error)}`));
+          if (contextMediaPath) {
+            const mediaKind = contextMediaType === "image" || contextMediaType === "video" || contextMediaType === "audio"
+              ? contextMediaType : "other";
+            void exportArtifactWithResult(contextMediaPath, artifactFileName(contextMediaName, contextMediaPath), { mediaKind })
+              .then(saved => { if (saved) toast.success(exportSuccessToastMessage(saved, mediaKind)); })
+              .catch((error: unknown) => toast.error(`下载失败：${backendErrorMessage(error)}`));
+          }
           return;
+        case "download-image-png":
+        case "download-image-jpg":
+        case "download-image-gif": {
+          const format = action === "download-image-png" ? "png" : action === "download-image-jpg" ? "jpg" : "gif";
+          if (contextMediaPath) {
+            void exportArtifactWithResult(contextMediaPath, artifactFileName(contextMediaName, contextMediaPath), {
+              mediaKind: "image",
+              format,
+            })
+              .then(saved => { if (saved) toast.success(exportSuccessToastMessage(saved, "image")); })
+              .catch((error: unknown) => toast.error(`下载失败：${backendErrorMessage(error)}`));
+          }
+          return;
+        }
+        case "download-video-gif-standard":
+        case "download-video-gif-hd":
+        case "download-video-gif-sticker": {
+          const presetId = action.replace("download-video-gif-", "");
+          const preset = VIDEO_GIF_PRESETS.find((item) => item.id === presetId) ?? VIDEO_GIF_PRESETS[0]!;
+          if (contextMediaPath) {
+            void exportArtifactWithResult(contextMediaPath, artifactFileName(contextMediaName, contextMediaPath), {
+              mediaKind: "video",
+              format: "gif",
+              gifOptions: preset.options,
+            })
+              .then(saved => { if (saved) toast.success(exportSuccessToastMessage(saved, "video")); })
+              .catch((error: unknown) => toast.error(`导出 GIF 失败：${backendErrorMessage(error)}`));
+          }
+          return;
+        }
         case "copyToClipboard":
           if (contextNodeEntry) void copyTextToClipboard(JSON.stringify(contextNodeEntry, null, 2))
             .then(() => toast.success("已复制到剪贴板"))
@@ -12639,7 +15786,7 @@ export function WorkspaceApp({
           return;
         case "downloadImage":
           if (contextImage?.localPath) void downloadCanvasImage(contextImage)
-            .then(saved => { if (saved) toast.success("图片已保存"); })
+            .then(saved => { if (saved) toast.success(exportSuccessToastMessage(saved, "image")); })
             .catch((error: unknown) => toast.error(`下载失败：${backendErrorMessage(error)}`));
           return;
         case "copyNode":
@@ -12647,17 +15794,7 @@ export function WorkspaceApp({
           void copyCanvasNodes(new Set([target.nodeKey]));
           return;
         case "duplicate": {
-          if (contextImage) {
-            const duplicate = duplicateCanvasImage(collectCanvasDocument(), target.nodeKey);
-            if (!duplicate) { toast.error("图片尚未保存，暂时无法创建副本。"); return; }
-            insertSubgraph(duplicate.nodes, duplicate.edges, { selectNodeKey: duplicate.keys[0] ?? null, groups: duplicate.groups });
-            for (const [key, document] of Object.entries(duplicate.promptContents)) promptContents.restoreDocument(key, document);
-            setMarqueeNodeKeys(new Set());
-            selectEdge(null);
-            return;
-          }
-          const captured = copyCanvasNodes(new Set([target.nodeKey]));
-          if (captured != null) pasteCopiedCanvasNodes(captured);
+          duplicateCanvasNodes(new Set([target.nodeKey]));
           return;
         }
         case "paste":
@@ -12665,17 +15802,7 @@ export function WorkspaceApp({
             toast.error("请先复制画布节点");
             return;
           }
-          pasteCopiedCanvasNodes();
-          return;
-        case "group":
-          if (canGroupSelectedNodes && selectedCanvasNodeKeys.has(target.nodeKey)) {
-            groupSelectedCanvasNodes();
-            return;
-          }
-          selectNode(target.nodeKey);
-          toast.error("成组需要选中至少两个节点", {
-            description: "先在画布上框选多个节点，再按 ⌘G（Ctrl+G）。",
-          });
+          pasteCopiedCanvasNodes(undefined, dropClientPointToBoard(target.x, target.y));
           return;
         case "remove":
           removeSelectedCanvasNode(target.nodeKey);
@@ -12698,10 +15825,16 @@ export function WorkspaceApp({
     },
     [
       artifactDeliveryBusy,
-      canGroupSelectedNodes,
       canPasteCanvasNodes,
       copyCanvasNodes,
+      canvasId,
+      contextCanShare,
+      contextHasMedia,
       contextImage,
+      contextOutput,
+      canEditImageLayers,
+      contextLibraryMedia,
+      contextMediaType,
       contextNodeEntry,
       contextMediaPath,
       contextMediaName,
@@ -12715,22 +15848,44 @@ export function WorkspaceApp({
       removeSelectedCanvasNode,
       exportSelectedArtifacts,
       formatCanvasLayout,
-      groupSelectedCanvasNodes,
       nodeContextMenu,
       pasteCopiedCanvasNodes,
-      selectedCanvasNodeKeys,
+      duplicateCanvasNodes,
+      dropClientPointToBoard,
       selectNode,
     ],
   );
 
   const handleFlowNodesChange = useCallback(
     (changes: NodeChange<CanvasFlowNode>[]) => {
+      if (changes.some(change => change.type === "dimensions" && change.resizing === true && assetGroupIdFromFlowId(change.id) != null)) return;
       const persistedChanges: CanvasStoreNodeChange[] = [];
+      const state = canvasStore.getState();
       for (const change of changes) {
         if (change.type === "position" && change.position) {
           // LiveCanvasFlow 已逐帧应用拖动位置；这里只在结束时回存业务状态与历史。
           if (change.dragging !== true && !canvasCopyDrag.current) {
-            persistedChanges.push({ type: "position", key: change.id, position: change.position });
+            const node = state.nodesById[change.id];
+            const isDirectDrag = change.dragging === false && node && draggedCanvasKeys.current.has(change.id);
+            const origin = node?.data.parentId ? state.groups[node.data.parentId]?.frame : undefined;
+            if (!node || !isDirectDrag || node.type === "screenplay") {
+              persistedChanges.push({ type: "position", key: change.id, position: change.position, parentRelative: true });
+              continue;
+            }
+            const position = { x: change.position.x + (origin?.x ?? 0), y: change.position.y + (origin?.y ?? 0) };
+            const dimensions = liveCanvasNodeRect(node);
+            const right = position.x + dimensions.width;
+            const bottom = position.y + dimensions.height;
+            const stillInside = origin && position.x < origin.x + origin.width && position.y < origin.y + origin.height &&
+              right > origin.x && bottom > origin.y;
+            const target = stillInside ? node.data.parentId : Object.values(state.groups).find(group => {
+              const bounds = group.frame;
+              return group.purpose !== "storyboard" && group.purpose !== "character" && group.purpose !== "breakdown" &&
+                bounds && position.x >= bounds.x && position.y >= bounds.y &&
+                right <= bounds.x + bounds.width && bottom <= bounds.y + bounds.height;
+            })?.id;
+            persistedChanges.push({ type: "position", key: change.id, position });
+            if (node.data.parentId !== target) persistedChanges.push({ type: "parent", key: change.id, parentId: target ?? null });
           }
         } else if (change.type === "dimensions" && change.dimensions) {
           // 受控模式：把 RF 实测尺寸回存到节点数据，节点对象重建时 RF 才能保留 handleBounds。
@@ -12747,6 +15902,7 @@ export function WorkspaceApp({
           }
           // The marquee owns its selection until the gesture ends.
           if (nodeMarquee) continue;
+          if (assetGroupIdFromFlowId(change.id) != null) continue;
           persistedChanges.push({
             type: "select",
             key: change.id,
@@ -12756,15 +15912,19 @@ export function WorkspaceApp({
       }
       applyNodeChanges(persistedChanges);
     },
-    [applyNodeChanges, nodeMarquee],
+    [applyNodeChanges, canvasStore, nodeMarquee],
   );
 
+  const draggedCanvasKeys = useRef(new Set<string>());
   const canvasCopyDrag = useRef<{
     readonly key: string;
     readonly origin: { x: number; y: number };
     readonly source: CanvasNodeClipboard;
   } | null>(null);
   const handleFlowNodeDragStart: OnNodeDrag<CanvasFlowNode> = (event, node, draggedNodes) => {
+    const candidates = draggedNodes.length ? draggedNodes : [node];
+    draggedCanvasKeys.current = candidates.some(candidate => assetGroupIdFromFlowId(candidate.id) != null)
+      ? new Set() : new Set(candidates.map(candidate => candidate.id));
     canvasCopyDrag.current = null;
     if (!("button" in event) || !event.altKey || event.getModifierState("AltGraph")) return;
     const keys = new Set((draggedNodes.length ? draggedNodes : [node]).map(item => item.id));
@@ -12772,16 +15932,13 @@ export function WorkspaceApp({
     for (const key of [...keys]) {
       const groupId = assetGroupIdFromFlowId(key);
       if (groupId != null) for (const entry of entries) {
-        if (entry.data.assetGroupId === groupId) keys.add(entry.data.key);
+        if (entry.data.parentId === groupId) keys.add(entry.data.key);
       }
     }
     const source = captureCanvasNodes(collectCanvasDocument(), keys,
       event.ctrlKey || event.metaKey ? (keys.size === 1 ? "incoming" : "internal") : "none");
     if (!source.nodes.length) return;
-    const groupId = assetGroupIdFromFlowId(node.id);
-    const state = canvasStore.getState();
-    const origin = groupId != null ? assetGroupBounds(entries.filter(entry => entry.data.assetGroupId === groupId).map(entry => entry.data))
-      : state.nodesById[node.id]?.data;
+    const origin = node.position;
     if (origin) canvasCopyDrag.current = { key: node.id, origin: { x: origin.x, y: origin.y }, source };
   };
 
@@ -12794,20 +15951,13 @@ export function WorkspaceApp({
         const end = nodes.find(item => item.id === copied.key)?.position ?? node.position;
         const offset = { x: end.x - copied.origin.x, y: end.y - copied.origin.y };
         if (offset.x !== 0 || offset.y !== 0) {
-          insertCopiedCanvasNodes(copied.source, offset);
+          insertCopiedCanvasNodes(copied.source, offset, true);
           toast.success(`已复制 ${copied.source.nodes.length} 个节点`);
         }
-        return;
       }
-      applyNodeChanges(
-        nodes.map((draggedNode) => ({
-          type: "position" as const,
-          key: draggedNode.id,
-          position: draggedNode.position,
-        })),
-      );
+      window.queueMicrotask(() => { draggedCanvasKeys.current.clear(); });
     },
-    [applyNodeChanges, insertCopiedCanvasNodes],
+    [insertCopiedCanvasNodes],
   );
 
   const handleFlowEdgesChange = (changes: EdgeChange<CanvasFlowEdge>[]) => {
@@ -12890,8 +16040,7 @@ export function WorkspaceApp({
   const handleConnectionQuickAdd = (kind: CanvasQuickAddKind) => {
     if (!connectionQuickAdd) return;
     /*
-     * 原站有、本项目后端尚未提供的节点类型（导演台 / 逐帧拉片 / 音频 / 参考节点）：
-     * 条目与文案按原站保留，点击给出明确说明，不静默失败。
+     * 参考节点尚未接入，点击时给出说明。
      */
     const choice = CANVAS_QUICK_ADD_CHOICES.find((item) => item.kind === kind);
     if (choice?.available === false) {
@@ -12916,9 +16065,7 @@ export function WorkspaceApp({
      * 偏上偏下几十像素）；原节点不在 store 里（素材组框是渲染出来的伪节点）时
      * 退回点击点。素材组那条分支也走同一份落点，否则新节点会压在手柄上。
      */
-    let landing = (kind === "screenplay" || kind === "director") && !connection && connectionQuickAdd.aboveTrigger
-      ? { ...boardPosition, y: boardPosition.y - Math.min(100, 80 / (flowInstanceRef.current?.getZoom() ?? 1)) }
-      : boardPosition;
+    let landing = boardPosition;
     if (besidePort) {
       const size = quickAddNodeDimensions(kind);
       if (size.width > 0) {
@@ -12945,14 +16092,15 @@ export function WorkspaceApp({
       if (state.groups[sourceGroupId]?.purpose === "character") {
         if (kind !== "image" && kind !== "video") return;
         const edges = Object.values(state.nodesById).flatMap((source) => {
-          if (source.data.assetGroupId !== sourceGroupId || !isSupportedConnection(source, entry)) return [];
+          if (source.data.parentId !== sourceGroupId || !isSupportedConnection(source, entry)) return [];
           return [{ id: source.data.key + "->" + entry.data.key, fromKey: source.data.key, toKey: entry.data.key }];
         });
         insertSubgraph([entry], edges, { selectNodeKey: entry.data.key });
         return;
       }
-      insertSubgraph([entry], [], { selectNodeKey: entry.data.key });
+      const result = insertSubgraph([entry], [], { selectNodeKey: entry.data.key });
       connectAssetGroup(sourceGroupId, entry.data.key);
+      if (result === "applied" && entry.type === "screenplay") revealClippedNode(entry.data.key);
       frontendLog(
         "info",
         `[canvas] 菜单创建节点并接入素材组: key=${entry.data.key}, kind=${kind}, group=${sourceGroupId}`,
@@ -12968,7 +16116,8 @@ export function WorkspaceApp({
         connection.handleType === "source" ? [endpoint, entry] : [entry, endpoint];
       if (!isSupportedConnection(source, target)) {
         if (source.type === "asset" && source.data.libraryResource) {
-          toast.error(source.data.libraryResource.kind === "style" ? "请选择图片节点来引用风格。" : "请选择视频节点来引用特效。");
+          const resource = source.data.libraryResource;
+          toast.error(`请选择能引用${canvasLibraryResourceLabel(resource)}的生成节点。`);
         }
         return;
       }
@@ -12976,9 +16125,12 @@ export function WorkspaceApp({
       const toKey = target.data.key;
       edges.push({ id: `${fromKey}->${toKey}`, fromKey, toKey });
     }
-    insertSubgraph([entry], edges, {
+    const result = insertSubgraph([entry], edges, {
       selectNodeKey: entry.data.key,
     });
+    if (result === "applied" && (entry.type === "screenplay" || kind === "video_switch")) {
+      revealClippedNode(entry.data.key, endpoint?.data.key);
+    }
     selectEdge(null);
     frontendLog(
       "info",
@@ -12986,53 +16138,81 @@ export function WorkspaceApp({
     );
   };
 
-  const uploadQuickAddMedia = async () => {
-    if (!connectionQuickAdd) return;
-    const anchor = connectionQuickAdd.boardPosition;
+  const importUploadedPathsToBoard = async (paths: readonly string[], anchor: { x: number; y: number }) => {
+    if (!activeRef.current || paths.length === 0) return;
+    if (paths.length > 15) toast.warning("最多可上传 15 个文件");
+    const batch = paths.slice(0, 15);
+    const media = batch.filter(path => !isCanvasUploadText(path));
+    const textFiles = batch.filter(isCanvasUploadText);
+    const documents: Record<string, PromptContentDocumentV1> = {};
+    const entries: CanvasNodeEntry[] = [];
+    const failed: string[] = [];
+    const read = await Promise.allSettled(textFiles.map(readCanvasUploadText));
+    if (!activeRef.current) return;
+    const occupied = [...externalDropPlacementRef.current.occupied];
+    for (const item of read) {
+      if (item.status === "rejected") {
+        failed.push(backendErrorMessage(item.reason));
+        continue;
+      }
+      const { name, text } = item.value;
+      const node = createGenNode("prompt", anchor.x, anchor.y);
+      if (node.kind !== "prompt") continue;
+      const rect = liveCanvasNodeRect({ type: "gen", data: node });
+      const position = nearestAvailableNodePosition(rect, occupied);
+      occupied.push({ ...rect, ...position });
+      entries.push({ type: "gen", data: {
+        ...node, ...position, name, config: { ...node.config, generatedPrompt: text },
+      } });
+      documents[node.key] = { schema: "prompt-content", version: 1, items: [{ kind: "text", text }] };
+    }
+    if (entries.length > 0) {
+      const result = insertSubgraph(entries, []);
+      if (result === "applied") {
+        promptContents.restoreSubset(documents);
+        canvasStore.getState().setPromptDocuments(promptContents.snapshotAll());
+        scheduleCanvasSaveRef.current();
+        externalDropPlacementRef.current = { ...externalDropPlacementRef.current, occupied };
+        toast.success(`已将 ${entries.length} 份文本放入画布`);
+      } else {
+        failed.push("文本未能放入画布。");
+      }
+    }
+    if (failed.length > 0) toast.error("有文本文件未能导入", { description: failed[0] });
+    if (media.length) await importCanvasMedia(media, anchor);
+  };
+
+  const uploadQuickAddMedia = async (anchor: { x: number; y: number }) => {
+    const trigger = canvasViewportRef.current;
     closeConnectionQuickAdd();
     try {
-      const paths = await pickLocalMediaFiles();
-      if (paths.length) await importCanvasMedia(paths, anchor);
+      const paths = await pickCanvasUploadFiles();
+      await importUploadedPathsToBoard(paths, anchor);
     } catch (error) {
       toast.error("上传素材失败", { description: backendErrorMessage(error) });
+    } finally {
+      if (document.activeElement === document.body && trigger?.isConnected) trigger.focus({ preventScroll: true });
     }
   };
   const selectQuickAddHistory = () => {
     if (!connectionQuickAdd) return;
+    historyResourceReturnFocus.current = canvasViewportRef.current;
     setHistoryResourceAnchor(connectionQuickAdd.boardPosition);
-    setHistoryInitialTaskId(null);
-    setHistoryOpen(true);
     closeConnectionQuickAdd();
   };
-  const addQuickAddHistoryResult = async (result: GenerationResultRecord) => {
-    if (!historyResourceAnchor || !result.finalPath || result.saveStatus !== "succeeded") {
-      throw new Error("请先将生成结果保存到本机。");
-    }
-    if (!(await importCanvasMedia([result.finalPath], historyResourceAnchor))) {
-      throw new Error("无法导入该结果，请确认本机文件仍可读取。");
-    }
-    closeHistory();
+  const openCanvasSearch = () => {
+    assetDrawerTriggerRef.current = canvasViewportRef.current;
+    closeConnectionQuickAdd();
+    setRailPanel(null);
+    setNodeListOpenedFromPointer(false);
+    onAssetDrawerTabChange("canvas");
+    requestCanvasSearch(request => request + 1);
   };
-  const readQuickAddSearchNodes = (): readonly QuickAddSearchNode[] =>
-    Object.values(canvasStore.getState().nodesById).flatMap(entry => {
-      const { key } = entry.data;
-      if (embeddedOutputOwners[key]) return [];
-      const kind = entry.type === "gen" ? entry.data.kind === "prompt" ? "text" : entry.data.kind
-        : entry.type === "asset" ? entry.data.kind
-          : entry.type === "output" ? entry.data.mediaType
-            : entry.type === "videoClip" ? "video_clip" : entry.type;
-      const choice = CANVAS_QUICK_ADD_CHOICES.find(item => item.kind === kind);
-      const typeLabel = choice?.label ?? (entry.type === "result" ? "结果" : "素材");
-      const label = "name" in entry.data && typeof entry.data.name === "string" ? entry.data.name.trim() : "";
-      return [{ key, label: label || typeLabel + "节点", typeLabel, icon: choice?.icon ?? "file-text" }];
-    });
   const locateQuickAddNode = (key: string) => {
     const entry = canvasEntryByKey(key);
     if (!entry) return;
     const { x, y, width, height } = liveCanvasNodeRect(entry);
     closeConnectionQuickAdd();
-    const groupId = entry.data.assetGroupId;
-    if (groupId && canvasGroupMetadata[groupId]?.collapsed) updateGroup(groupId, { collapsed: false });
     setNodeMarquee(false);
     setMarqueeNodeKeys(new Set());
     selectEdge(null);
@@ -13040,81 +16220,429 @@ export function WorkspaceApp({
     const flow = flowInstanceRef.current;
     if (flow) void flow.setCenter(x + width / 2, y + height / 2, { zoom: flow.getZoom(), duration: 200 });
   };
-
-  /**
-   * 空画布快捷入口：在画布中心建一个对应类型的节点。
-   *
-   * 原站空画布上的五个入口（图片生成 / 视频生成 / 音频生成 / 剧本生成 / 智能剪辑）
-   * 就是这么用的；未接入的类型按约定给出明确说明，不静默失败。
-   */
-  const createNodeFromEmptyCanvas = useCallback(
-    (kind: CanvasQuickAddKind) => {
-      const choice = CANVAS_QUICK_ADD_CHOICES.find((item) => item.kind === kind);
-      if (choice?.available === false) {
-        toast.error(`${choice.label}后端暂未接入`, {
-          description: "原站 liblib 画布有这一类节点，本项目的后端服务尚未提供；入口按原站保留。",
-        });
-        return;
+  function renameNodeFromList(key: string, name: string) {
+    const entry = canvasStore.getState().nodesById[key];
+    if (!entry || entry.type === "result") return;
+    if (entry.type === "output") {
+      const validation = validateArtifactName(name);
+      if (validation) { toast.error(validation); return; }
+      void renameOutputNode(key, name).catch(error => toast.error("重命名失败：" + backendErrorMessage(error)));
+    } else {
+      patchNode(entry.type, key, node => ({ ...node, name }));
+    }
+  }
+  function previewNodeFromList(key: string) {
+    const entry = canvasStore.getState().nodesById[key];
+    if (!entry) return;
+    if (entry.type === "asset") setPreviewAssetNodeKey(key);
+    else if (entry.type === "output" || (entry.type === "gen" && entry.data.kind === "image")) setPreviewOutputNodeKey(key);
+    else {
+      const output = canvasNodesNow("output").filter(node => embeddedOutputOwners[node.key] === key).at(-1);
+      if (output) setPreviewOutputNodeKey(output.key);
+    }
+  }
+  function runNodeListAction(key: string, action: CanvasNodeListAction) {
+    const entry = canvasStore.getState().nodesById[key];
+    if (!entry) return;
+    if (action === "duplicate") { duplicateCanvasNodes(new Set([key])); return; }
+    if (action === "remove") {
+      if (entry.type === "screenplay" && !window.confirm("删除剧本节点后，数据可能会丢失。确定要删除吗？")) return;
+      if (entry.type === "director" || entry.type === "shotBreakdown") removeCanvasNode(key);
+      else removeSelectedCanvasNode(key);
+      return;
+    }
+    const embedded = canvasNodesNow("output").filter(node => embeddedOutputOwners[node.key] === key).at(-1);
+    const output = canvasDrawerOutput(entry, embedded);
+    const displayName = canvasGroupMemberName(entry.data);
+    const save = async (path: string) => {
+      const target = await downloadArtifactToDesktop(path, artifactFileName(displayName, path));
+      toast.success("已下载", { description: target });
+    };
+    const reportDownloadError = (error: unknown) => toast.error("下载失败：" + backendErrorMessage(error));
+    if (action === "download" && output?.finalPath) {
+      void save(output.finalPath).catch(reportDownloadError);
+      return;
+    }
+    const target = entry.type === "asset" && isMediaGroupMember(entry.data) ? assetNodeReferenceTarget(entry.data)
+      : output && outputNodeReferenceTarget(output);
+    if (!target) return;
+    if (action === "agent") {
+      setLibraryDirectorRequest({ id: crypto.randomUUID(), references: [{ target, displayName }] });
+      setDirectorOpen(true);
+      return;
+    }
+    void prepareCanvasMediaSource(target).then(async prepared => {
+      try {
+        await save(prepared.path);
+      } finally {
+        await prepared.release();
       }
-      const center = viewportCenterBoardCoordinates();
-      const entry = createQuickAddEntry(kind, center.x, center.y);
-      insertSubgraph([entry], [], { selectNodeKey: entry.data.key });
-      selectEdge(null);
-      frontendLog("info", `[canvas] 空画布入口创建节点: key=${entry.data.key}, kind=${kind}`);
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- createQuickAddEntry 是普通函数，放进依赖会让回调每次渲染都变
-    [insertSubgraph, selectEdge],
-  );
+    }).catch(reportDownloadError);
+  }
+  const runHomeLaunch = useEffectEvent((request: {
+    readonly id: string;
+    readonly prompt?: string;
+    readonly files?: readonly string[];
+    readonly homePayload?: HomeComposerSubmitPayload;
+  }) => {
+    onHomeLaunchHandled?.(request.id);
+    if (request.homePayload) {
+      const payload = request.homePayload;
+      setHomeDirectorPrompt({
+        id: request.id,
+        text: payload.prompt,
+        attachments: payload.attachments,
+        skill: payload.skill,
+        plugins: payload.plugins,
+        autoSend: payload.autoSend,
+        computerUseWelcome: payload.computerUseWelcome,
+        ...(payload.presetId ? { presetId: payload.presetId } : {}),
+        ...(payload.skillAssistant ? { skillAssistant: true } : {}),
+        ...(payload.editSkill ? { editSkill: payload.editSkill } : {}),
+      });
+      setDirectorOpen(true);
+      return;
+    }
+    if (request.files && request.files.length > 0) {
+      void importUploadedPathsToBoard(request.files, viewportCenterBoardCoordinates()).catch(error => {
+        toast.error("导入本地文件失败", { description: backendErrorMessage(error) });
+      });
+    }
+    if (request.prompt && request.prompt.trim().length > 0) {
+      setHomeDirectorPrompt({ id: request.id, text: request.prompt.trim(), autoSend: true });
+      setDirectorOpen(true);
+    }
+  });
+  useEffect(() => {
+    if (!active || !canvasHydrated || !homeLaunchRequest) return;
+    const frame = requestAnimationFrame(() => runHomeLaunch(homeLaunchRequest));
+    return () => cancelAnimationFrame(frame);
+  }, [active, canvasHydrated, homeLaunchRequest]);
+
+  const focusLibrarySource = useEffectEvent((key: string) => {
+    if (canvasEntryByKey(key)) locateQuickAddNode(key);
+    else toast.error("原生成节点已移除，可以从资产库将产物添加到画布。");
+    onAssetSourceShown();
+  });
+  useEffect(() => {
+    if (!active || !canvasHydrated || !assetSourceNodeId) return;
+    const frame = requestAnimationFrame(() => focusLibrarySource(assetSourceNodeId));
+    return () => cancelAnimationFrame(frame);
+  }, [active, assetSourceNodeId, canvasHydrated]);
+
+  function sendLibraryItemsToDirector(items: readonly LibraryItem[]) {
+    const references = items.flatMap((item): PromptReferenceInput[] => {
+      const media = item.history;
+      if (media) return [{ displayName: item.asset.name, target: {
+        kind: "local_result", generationTaskId: media.taskId, resultIndex: media.resultIndex, mediaType: media.mediaType,
+      } }];
+      const { target } = characterSourceFromAsset(item.asset);
+      return target ? [{ displayName: item.asset.name, target }] : [];
+    });
+    if (references.length === 0) {
+      toast.error("无法读取选中资产的引用信息。");
+      return false;
+    }
+    setLibraryDirectorRequest({ id: crypto.randomUUID(), references });
+    setDirectorOpen(true);
+    return true;
+  }
+
+  const createHomeNode = (kind: CanvasQuickAddKind, position = viewportCenterBoardCoordinates()) => {
+    const choice = CANVAS_QUICK_ADD_CHOICES.find(item => item.kind === kind);
+    if (choice?.available === false) {
+      toast.error(`${choice.label}后端暂未接入`);
+      return;
+    }
+    const entry = createQuickAddEntry(kind, position.x, position.y);
+    if (insertSubgraph([entry], [], { selectNodeKey: entry.data.key }) !== "applied") return null;
+    setNodeMarquee(false);
+    setMarqueeNodeKeys(new Set());
+    selectEdge(null);
+    frontendLog("info", `[canvas] 空画布入口创建节点: key=${entry.data.key}, kind=${kind}`);
+    return entry.data.key;
+  };
+
+  const clearRailHoverSwitch = () => {
+    window.clearTimeout(railHoverSwitchTimerRef.current);
+    railHoverSwitchTimerRef.current = undefined;
+  };
+
+  const closeRailPanel = (restoreFocus = true) => {
+    clearRailHoverSwitch();
+    setRailPanel(null);
+    setRailPanelInstant(false);
+    setSquareReplacement(null);
+    if (restoreFocus) railTriggerRef.current?.focus({ preventScroll: true });
+  };
+
+  useEscapeHandler({
+    canHandle: () => railPanel !== null,
+    handle: () => closeRailPanel(),
+  }, active && !storyboardEnabled && railPanel !== null && !featuresOpen);
+
+  const chooseRailNode = (kind: CanvasQuickAddKind, point?: { x: number; y: number }) => {
+    const viewport = canvasViewportRef.current;
+    if (!viewport || (point && !viewport.contains(document.elementFromPoint(point.x, point.y)))) return;
+    const position = point ? dropClientPointToBoard(point.x, point.y) : viewportCenterBoardCoordinates();
+    if (!position) return;
+    const key = createHomeNode(kind, position);
+    if (!key) return;
+    closeRailPanel(false);
+    viewport.focus({ preventScroll: true });
+    if (!point) window.requestAnimationFrame(() => {
+      const entry = canvasEntryByKey(key);
+      const flow = flowInstanceRef.current;
+      if (!activeRef.current || !entry || !flow) return;
+      const { x, y, width, height } = liveCanvasNodeRect(entry);
+      void flow.setCenter(x + width / 2, y + height / 2, { zoom: flow.getZoom(), duration: 220 });
+    });
+  };
+
+  const openCanvasGuide = () => {
+    if (singleSelectedNode?.type === "screenplay" && screenplayManuscript(singleSelectedNode.data)) {
+      locateDirectorPlan([singleSelectedNode.data.key], window.innerWidth - Math.min(272, window.innerWidth / 4), 1.15);
+      selectNode(singleSelectedNode.data.key);
+      setGuideOpen(false);
+      setManuscriptGuide({ key: singleSelectedNode.data.key, step: 0 });
+      return;
+    }
+    setGuideOpen(true);
+  };
+
+  const applyRailHoverTool = (tool: CanvasMainHoverTool, trigger: HTMLButtonElement, instant: boolean) => {
+    if (!activeRef.current || pickingCanvas || featureModalOpen) return;
+    if (tool === "nodes") {
+      if (assetDrawerTab !== null) onAssetDrawerTabChange(null);
+      closeConnectionQuickAdd();
+      railTriggerRef.current = trigger;
+      setRailPanelInstant(instant);
+      setAddNodeOpening("hover");
+      setRailPanel("nodes");
+      return;
+    }
+    if (tool === "toolbox") {
+      if (assetDrawerTab !== null) onAssetDrawerTabChange(null);
+      closeConnectionQuickAdd();
+      railTriggerRef.current = trigger;
+      setRailPanelInstant(instant);
+      setFeaturesExpanded(false);
+      setFeaturesKeyboardOpen(false);
+      setFeaturesWidth(readCanvasFeatureWidth());
+      setFeaturesOpening("hover");
+      setRailPanel("features");
+      return;
+    }
+    setRailPanel(null);
+    setRailPanelInstant(instant);
+    assetDrawerTriggerRef.current = trigger;
+    setNodeListOpenedFromPointer(true);
+    onAssetDrawerTabChange("canvas");
+  };
+
+  const isTransientHoverPanelOpen = () =>
+    (railPanel === "nodes" && !addNodePinned && addNodeOpening === "hover") ||
+    (featuresOpen && !featuresPinned && featuresOpening === "hover") ||
+    (assetDrawerTab === "canvas" && nodeListOpenedFromPointer);
+
+  const isRailHoverProtected = (tool: CanvasMainHoverTool, clientX: number, clientY: number) => {
+    if (!isTransientHoverPanelOpen()) return false;
+    const same =
+      (tool === "nodes" && railPanel === "nodes") ||
+      (tool === "toolbox" && featuresOpen) ||
+      (tool === "outline" && assetDrawerTab === "canvas");
+    if (same) return false;
+    return railTrajectoryRef.current?.isProtected(clientX, clientY) ?? false;
+  };
+
+  const handleRailPointerMove = (clientX: number, clientY: number) => {
+    railTrajectoryRef.current?.record(clientX, clientY);
+  };
+
+  const handleRailPointerLeave = (clientX: number, clientY: number, relatedTarget: EventTarget | null) => {
+    const insideDrawer =
+      relatedTarget instanceof Element &&
+      Boolean(
+        relatedTarget.closest(`#${CANVAS_ALL_FEATURES_ID}, #${CANVAS_ADD_NODE_DRAWER_ID}, #canvas-asset-drawer`),
+      );
+    if (!insideDrawer && !(isTransientHoverPanelOpen() && railTrajectoryRef.current?.isProtected(clientX, clientY))) {
+      clearRailHoverSwitch();
+      railTrajectoryRef.current?.reset();
+    }
+  };
+
+  const previewMainTool = (tool: CanvasMainHoverTool, trigger: HTMLButtonElement) => {
+    clearRailHoverSwitch();
+    if (!active || pickingCanvas || featureModalOpen) return;
+    if ((railPanel === "nodes" && addNodePinned) || (featuresOpen && featuresPinned)) return;
+    if (railPanel === "square" || assetDrawerTab === "assets") return;
+    const anyOpen = assetDrawerTab != null || railPanel != null;
+    if (anyOpen && !isTransientHoverPanelOpen()) return;
+    const same =
+      (tool === "nodes" && railPanel === "nodes") ||
+      (tool === "toolbox" && featuresOpen) ||
+      (tool === "outline" && assetDrawerTab === "canvas");
+    if (same) return;
+    const last = railTrajectoryRef.current?.lastPoint();
+    if (anyOpen && last && isRailHoverProtected(tool, last.x, last.y)) {
+      railHoverSwitchTimerRef.current = window.setTimeout(() => {
+        railHoverSwitchTimerRef.current = undefined;
+        if (!trigger.matches(":hover")) return;
+        applyRailHoverTool(tool, trigger, true);
+      }, SIDEBAR_HOVER_SWITCH_DELAY_MS);
+      return;
+    }
+    applyRailHoverTool(tool, trigger, anyOpen);
+  };
+
+  const chooseMainTool = (tool: CanvasMainTool, trigger: HTMLButtonElement, pointer: boolean) => {
+    clearRailHoverSwitch();
+    setNodeListOpenedFromPointer(false);
+    closeConnectionQuickAdd();
+    railTriggerRef.current = trigger;
+    setSquareReplacement(null);
+    if (tool === "outline" || tool === "assets") {
+      setRailPanel(null);
+      setRailPanelInstant(false);
+      if (tool === "outline" && pointer && nodeListOpenedFromPointer && assetDrawerTab === "canvas") return;
+      if (tool === "assets") setAssetsSubView("library");
+      toggleAssetDrawer(tool === "outline" ? "canvas" : "assets", trigger);
+      return;
+    }
+    if (assetDrawerTab !== null) onAssetDrawerTabChange(null);
+    if (tool === "nodes") {
+      if (railPanel === "nodes" && addNodeOpening !== "hover") closeRailPanel();
+      else {
+        setRailPanelInstant(false);
+        setAddNodeOpening(pointer ? "click" : "keyboard");
+        setRailPanel("nodes");
+      }
+      return;
+    }
+    if (tool === "toolbox") {
+      if (featuresOpen && featuresOpening !== "hover") closeRailPanel();
+      else if (featuresOpen && featuresOpening === "hover") {
+        setFeaturesOpening("click");
+      } else {
+        setRailPanelInstant(false);
+        setFeaturesOpening(pointer ? "click" : "keyboard");
+        setFeaturesExpanded(false);
+        setFeaturesKeyboardOpen(!pointer);
+        setFeaturesWidth(readCanvasFeatureWidth());
+        setRailPanel("features");
+      }
+      return;
+    }
+    setRailPanel(current => tool === "square" && current !== "square" ? "square" : null);
+    switch (tool) {
+      case "settings":
+        // 对齐 LibTV canvas.v2.settings：画布侧栏设置按钮直接打开「画布设置」。
+        settingsTriggerRef.current = trigger;
+        setSettingsInitialSection("canvas");
+        setSettingsOpen(true);
+        break;
+      case "keyboard":
+        setShortcutsAnchor(current => current ? null : trigger);
+        break;
+      case "help": {
+        const bounds = trigger.getBoundingClientRect();
+        setHelpMenu(current => current ? null : { x: bounds.right + 8, y: bounds.top });
+        break;
+      }
+    }
+  };
+
+  const openLocalFolderInDrawer = (folderId: string) => {
+    setFolderPickerFolders(null);
+    setRailPanel(null);
+    setSelectedLocalFolderId(folderId);
+    setAssetsSubView("local-folders");
+    onAssetDrawerTabChange("assets");
+  };
+
+  const attachNewLocalFolderAndOpen = async () => {
+    if (!isDesktopRuntime()) {
+      toast.info("连接本地文件夹需在桌面端运行");
+      return;
+    }
+    try {
+      const attached = await pickAndAttachLocalFolder(canvasId);
+      if (!attached) return;
+      setLocalFoldersRevision((current) => current + 1);
+      openLocalFolderInDrawer(attached.id);
+      toast.success(`已连接文件夹「${attached.displayName}」`);
+    } catch (failure) {
+      toast.error("连接文件夹失败", { description: backendErrorMessage(failure) });
+    }
+  };
+
+  const handleConnectLocalFolder = () => {
+    if (!isDesktopRuntime()) {
+      toast.info("连接本地文件夹需在桌面端运行");
+      return;
+    }
+    const existing = listConnectedLocalFolders(canvasId);
+    if (existing.length === 0) {
+      void attachNewLocalFolderAndOpen();
+      return;
+    }
+    if (existing.length === 1 && existing[0]) {
+      openLocalFolderInDrawer(existing[0].id);
+      return;
+    }
+    setFolderPickerFolders(existing);
+  };
+
+  const addSquarePrompt = (name: string, text: string, anchor: { x: number; y: number }) => {
+    const position = nearestAvailableNodePosition({ ...anchor, ...genNodeDimensions("prompt") },
+      Object.values(canvasStore.getState().nodesById).map(liveCanvasNodeRect));
+    const node = createGenNode("prompt", position.x, position.y);
+    if (node.kind !== "prompt" || insertSubgraph([{
+      type: "gen", data: { ...node, name, config: { ...node.config, generatedPrompt: text } },
+    }], [], { selectNodeKey: node.key }) !== "applied") throw new Error("提示词暂时无法放到画布，请重试。");
+    const document: PromptContentDocumentV1 = { schema: "prompt-content", version: 1, items: [{ kind: "text", text }] };
+    promptContents.restoreSubset({ [node.key]: document });
+    canvasStore.getState().setPromptDocuments(promptContents.snapshotAll());
+    scheduleCanvasSaveRef.current();
+    selectEdge(null);
+    setNodeMarquee(false);
+    setMarqueeNodeKeys(new Set());
+  };
 
   const canvasNodeKeySetRef = useRef<ReadonlySet<string>>(new Set());
   canvasNodeKeySetRef.current = new Set([
     ...canvasNodeKeys,
-    ...new Set(collapsedGroupByNode.values()),
+    ...canvasAssetGroups.map(group => assetGroupFlowId(group.groupId)),
   ]);
   const readNodeSelectionRef = useRef<() => readonly string[]>(() => []);
   const handleNodeSelectionEnd = useCallback(() => {
     const selected = marqueeGesture.current ? [...marqueeGesture.current] : readNodeSelectionRef.current();
     marqueeGesture.current = null;
-    const entries = Object.values(canvasStore.getState().nodesById);
-    setNodeMarquee(selected.length > 0);
-    setMarqueeNodeKeys(
-      new Set(
-        selected.flatMap((key) => {
-          const groupId = assetGroupIdFromFlowId(key);
-          return groupId == null
-            ? [key]
-            : entries
-                .filter((entry) => entry.data.assetGroupId === groupId)
-                .map((entry) => entry.data.key);
-        }),
-      ),
-    );
+    const { nodesById, groups } = canvasStore.getState();
+    const selectedSet = new Set(selected);
+    const capturedGroups = new Set(Object.values(groups).filter(group => selectedSet.has(assetGroupFlowId(group.id)) &&
+      (group.childNodeIds ?? []).every(child => selectedSet.has(child))).map(group => group.id));
+    const topLevel = selected.filter(key => {
+      const id = assetGroupIdFromFlowId(key);
+      if (id != null) return capturedGroups.has(id);
+      const owner = nodesById[key]?.data.parentId;
+      return !owner || !capturedGroups.has(owner);
+    });
+    setNodeMarquee(topLevel.length > 1 || (topLevel.length === 1 && assetGroupIdFromFlowId(topLevel[0]!) == null));
+    setMarqueeNodeKeys(new Set(topLevel));
     selectNode(null);
     selectEdge(null);
   }, [canvasStore, selectEdge, selectNode]);
 
-  /*
-   * 解组（mod+shift+g）：原站注册表是 canvas.ungroup = mod+shift+g / alt+shift+g。
-   * 成组有 mod+g，解组此前只在右键菜单里有——快捷键面板声明了解组，照着按没反应。
-   * 语义：所选节点同属一个组时才解散；跨组、未选或不是组员时不动作。
-   */
   const dissolveSelectedCanvasGroup = useCallback(() => {
-    const state = canvasStore.getState();
-    const groupIds = new Set<string>();
-    for (const key of selectedCanvasNodeKeys) {
-      const groupId = state.nodesById[key]?.data.assetGroupId;
-      if (groupId == null || groupId === "") continue;
-      groupIds.add(groupId);
-    }
-    for (const groupId of groupIds) dissolveGroup(groupId);
-    if (groupIds.size > 0) toast.success("已解散分组");
-  }, [canvasStore, dissolveGroup, selectedCanvasNodeKeys]);
+    runWithCoalescedHistory(() => { for (const id of selectedGroupIds) dissolveCanvasAssetGroup(id); });
+  }, [dissolveCanvasAssetGroup, runWithCoalescedHistory, selectedGroupIds]);
 
   const groupStoryboard = () => {
     const { nodesById } = canvasStore.getState();
     const images = [...selectedCanvasNodeKeys].flatMap<CanvasNodeEntry>(key => {
       const entry = nodesById[key];
-      if (!entry || entry.data.assetGroupId) return [];
+      if (!entry || entry.data.parentId) return [];
       if (entry.type === "gen" || entry.type === "asset") return entry.data.kind === "image" ? [entry] : [];
       return entry.type === "output" && entry.data.mediaType === "image" ? [entry] : [];
     });
@@ -13131,7 +16659,7 @@ export function WorkspaceApp({
     const columns = Math.ceil(Math.sqrt(sorted.length));
     const id = assetGroupKey();
     if (groupNodes(sorted.map(node => node.key), id, {
-      group: { id, name: "分镜组", collapsed: false, purpose: "storyboard" },
+      group: { id, name: "分镜组", purpose: "storyboard" },
       positions: sorted.map((node, index) => ({
         type: "position", key: node.key,
         position: {
@@ -13165,26 +16693,31 @@ export function WorkspaceApp({
     }
   };
 
-  const chooseCanvasTool = (hand: boolean) => {
-    setHandTool(hand);
+  const chooseCanvasTool = (mode: CanvasToolMode) => {
+    setCanvasToolMode(mode);
     closeConnectionQuickAdd();
-    setNodeMarquee(false);
-    setMarqueeNodeKeys(new Set());
-    selectNode(null);
-    selectEdge(null);
   };
 
   const onCanvasKey = useEffectEvent((event: KeyboardEvent) => {
-    if (settingsOpen || historyOpen || realPersonDialogOpen || featureModalOpen || shortcutsAnchor ||
+    if (settingsOpen || historyOpen || historyResourceAnchor || realPersonDialogOpen || featureModalOpen || shortcutsAnchor ||
       guideOpen || videoLocalEdit || videoPreparation || previewAsset || previewAssetNodeKey || previewOutputNodeKey) return;
+    const element = event.target instanceof Element ? event.target : null;
+    const viewport = canvasViewportRef.current;
+    if (!viewport || element?.closest('[aria-modal="true"], [role="menu"], [role="listbox"], [data-feature-catalog]')) return;
+    const typing = isInsideFormField(event.target);
+    if (event.code === "Space") {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+        event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || typing || storyboardEnabled || pickingCanvas ||
+        (element && element !== document.body && !viewport.contains(element)) ||
+        element?.closest('button, [role="button"], a[href], [role="slider"]')) return;
+      event.preventDefault();
+      if (!event.repeat) setSpacePanHeld(true);
+      return;
+    }
     const action = canvasShortcutFor(event);
     if (!action) return;
     if (storyboardEnabled && action !== "undo" && action !== "redo") return;
-    const element = event.target instanceof Element ? event.target : null;
-    const viewport = canvasViewportRef.current;
-    if (!viewport || element?.closest('[aria-modal="true"], [role="menu"], [role="listbox"]')) return;
     const editor = element?.closest<HTMLElement>("[data-node-key]");
-    const typing = isInsideFormField(event.target);
     if (typing && action !== "search" && (!editor || (action !== "generate" && action !== "duplicate"))) return;
     if (pickingCanvas && !["zoomIn", "zoomOut", "fit", "undo", "redo"].includes(action)) {
       event.preventDefault();
@@ -13192,18 +16725,18 @@ export function WorkspaceApp({
     }
     if (action === "add" && (!element || (element !== viewport && !element.matches(".canvas-stage, .react-flow__pane")))) return;
     if (action === "paste" && !canPasteCanvasNodes) return;
-    if (action === "copy" && selectedCanvasNodeKeys.size === 0) return;
-    if (action === "delete" && selectedEdgeId == null && selectedCanvasNodeKeys.size === 0) return;
+    if (action === "copy" && selectedCanvasOperationKeys().size === 0) return;
+    if (action === "delete" && (handTool || (selectedGroupableNodeKeys.length === 0 && selectedEdgeId == null))) return;
     event.preventDefault();
     if (event.repeat && action !== "zoomIn" && action !== "zoomOut") return;
     switch (action) {
-      case "add": case "search": {
+      case "search": openCanvasSearch(); break;
+      case "add": {
         const bounds = viewport.getBoundingClientRect();
         const center = { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 };
         const pointer = lastCanvasPointer.current ?? center;
-        const position = action === "search" ? { x: center.x - 135, y: bounds.top + 16 } : pointer;
         const boardPosition = dropClientPointToBoard(pointer.x, pointer.y) ?? viewportCenterBoardCoordinates();
-        setConnectionQuickAdd({ connection: null, position, boardPosition, searchOnly: action === "search" });
+        setConnectionQuickAdd({ connection: null, position: pointer, boardPosition });
         break;
       }
       case "generate": {
@@ -13234,12 +16767,15 @@ export function WorkspaceApp({
       case "connect": connectSelectedNodes(); break;
       case "duplicate": duplicateSelectedCanvasNodes(); break;
       case "copy": copySelectedCanvasNodes(); break;
-      case "paste": pasteCopiedCanvasNodes(); break;
+      case "paste": {
+        const pointer = lastCanvasPointer.current;
+        pasteCopiedCanvasNodes(undefined, pointer ? dropClientPointToBoard(pointer.x, pointer.y) : null);
+        break;
+      }
       case "zoomIn": zoomAroundViewportCenter(viewRef.current.zoom + ZOOM_STEP); break;
       case "zoomOut": zoomAroundViewportCenter(viewRef.current.zoom - ZOOM_STEP); break;
       case "fit": void flowInstanceRef.current?.fitView({ duration: 200 }); break;
-      case "move": chooseCanvasTool(false); break;
-      case "hand": chooseCanvasTool(true); break;
+      case "move": case "hand": chooseCanvasTool(action); break;
       case "format": formatCanvasLayout(); break;
       case "undo": undoCanvasOperation(); break;
       case "redo": redoCanvasOperation(); break;
@@ -13254,7 +16790,13 @@ export function WorkspaceApp({
   useEffect(() => {
     if (!active || !canvasHydrated) return;
     const onKeyDown = (event: KeyboardEvent) => onCanvasKey(event);
-    const onEditorKeyDown = (event: KeyboardEvent) => {
+    const onKeyDownCapture = (event: KeyboardEvent) => {
+      if (event.code === "Space") {
+        // React Flow also uses Space to select a focused node.
+        onCanvasKey(event);
+        if (event.defaultPrevented) event.stopPropagation();
+        return;
+      }
       const shortcut = canvasShortcutFor(event);
       if (shortcut !== "generate" && shortcut !== "search" && shortcut !== "duplicate") return;
       if (!(event.target instanceof Element) || !event.target.closest("[data-node-key]")) return;
@@ -13262,11 +16804,19 @@ export function WorkspaceApp({
       onCanvasKey(event);
       if (event.defaultPrevented) event.stopPropagation();
     };
-    document.addEventListener("keydown", onEditorKeyDown, true);
+    const releaseSpace = () => setSpacePanHeld(false);
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code === "Space") releaseSpace();
+    };
+    document.addEventListener("keydown", onKeyDownCapture, true);
     document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("blur", releaseSpace);
     return () => {
-      document.removeEventListener("keydown", onEditorKeyDown, true);
+      document.removeEventListener("keydown", onKeyDownCapture, true);
       document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("blur", releaseSpace);
     };
   }, [active, canvasHydrated]);
 
@@ -13281,26 +16831,29 @@ export function WorkspaceApp({
     connectCanvasNodes(connection.source, connection.target);
   };
 
-  const applyLibraryResource = (resource: CanvasLibraryResource) => {
+  const applyLibraryResource = (resource: CanvasLibraryResource, anchor = viewportCenterBoardCoordinates(),
+    replaceKey: string | null | undefined = libraryDialog?.replaceKey) => {
     const preview = canvasLibraryResourcePreview(resource);
-    const name = `素材-${resource.kind === "style" ? "风格" : "特效"}-${preview.name}`;
-    const replaceKey = libraryDialog?.replaceKey;
+    const name = `素材-${canvasLibraryResourceLabel(resource)}-${preview.name}`;
     if (replaceKey) {
       const existing = canvasStore.getState().nodesById[replaceKey];
-      if (existing?.type !== "asset" || existing.data.libraryResource?.kind !== resource.kind) {
+      if (existing?.type !== "asset" || existing.data.libraryResource?.kind !== resource.kind ||
+        (resource.kind === "guidance" && existing.data.libraryResource.kind === "guidance" &&
+          existing.data.libraryResource.category !== resource.category)) {
         throw new Error("素材节点已发生变化，请重新打开素材库。");
       }
       patchNode("asset", replaceKey, (node) => ({ ...node, name, previewUrl: preview.src, libraryResource: resource }));
     } else {
-      const center = viewportCenterBoardCoordinates();
       const node: AssetNodeData = {
         key: assetNodeKey(), kind: "image", assetId: "", providerConnectionId: "",
         name, libraryResource: resource, previewUrl: preview.src, videoUrl: null,
-        x: center.x, y: center.y,
+        x: anchor.x, y: anchor.y,
       };
       const { width, height } = assetNodeDimensions(node);
       const titleClearance = 32;
-      const position = dropPosition(center.x, center.y, width, height + titleClearance);
+      const near = dropPosition(anchor.x, anchor.y, width, height + titleClearance);
+      const position = nearestAvailableNodePosition({ ...near, width, height: height + titleClearance },
+        Object.values(canvasStore.getState().nodesById).map(liveCanvasNodeRect));
       if (insertSubgraph(
         [{ type: "asset", data: { ...node, x: position.x, y: position.y + titleClearance } }],
         [], { selectNodeKey: node.key },
@@ -13313,6 +16866,166 @@ export function WorkspaceApp({
     }
   };
 
+  function openFeatureUtility(utility: CanvasFeatureUtility, point?: { x: number; y: number }) {
+    if (!activeRef.current || !canvasHydrated) return false;
+    switch (utility) {
+      case "characterStudio":
+        setCharacterStudio(previous => previous ? { ...previous, open: true } : { targetKey: null, open: true });
+        return true;
+      case "scriptPreset":
+        setScreenplayEntry("settings");
+        setDirectorOpen(true);
+        return true;
+      case "toolbox":
+        setToolboxOpen(true);
+        return true;
+      case "director":
+      case "clipEditor": {
+        if (point && !canvasViewportRef.current?.contains(document.elementFromPoint(point.x, point.y))) return false;
+        const position = point ? dropClientPointToBoard(point.x, point.y) : viewportCenterBoardCoordinates();
+        if (!position) return false;
+        const key = createHomeNode(utility === "director" ? "director" : "video_clip", position);
+        if (!key) return false;
+        if (point) canvasViewportRef.current?.focus({ preventScroll: true });
+        else locateQuickAddNode(key);
+        return true;
+      }
+    }
+  }
+
+  async function insertToolboxPreset(preset: CanvasToolboxPreset) {
+    if (!activeRef.current || !canvasHydrated) return false;
+    const groupId = assetGroupKey();
+    const media = new Map<string, Promise<{ record: LocalBase64AssetRecord; path: string }>>();
+    const records = new Map<string, readonly { record: LocalBase64AssetRecord; path: string }[]>();
+    for (let offset = 0; offset < preset.nodes.length; offset += 4) {
+      if (!activeRef.current) return false;
+      await Promise.all(preset.nodes.slice(offset, offset + 4).map(async node => {
+        const kind = node.kind;
+        if (!node.media.length || kind === "text") return;
+        const materials = await Promise.all(node.media.map(url => {
+          const address = new URL(url);
+          if (address.protocol !== "https:" || address.hostname !== "libtv-res.liblib.art") {
+            throw new Error("工具箱素材不是 LibTV 的媒体地址。");
+          }
+          let imported = media.get(url);
+          if (!imported) {
+            imported = liblibHistoryClient.import({ id: node.id, name: node.name ?? preset.name, mediaType: kind,
+              url, thumbnailUrl: node.poster }, null).then(async record => {
+              if (record.mediaType !== kind) throw new Error("工具箱素材类型与节点不一致。");
+              return { record, path: await liblibToolboxClient.materialize(record.id, kind) };
+            });
+            media.set(url, imported);
+          }
+          return imported;
+        }));
+        records.set(node.id, materials);
+      }));
+    }
+    if (!activeRef.current) return false;
+    const center = viewportCenterBoardCoordinates();
+    const occupied = Object.values(canvasStore.getState().nodesById).map(liveCanvasNodeRect);
+    const left = Math.min(...preset.nodes.map(node => node.x));
+    const top = Math.min(...preset.nodes.map(node => node.y));
+    const width = Math.max(...preset.nodes.map(node => node.x + (node.width ?? 350))) - left;
+    const height = Math.max(...preset.nodes.map(node => node.y + (node.height ?? 350))) - top;
+    const position = nearestAvailableNodePosition({ x: center.x - width / 2, y: center.y - height / 2, width, height }, occupied);
+    const byOriginalId = new Map<string, CanvasNodeEntry>();
+    const prompts = new Map<string, string>();
+    const outputs: CanvasNodeEntry[] = [];
+    const keys = new Map(preset.nodes.map(node => [node.id, node.action?.endsWith("_resource") && node.kind !== "text" ? assetNodeKey() : genNodeKey()]));
+    for (const node of preset.nodes) {
+      const key = keys.get(node.id)!;
+      const toolboxSize = node.width != null && node.height != null && node.width > 0 && node.height > 0
+        ? { width: node.width, height: node.height } : undefined;
+      const placement = { key, x: position.x + node.x - left, y: position.y + node.y - top, parentId: groupId,
+        ...(toolboxSize ? { toolboxSize, measured: toolboxSize } : {}) };
+      const materials = records.get(node.id) ?? [];
+      const record = materials[0]?.record;
+      if (record && node.kind !== "text" && node.action?.endsWith("_resource")) {
+        byOriginalId.set(node.id, { type: "asset", data: {
+          ...placement, kind: node.kind, name: node.name ?? record.name,
+          assetId: record.id, providerConnectionId: "", source: "local",
+          previewUrl: node.kind === "video" ? node.poster ?? record.previewUrl : record.previewUrl,
+          videoUrl: node.kind === "video" ? record.previewUrl : null,
+          ...(node.width && node.height ? { aspectRatio: node.width / node.height } : {}),
+        } });
+        continue;
+      }
+      const gen = createGenNode(node.kind === "text" ? "prompt" : node.kind, placement.x, placement.y);
+      const name = node.name ?? gen.name ?? preset.name;
+      if (gen.kind === "prompt") {
+        byOriginalId.set(node.id, { type: "gen", data: { ...gen, ...placement, name,
+          config: { ...gen.config, generatedPrompt: node.text ?? node.prompt ?? "",
+            ...(node.action === "text_resource" ? { textResource: true } : {}) } } });
+      } else if (gen.kind === "image" || gen.kind === "video") {
+        const originalModel = node.model ? providerCatalog.flatMap(provider => provider.models
+          .filter(model => model.remoteModelId === node.model || model.definitionId === node.model)
+          .map(model => ({ providerId: provider.provider.id, modelDefinitionId: model.definitionId })))[0] : undefined;
+        const count = node.count && Number.isInteger(node.count) && node.count > 0 ? node.count : 1;
+        const parameters = { ...gen.config.parameterValues, ...node.settings };
+        const inputSlots = [...new Set(["mixedList", "imageList", "videoList", "audioList"].flatMap(list =>
+          (node.references[list] ?? []).flatMap(id => keys.get(id) ?? [])))];
+        const taskId = `toolbox-preset-${key}`;
+        if (gen.kind === "image") {
+          const results = materials.map(({ path, record }, resultIndex) => ({ toolboxPreset: true, taskId, resultIndex,
+            resultKey: `${taskId}#${resultIndex}`, finalPath: path, name: record.name }));
+          byOriginalId.set(node.id, { type: "gen", data: { ...gen, ...placement, name,
+            config: { ...gen.config, generationCount: count, parameterValues: parameters,
+              ...(originalModel ? { modelSelection: originalModel } : {}),
+              ...(inputSlots.length ? { inputSlots } : {}),
+              ...(node.mode === "image2image" ? { imageMode: "image_to_image" } : {}),
+            }, ...(results.length ? { imageGeneration: { taskIds: [], results } } : {}),
+          } });
+        } else {
+          const videoModes: Readonly<Record<string, NonNullable<typeof gen.config.videoMode>>> = {
+            singleImage2video: "first_frame", frames2video: "first_last_frame", mixed2video: "reference",
+            image2video: "image_reference", text2video: "text", video2video: "video_reference",
+          };
+          const videoMode = node.mode ? videoModes[node.mode] : undefined;
+          const imageRefs = (node.references["imageList"] ?? []).flatMap(id => keys.get(id) ?? []);
+          const mediaRoles = videoMode === "first_frame" || videoMode === "first_last_frame"
+            ? Object.fromEntries(imageRefs.slice(0, videoMode === "first_frame" ? 1 : 2).map((id, index) => [id, index === 0 ? "first_frame" : "last_frame"])) : undefined;
+          byOriginalId.set(node.id, { type: "gen", data: { ...gen, ...placement, name,
+            config: { ...gen.config, generationCount: count, parameterValues: parameters,
+              ...(originalModel ? { modelSelection: originalModel } : {}), ...(videoMode ? { videoMode } : {}),
+              ...(inputSlots.length ? { inputSlots } : {}),
+              ...(mediaRoles ? { mediaRoles } : {}),
+            },
+          } });
+          materials.forEach(({ path, record }, index) => outputs.push({ type: "output", data: {
+            key: outputNodeKey(), resultKey: `${taskId}#${index}`, taskId, sourceNodeId: key, standalone: false,
+            origin: "toolbox_preset", mediaType: "video", finalPath: path, name: record.name, x: placement.x, y: placement.y,
+          } }));
+        }
+        if (node.prompt) prompts.set(key, node.prompt);
+      }
+    }
+    const entries = [...byOriginalId.values()];
+    const edges = preset.edges.map(([source, target]) => {
+      const fromKey = byOriginalId.get(source)?.data.key;
+      const toKey = byOriginalId.get(target)?.data.key;
+      if (!fromKey || !toKey) throw new Error("工具箱快照包含缺少节点的连线。");
+      return { id: fromKey + "->" + toKey, fromKey, toKey };
+    });
+    if (insertSubgraph([...entries, ...outputs], edges, { selectNodeKey: null,
+      groups: { [groupId]: { id: groupId, name: preset.groupName } },
+    }) !== "applied") return false;
+    for (const [key, prompt] of prompts) promptContents.restoreDocument(key, {
+      schema: "prompt-content", version: 1, items: [{ kind: "text", text: prompt }],
+    });
+    if (records.size) refreshLocalAssets("upload-finished");
+    setNodeMarquee(false);
+    setMarqueeNodeKeys(new Set());
+    selectEdge(null);
+    selectCanvasGroup(groupId);
+    scheduleCanvasSaveRef.current();
+    const bounds = assetGroupBounds(entries.map(entry => entry.data));
+    const flow = flowInstanceRef.current;
+    if (flow) void flow.fitBounds(bounds, { padding: .18, duration: 200 });
+    return true;
+  }
+
   const libraryReplacement = libraryDialog?.replaceKey ? canvasEntryByKey(libraryDialog.replaceKey) : null;
   const currentLibraryResource = libraryReplacement?.type === "asset" ? libraryReplacement.data.libraryResource : undefined;
   const characterTarget = characterStudio?.targetKey ? canvasEntryByKey(characterStudio.targetKey) : null;
@@ -13324,7 +17037,14 @@ export function WorkspaceApp({
         if (!activeRef.current) throw new Error("画布已切换，请重新打开角色造型室。");
         const record = await localBase64AssetClient.importAsset({ localPath: path, name: sources[index]?.label ?? null });
         if (record.mediaType !== kind) throw new Error(kind === "image" ? "角色参考必须是图片。" : "音色参考必须是音频。");
-        records.push(record);
+        let aspectRatio: number | undefined;
+        if (kind === "image") {
+          const preview = new Image();
+          preview.src = toMediaSrc(path);
+          await preview.decode().catch(() => undefined);
+          if (preview.naturalWidth && preview.naturalHeight) aspectRatio = preview.naturalWidth / preview.naturalHeight;
+        }
+        records.push({ ...record, aspectRatio });
       }
       if (records.length) refreshLocalAssets("upload-finished");
       return records;
@@ -13341,7 +17061,8 @@ export function WorkspaceApp({
       const node: AssetNodeData = {
         key: assetNodeKey(), assetId: record.id, providerConnectionId: "", source: "local",
         kind: record.mediaType, name: record.name, previewUrl: record.previewUrl, videoUrl: null,
-        x: anchor.x, y: anchor.y, ...(groupId ? { assetGroupId: groupId } : {}),
+        x: anchor.x, y: anchor.y, ...(groupId ? { parentId: groupId } : {}),
+        ...(record.aspectRatio ? { aspectRatio: record.aspectRatio } : {}),
       };
       const size = assetNodeDimensions(node);
       const position = nearestAvailableNodePosition({ ...anchor, ...size }, occupied);
@@ -13350,12 +17071,39 @@ export function WorkspaceApp({
     });
   }
 
-  const useCharacterInCanvas = async (role: BrandModelSelection) => {
+  const characterCanvasMedia = async (role: CharacterCanvasSelection, withVoice: boolean) => {
+    const records = await importCharacterMedia(role.sources, "image");
+    const localVoice: CharacterMediaSource | null = role.voiceAssetId ? {
+      label: role.name + " · 音色", target: { kind: "local_base64_asset", assetId: role.voiceAssetId, mediaType: "audio" },
+    } : null;
+    const voice = role.voiceSource ?? localVoice;
+    const voiceRecords = withVoice && voice ? await importCharacterMedia([voice], "audio") : [];
+    return [...records, ...voiceRecords];
+  };
+
+  function planCharacterCanvasGroup(role: CharacterCanvasSelection, records: Awaited<ReturnType<typeof characterCanvasMedia>>,
+    anchor: { x: number; y: number }, occupied: CanvasNodeRect[]) {
+    const roleGroupId = assetGroupKey();
+    const promptNode = createGenNode("prompt", anchor.x, anchor.y);
+    if (promptNode.kind !== "prompt") throw new Error("无法创建角色设定节点。");
+    const textSize = genNodeDimensions("prompt");
+    const textPosition = nearestAvailableNodePosition({ ...anchor, ...textSize }, occupied);
+    occupied.push({ ...textPosition, ...textSize });
+    const textEntry: CanvasNodeEntry = {
+      type: "gen", data: {
+        ...promptNode, ...textPosition, name: role.name + " · 角色设定", parentId: roleGroupId,
+        config: { ...promptNode.config, generatedPrompt: characterPrompt(role.name, characterVersionInfo(role.description), role.invariants) },
+      },
+    };
+    const entries = [textEntry, ...placeCharacterMedia(records, {
+      x: textPosition.x, y: textPosition.y + textSize.height + NEW_NODE_GAP,
+    }, occupied, roleGroupId)];
+    return { entries, group: { id: roleGroupId, name: "角色 · " + role.name, purpose: "character" as const } };
+  }
+
+  const useCharacterInCanvas = async (role: CharacterCanvasSelection) => {
     const targetKey = characterStudio?.targetKey;
-    const info = characterVersionInfo(role.description);
-    const records = await importCharacterMedia(role.references.map(reference => ({
-      label: role.name + " · " + reference.label, path: reference.path,
-    })), "image");
+    const records = await characterCanvasMedia(role, !targetKey);
     if (!activeRef.current) throw new Error("画布已切换，请重新选择角色。");
     const state = canvasStore.getState();
     const target = targetKey ? state.nodesById[targetKey] : undefined;
@@ -13364,39 +17112,130 @@ export function WorkspaceApp({
       throw new Error("当前节点已变化，请重新打开角色造型室。");
     }
     const occupied = Object.values(state.nodesById).map(liveCanvasNodeRect);
-    const center = viewportCenterBoardCoordinates();
-    const anchor = target ? { x: target.data.x - genNodeDimensions("prompt").width - NEW_NODE_GAP, y: target.data.y } : center;
-    const roleGroupId = assetGroupKey();
-    const promptNode = createGenNode("prompt", anchor.x, anchor.y);
-    if (promptNode.kind !== "prompt") return;
-    const textSize = genNodeDimensions("prompt");
-    const textPosition = nearestAvailableNodePosition({ ...anchor, ...textSize }, occupied);
-    occupied.push({ ...textPosition, ...textSize });
-    const textEntry: CanvasNodeEntry = {
-      type: "gen", data: {
-        ...promptNode, ...textPosition, name: role.name + " · 角色设定", assetGroupId: roleGroupId,
-        config: { ...promptNode.config, generatedPrompt: characterPrompt(role.name, info, role.invariants) },
-      },
-    };
-    const entries = [textEntry, ...placeCharacterMedia(records, {
-      x: textPosition.x, y: textPosition.y + textSize.height + NEW_NODE_GAP,
-    }, occupied, roleGroupId)];
+    const anchor = target
+      ? { x: target.data.x - genNodeDimensions("prompt").width - NEW_NODE_GAP, y: target.data.y }
+      : viewportCenterBoardCoordinates();
+    const { entries, group } = planCharacterCanvasGroup(role, records, anchor, occupied);
     const edges = targetKey ? entries.map(({ data }) => ({
       id: data.key + "->" + targetKey, fromKey: data.key, toKey: targetKey,
     })) : [];
     if (insertSubgraph(entries, edges, {
       selectNodeKey: targetKey ?? null,
-      groups: { [roleGroupId]: { id: roleGroupId, name: "角色 · " + role.name, collapsed: false, purpose: "character" } },
+      groups: { [group.id]: group },
     }) !== "applied") throw new Error("角色没有放到画布，请重试。");
     setNodeMarquee(false);
     setMarqueeNodeKeys(new Set());
     selectEdge(null);
     if (!targetKey) {
-      selectCanvasGroup(roleGroupId);
+      selectCanvasGroup(group.id);
       const bounds = assetGroupBounds(entries.map(entry => entry.data));
       const flow = flowInstanceRef.current;
       if (flow) void flow.setCenter(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, { zoom: flow.getZoom(), duration: 200 });
     }
+  };
+
+  const useSquareItems = async (items: readonly SquareItem[], point?: { x: number; y: number }) => {
+    if (!activeRef.current || !canvasHydrated) return false;
+    if (point && document.elementFromPoint(point.x, point.y)?.closest(".canvas-square")) return false;
+    const anchor = point ? dropClientPointToBoard(point.x, point.y) : viewportCenterBoardCoordinates();
+    if (!anchor) return false;
+    if (squareReplacement && items.some(item => item.category !== squareReplacement.category)) {
+      throw new Error("请选择和原节点同类的定调素材。");
+    }
+    const characters = items.filter(item => item.category === "character");
+    if (characters.length) {
+      const prepared = [];
+      for (const item of characters) {
+        const base = await selectCharacterForCanvas(item.character);
+        const role: CharacterCanvasSelection = item.voice?.assetId ? { ...base, voiceAssetId: item.voice.assetId }
+          : item.voice?.previewUrl ? { ...base, voiceSource: { label: item.name + " · " + item.voice.name, sampleUrl: item.voice.previewUrl } } : base;
+        prepared.push({ role, records: await characterCanvasMedia(role, true) });
+      }
+      if (!activeRef.current) throw new Error("画布已切换，请重新选择角色。");
+      const occupied = Object.values(canvasStore.getState().nodesById).map(liveCanvasNodeRect);
+      const plans = prepared.map(({ role, records }, index) => planCharacterCanvasGroup(role, records,
+        { x: anchor.x + index * 28, y: anchor.y + index * 28 }, occupied));
+      if (insertSubgraph(plans.flatMap(plan => plan.entries), [], {
+        groups: Object.fromEntries(plans.map(({ group }) => [group.id, group])),
+      }) !== "applied") throw new Error("角色没有放到画布，请重试。");
+      setNodeMarquee(false);
+      setMarqueeNodeKeys(new Set());
+      selectEdge(null);
+      if (plans.length === 1 && plans[0]) selectCanvasGroup(plans[0].group.id);
+    }
+    const replacement = squareReplacement?.key ?? null;
+    for (const [index, item] of items.entries()) {
+      const position = { x: anchor.x + index * 28, y: anchor.y + index * 28 };
+      if (item.category === "character") continue;
+      if (item.category === "prompt") addSquarePrompt(item.name, item.prompt.text, position);
+      else if (item.category === "effect") {
+        applyLibraryResource({ kind: "effect", versionId: item.effect.versionId }, position, replacement);
+        rememberVideoEffect(item.effect.versionId);
+      }
+      else if (item.guide.libStyle) {
+        if (!item.image) throw new Error("这份风格缺少本地样图。");
+        const [sample] = await importCharacterMedia([{ label: item.name, presetUrl: item.image }], "image");
+        if (!activeRef.current || !sample) throw new Error("无法在当前画布添加风格样图。");
+        applyLibraryResource({ kind: "style", style: {
+          id: item.id, name: item.name, author: item.guide.author ?? "",
+          imageUrl: item.image, modelUrl: "", localAssetId: sample.id,
+        } }, position, replacement);
+      }
+      else applyLibraryResource({ kind: "guidance", category: item.category, presetId: item.id,
+        ...(item.palette ? { palette: item.palette } : {}) }, position, replacement);
+    }
+    return true;
+  };
+
+  const placeSharedProductionAsset = async (asset: SharedProductionAsset) => {
+    const media = asset.media;
+    const target = media?.target;
+    const previewUrl = target?.kind === "local_base64_asset"
+      ? await localBase64AssetClient.refreshMedia({ assetId: target.assetId, mediaType: target.mediaType })
+      : media?.previewUrl ?? null;
+    if (!activeRef.current) throw new Error("画布已切换，请重新选择资产。");
+    const state = canvasStore.getState();
+    const occupied = Object.values(state.nodesById).map(liveCanvasNodeRect);
+    let anchor = viewportCenterBoardCoordinates();
+    const entries: CanvasNodeEntry[] = [];
+    const sharedProductionAsset = { id: asset.id, kind: asset.kind };
+    const label = sharedProductionAssetLabels[asset.kind];
+    const description = asset.description || (asset.kind !== "media" ? label + "：" + asset.name : "");
+    const groupId = description && target ? assetGroupKey() : undefined;
+    const organization = { sharedProductionAsset, ...(groupId ? { parentId: groupId } : {}) };
+    let textKey: string | undefined;
+
+    if (description) {
+      const size = genNodeDimensions("prompt");
+      const position = nearestAvailableNodePosition({ ...anchor, ...size }, occupied);
+      const node = createGenNode("prompt", position.x, position.y);
+      if (node.kind !== "prompt") throw new Error("无法添加资产设定。");
+      textKey = node.key;
+      entries.push({ type: "gen", data: { ...node, ...organization, name: asset.name + " · " + label + "设定",
+        config: { ...node.config, sourcePrompt: description, generatedPrompt: description } } });
+      occupied.push({ ...position, ...size });
+      anchor = { x: position.x, y: position.y + size.height + NEW_NODE_GAP };
+    }
+    if (target) {
+      const position = nearestAvailableNodePosition({ ...anchor, width: ASSET_NODE_WIDTH, height: ASSET_NODE_HEIGHT }, occupied);
+      entries.push({ type: "asset", data: {
+        ...position, ...organization,
+        key: assetNodeKey(), name: asset.name, kind: target.mediaType, assetId: target.assetId,
+        source: target.kind === "asset" ? "cloud" : "local",
+        providerConnectionId: target.kind === "asset" ? target.providerConnectionId : "",
+        previewUrl, videoUrl: target.mediaType === "video" ? previewUrl : null,
+        libraryPickOrder: nextLibraryPickOrder(canvasNodesNow("asset")),
+      } });
+    }
+    const first = entries[0];
+    if (!first || insertSubgraph(entries, [], {
+      selectNodeKey: first.data.key,
+      ...(groupId ? { groups: { [groupId]: { id: groupId, name: label + " · " + asset.name,
+        ...(asset.kind === "character" ? { purpose: "character" as const } : {}) } } } : {}),
+    }) !== "applied") throw new Error("无法将资产添加到当前画布。");
+    if (textKey) promptContents.replaceText(textKey, description, []);
+    revealClippedNode(entries[1]?.data.key ?? first.data.key, textKey);
+    await flushCanvasDocument();
   };
 
   const stageCharacterDraft = async (draft: CharacterGenerationDraft) => {
@@ -13420,10 +17259,80 @@ export function WorkspaceApp({
     openNodeEditor(node.key);
   };
 
+  const generateCharacterMedia = async (draft: CharacterGenerationDraft): Promise<CharacterMediaSource> => {
+    const image = draft.kind === "image";
+    const operation = image ? (draft.sources.length ? "image_to_image" : "text_to_image") : "speech_generation";
+    const availableProviders = providerCatalog.filter(({ provider }) => !provider.paused);
+    const selection = image ? draft.imageModel ?? reconcileNodeModelSelection("image", nodeModelSelections.image, availableProviders, operation)
+      : audioStudioModels(availableProviders, "voiceDesign", "instrumental")[0]?.selection;
+    if (!selection?.providerId || !selection.modelDefinitionId) throw new Error(image
+      ? "请在全局设置启用支持此生成方式的图片模型。" : "请在全局设置启用 MiniMax 音色设计或 Eleven Voice Design。");
+    if (!image && (Array.from(draft.prompt).length < 20 || Array.from(draft.prompt).length > 1000)) {
+      throw new Error("请填写 20～1000 字的音色描述。");
+    }
+    const clientTaskId = crypto.randomUUID();
+    const sourceNodeId = `character-studio-${clientTaskId}`;
+    const localSources = draft.sources.filter(source => !source.presetUrl && !source.target);
+    const taskId = await withCharacterSourcePaths(localSources, async (paths) => {
+      if (!activeRef.current) throw new Error("画布已切换，请重新打开角色造型室。");
+      let pathIndex = 0;
+      const command: StartGenerationCommand = {
+        clientTaskId, sourceNodeId, canvasId, outputName: draft.name, operation,
+        providerConnectionId: selection.providerId, modelDefinitionId: selection.modelDefinitionId,
+        prompt: [{ kind: "text", text: draft.prompt }], generationCount: 1,
+        explicitMedia: draft.sources.map(source => ({
+          target: source.target ?? (source.presetUrl ? { kind: "url", mediaType: draft.kind, url: characterPresetUrl(source.presetUrl) }
+            : { kind: "local_file", mediaType: draft.kind, path: paths[pathIndex++]! }),
+          role: "reference", displayNameSnapshot: source.label,
+        })),
+      };
+      try {
+        return await (image ? canvasImageClient.start({ mode: draft.sources.length ? "image_to_image" : "auto", generation: command })
+          : generationClient.start(command));
+      } catch (failure) {
+        try { return (await generationClient.getProgress(clientTaskId)).summary.id; }
+        catch (lookupFailure) {
+          if (lookupFailure && typeof lookupFailure === "object" && "kind" in lookupFailure && lookupFailure.kind === "not_found") throw failure;
+          throw new Error("提交回执异常，请先在生成历史核对原任务，再决定是否重试。", { cause: failure });
+        }
+      } finally { refreshTasks(); }
+    });
+    const deadline = Date.now() + 8 * 60 * 1000;
+    while (activeRef.current && Date.now() < deadline) {
+      const { summary, results, finalError } = await generationClient.getProgress(taskId);
+      if (summary.canvasId !== canvasId || summary.sourceNodeId !== sourceNodeId) throw new Error("角色生成任务与当前画布不匹配。");
+      if (summary.status === "succeeded") {
+        const result = results.find(item => item.mediaType === draft.kind && item.saveStatus === "succeeded" && item.finalPath);
+        if (result?.finalPath) return { path: result.finalPath, src: toMediaSrc(result.finalPath), label: draft.name };
+        if (!results.some(item => item.saveStatus === "pending" || item.saveStatus === "writing")) throw new Error("生成完成，但没有可读取的本地文件。");
+      } else if (isTerminalTaskStatus(summary.status)) {
+        throw new Error(finalError ? backendErrorMessage(finalError) : `角色生成已结束（${summary.status}）。`);
+      }
+      await new Promise<void>(resolve => window.setTimeout(resolve, 2000));
+    }
+    throw new Error("等待生成已结束，请在生成历史查看任务状态。");
+  };
+
+  function characterImageModels(): CharacterImageModelChoice[] {
+    return providerCatalog.flatMap(({ provider, models }) => !provider.enabled || provider.paused ? [] :
+      models.filter(model => isImageGenerationModel(model)).map(model => ({
+        value: `${provider.id}/${model.definitionId}`,
+        label: `${provider.displayName} · ${model.displayName}`,
+        providerId: provider.id, modelDefinitionId: model.definitionId,
+        textToImage: model.operations.includes("text_to_image"), imageToImage: model.operations.includes("image_to_image"),
+      })));
+  }
+
   function setStoryboard(next: Partial<StoryboardLayout>) {
     const value = { ...storyboardLayout, ...next };
     setStoryboardLayout(value);
     try { localStorage.setItem(storyboardStorageKey, JSON.stringify(value)); } catch { /* Keep the current layout. */ }
+  }
+
+  function toggleStoryboardAssets() {
+    const showAssets = !showStoryboardAssets;
+    setOpenEmptyStoryboardAssets(showAssets && !storyboardAssets.length);
+    setStoryboard({ showAssets });
   }
 
   function switchToStoryboard(enabled: boolean) {
@@ -13434,7 +17343,10 @@ export function WorkspaceApp({
       onAssetDrawerTabChange(null);
       setShortcutsAnchor(null);
     }
-    if (!enabled) setStoryboardScriptKey(null);
+    if (!enabled) {
+      setStoryboardScriptKey(null);
+      setOpenEmptyStoryboardAssets(false);
+    }
     setStoryboard({ enabled });
   }
 
@@ -13445,31 +17357,28 @@ export function WorkspaceApp({
     if (sourceKey && (source?.type !== "screenplay" || (!source.data.config.scriptGenerator && !source.data.config.currentDocument.trim()))) {
       throw new Error("剧本正文为空或已移除。");
     }
-    if (source?.type === "screenplay" && source.data.config.scriptGenerator) {
+    if (source?.type === "screenplay") {
+      if (!source.data.config.scriptGenerator) {
+        updateScreenplayNode(source.data.key, config => ({
+          ...config, scriptGenerator: emptyScriptGenerator(undefined, config.currentDocument),
+        }));
+      }
       setStoryboardScriptKey(source.data.key);
-      return;
-    }
-    const key = source ? "tv-storyboard-" + source.data.key : screenplayNodeKey();
-    const existing = state.nodesById[key];
-    if (existing?.type === "screenplay" && existing.data.config.scriptGenerator) {
-      setStoryboardScriptKey(key);
       return;
     }
     const center = viewportCenterBoardCoordinates();
     const draft = createScreenplayNode(center.x, center.y);
     const position = nearestAvailableNodePosition({
       ...liveCanvasNodeRect({ type: "screenplay", data: draft }),
-      ...(source ? { x: source.data.x + liveCanvasNodeRect(source).width + NEW_NODE_GAP, y: source.data.y } : {}),
     }, Object.values(state.nodesById).map(liveCanvasNodeRect));
-    const upstream = source ? new Set([source.data.key, ...canvasInputsFor(source.data.key).media.map(input => input.sourceKey)]) : new Set<string>();
-    const links = [...upstream].filter(fromKey => state.nodesById[fromKey]).map(fromKey => ({
-      id: fromKey + "->" + key, fromKey, toKey: key,
-    }));
-    if (insertSubgraph([{ type: "screenplay", data: { ...draft, ...position, key } }], links, { selectNodeKey: null }) !== "applied") {
+    const scriptGenerator = { ...emptyScriptGenerator(), shots: [emptyScriptShot()] };
+    if (insertSubgraph([{ type: "screenplay", data: { ...draft, ...position,
+      config: { ...draft.config, scriptGenerator },
+    } }], [], { selectNodeKey: null }) !== "applied") {
       throw new Error("未能创建分镜脚本。");
     }
     scheduleCanvasSaveRef.current();
-    setStoryboardScriptKey(key);
+    setStoryboardScriptKey(draft.key);
   }
 
   function openDirectorFilm(turn: DirectorTurn, id: string) {
@@ -13498,6 +17407,21 @@ export function WorkspaceApp({
     return openStoryboardFilm(sources, "TV Director · 成片", key);
   }
 
+  function directorNodeText(entry: CanvasNodeEntry) {
+    if (entry.type === "screenplay") return entry.data.config.currentDocument ||
+      (entry.data.config.scriptGenerator ? scriptDocument(entry.data.config.scriptGenerator) : "");
+    return promptContents.read(entry.data.key)?.plainText ?? (entry.type === "gen" && entry.data.kind === "prompt" ?
+      entry.data.config.generatedPrompt || entry.data.config.sourcePrompt : entry.type === "output" ? entry.data.textContent ?? "" : "");
+  }
+
+  function directorNodeVersion(entry: CanvasNodeEntry) {
+    const content = JSON.stringify(["name" in entry.data ? entry.data.name : null,
+      promptContents.read(entry.data.key)?.document ?? directorNodeText(entry)]);
+    let hash = 2166136261;
+    for (let index = 0; index < content.length; index += 1) hash = Math.imul(hash ^ content.charCodeAt(index), 16777619);
+    return `${content.length}:${hash >>> 0}`;
+  }
+
   function getDirectorCanvasContext(keys: readonly string[], includeCanvas: boolean) {
     const state = canvasStore.getState();
     const all = Object.values(state.nodesById);
@@ -13507,14 +17431,14 @@ export function WorkspaceApp({
     const aliases = new Map(entries.map((entry, index) => [entry.data.key, "canvas-" + (index + 1)]));
     const context: DirectorCanvasContext = {
       nodes: entries.map(entry => {
-        const kind = "kind" in entry.data ? entry.data.kind : entry.type;
+        const editable = entry.type === "gen" || entry.type === "screenplay" || entry.type === "videoClip";
+        const kind = entry.type === "output" ? entry.data.mediaType : entry.type === "videoClip" ? "video_clip" :
+          entry.type === "screenplay" ? "screenplay" :
+          entry.type === "gen" && entry.data.kind === "prompt" ? "text" :
+            "kind" in entry.data ? entry.data.kind : entry.type;
         const name = "name" in entry.data && typeof entry.data.name === "string" ? entry.data.name : kind;
-        const text = entry.type === "screenplay" ? entry.data.config.currentDocument ||
-          (entry.data.config.scriptGenerator ? scriptDocument(entry.data.config.scriptGenerator) : "") :
-          promptContents.read(entry.data.key)?.plainText ||
-          (entry.type === "gen" && entry.data.kind === "prompt" ?
-            entry.data.config.generatedPrompt || entry.data.config.sourcePrompt : entry.type === "output" ? entry.data.textContent ?? "" : "");
-        return { id: aliases.get(entry.data.key)!, kind, name, text: text.slice(0, 1200) };
+        return { id: aliases.get(entry.data.key)!, kind, name, editable,
+          text: directorNodeText(entry).slice(0, keys.includes(entry.data.key) ? 60000 : 1200) };
       }),
       links: state.assetEdges.flatMap(edge => {
         const from = aliases.get(edge.fromKey);
@@ -13522,10 +17446,11 @@ export function WorkspaceApp({
         return from && to ? [{ from, to }] : [];
       }).slice(0, 64),
     };
-    return { context, sources: Object.fromEntries([...aliases].map(([key, alias]) => [alias, key])) };
+    return { context, sources: Object.fromEntries([...aliases].map(([key, alias]) => [alias, key])),
+      sourceVersions: Object.fromEntries(entries.map(entry => [aliases.get(entry.data.key)!, directorNodeVersion(entry)])) };
   }
 
-  function locateDirectorPlan(keys: readonly string[], panelLeft: number) {
+  function locateDirectorPlan(keys: readonly string[], panelLeft: number, preferredZoom?: number) {
     const state = canvasStore.getState();
     const nodes = keys.flatMap(key => state.nodesById[key]?.data ?? []);
     if (!nodes.length) return;
@@ -13534,9 +17459,8 @@ export function WorkspaceApp({
     selectEdge(null);
     setNodeMarquee(false);
     setMarqueeNodeKeys(new Set());
-    const groupId = nodes[0]?.assetGroupId;
+    const groupId = nodes[0]?.parentId;
     if (groupId && state.groups[groupId]) {
-      if (state.groups[groupId].collapsed) updateGroup(groupId, { collapsed: false });
       selectCanvasGroup(groupId);
     }
     const bounds = assetGroupBounds(nodes);
@@ -13544,7 +17468,7 @@ export function WorkspaceApp({
     const viewport = canvasViewportRef.current?.getBoundingClientRect();
     if (!flow || !viewport) return;
     const visibleWidth = Math.max(1, Math.min(viewport.width, panelLeft - viewport.left));
-    const targetZoom = Math.max(MIN_ZOOM / 100, Math.min(flow.getZoom(),
+    const targetZoom = Math.max(MIN_ZOOM / 100, Math.min(preferredZoom ?? flow.getZoom(),
       (visibleWidth - 48) / bounds.width, (viewport.height - 112) / bounds.height));
     void flow.setViewport({
       zoom: targetZoom,
@@ -13553,33 +17477,118 @@ export function WorkspaceApp({
     }, { duration: 200 });
   }
 
+  function readDirectorScreenplay(key: string) {
+    const entry = canvasStore.getState().nodesById[key];
+    return entry?.type === "screenplay" && screenplayManuscript(entry.data)
+      ? { title: manuscriptTitle(entry.data), document: entry.data.config.currentDocument }
+      : null;
+  }
+
+  async function createDirectorScreenplay(key: string, panelLeft: number) {
+    if (!activeRef.current || !canvasHydrated) throw new Error("当前画布还未加载完成。");
+    if (!readDirectorScreenplay(key)) {
+      const state = canvasStore.getState();
+      const center = viewportCenterBoardCoordinates();
+      const position = nearestAvailableNodePosition({ x: center.x - MANUSCRIPT_WIDTH / 2, y: center.y - MANUSCRIPT_HEIGHT / 2,
+        width: MANUSCRIPT_WIDTH, height: MANUSCRIPT_HEIGHT }, Object.values(state.nodesById).map(liveCanvasNodeRect));
+      const existingNames = new Set(Object.values(state.nodesById).flatMap(entry =>
+        entry.type === "screenplay" ? [manuscriptTitle(entry.data)] : []));
+      let number = 1;
+      while (existingNames.has(number === 1 ? "剧本" : "剧本" + number)) number += 1;
+      const node = createScreenplayNode(position.x, position.y, "legacy");
+      const data = { ...node, ...position, key, name: number === 1 ? "剧本" : "剧本" + number,
+        config: { ...node.config, manuscriptCreatedAt: new Date().toISOString() } };
+      if (insertSubgraph([{ type: "screenplay", data }], [], { selectNodeKey: null }) !== "applied") {
+        throw new Error("未能创建剧本节点。");
+      }
+      locateDirectorPlan([key], panelLeft, 1);
+    }
+    await flushCanvasDocument();
+  }
+
+  async function writeDirectorScreenplay(key: string, previous: string, document: string, title?: string, slug?: string) {
+    const entry = canvasStore.getState().nodesById[key];
+    if (entry?.type !== "screenplay" || !screenplayManuscript(entry.data)) throw new Error("剧本节点已从画布移除。");
+    if (entry.data.config.currentDocument !== previous) throw new Error("生成期间剧本已被编辑，请重新发送修改要求。");
+    patchNode("screenplay", key, item => ({
+      ...item, ...(title ? { name: title } : {}),
+      config: { ...item.config, currentDocument: document,
+        ...(slug ? { manuscriptSlug: slug } : {}),
+        scriptGenerator: emptyScriptGenerator("legacy", document),
+      },
+    }));
+    await flushCanvasDocument();
+  }
+
   function applyDirectorPlan(turn: DirectorTurn, panelLeft: number) {
     const plan = turn.plan;
     if (!activeRef.current || !canvasHydrated || !plan?.nodes.length) throw new Error("当前画布还无法应用方案。");
     const state = canvasStore.getState();
     const occupied = Object.values(state.nodesById).map(liveCanvasNodeRect);
     const center = viewportCenterBoardCoordinates();
-    const groupId = plan.nodes.length > 1 ? "tv-director-group-" + turn.id : null;
+    const groupId = plan.nodes.filter(node => !node.target).length > 1 ? "tv-director-group-" + turn.id : null;
     let nextX = center.x;
     const entries = new Map<string, CanvasNodeEntry>();
+    const replacements: CanvasNodeEntry[] = [];
     const documents: Record<string, PromptContentDocumentV1> = {};
     for (const draft of plan.nodes) {
+      if (draft.target) {
+        const key = turn.sources[draft.target];
+        const entry = key ? state.nodesById[key] : undefined;
+        if (!entry || turn.sourceVersions?.[draft.target] !== directorNodeVersion(entry)) {
+          throw new Error("要更新的节点已修改或移除，请重新引用节点后发送请求。");
+        }
+        const textChanged = draft.prompt !== directorNodeText(entry);
+        if (entry.type === "gen" && (entry.data.kind === "prompt" ? "text" : entry.data.kind) === draft.kind) {
+          const data = entry.data;
+          entries.set(draft.id, { type: "gen", data: data.kind === "prompt" && textChanged ? {
+            ...data, name: draft.name, config: { ...data.config, generatedPrompt: draft.prompt },
+          } : { ...data, name: draft.name } });
+        } else if (entry.type === "screenplay" && draft.kind === "screenplay") {
+          entries.set(draft.id, { type: "screenplay", data: { ...entry.data, name: draft.name,
+            config: textChanged ? { ...entry.data.config, currentDocument: draft.prompt,
+              scriptGenerator: emptyScriptGenerator("legacy", draft.prompt) } : entry.data.config,
+          } });
+        } else if (entry.type === "videoClip" && draft.kind === "video_clip") {
+          entries.set(draft.id, { type: "videoClip", data: { ...entry.data, name: draft.name } });
+        } else throw new Error("方案的更新目标与画布节点类型不匹配。");
+        if (textChanged && entry.type !== "screenplay") {
+          const content = promptContents.read(entry.data.key)?.document;
+          documents[entry.data.key] = { schema: "prompt-content", version: 1, items: [
+            { kind: "text", text: draft.prompt }, ...(content?.items.filter(item => item.kind !== "text") ?? []),
+          ] };
+        }
+        replacements.push(entry);
+        continue;
+      }
       const key = directorDraftKey(turn.id, draft.id);
       if (state.nodesById[key]) throw new Error("这份方案已经放到画布。");
       const entry = createQuickAddEntry(draft.kind === "screenplay" ? "screenplay_legacy" : draft.kind, nextX, center.y);
-      const bounds = liveCanvasNodeRect(entry);
+      const bounds = entry.type === "screenplay" ? { width: MANUSCRIPT_WIDTH, height: MANUSCRIPT_HEIGHT } : liveCanvasNodeRect(entry);
       const position = nearestAvailableNodePosition({
         x: nextX, y: center.y - bounds.height / 2, width: bounds.width, height: bounds.height,
       }, occupied);
-      const placement = { ...position, key, ...(groupId ? { assetGroupId: groupId } : {}) };
+      const placement = { ...position, key, ...(groupId ? { parentId: groupId } : {}) };
       if (entry.type === "gen") {
         const data = entry.data;
+        const model = directorModelForDraft(turn, draft);
+        const selection = model ? { providerId: model.providerId, modelDefinitionId: model.modelDefinitionId } : null;
+        if (model && selection && !resolveGenerationSelection(model.kind, selection, providerCatalog)) {
+          throw new Error(`${model.label} 已停用或移除，请重新选择模型后发送方案。`);
+        }
         entries.set(draft.id, { type: "gen", data: data.kind === "prompt" ? {
           ...data, ...placement, name: draft.name, config: { ...data.config, generatedPrompt: draft.prompt },
+        } : data.kind === "image" && selection ? {
+          ...data, ...placement, name: draft.name, config: { ...data.config, modelSelection: selection },
+        } : data.kind === "video" && selection ? {
+          ...data, ...placement, name: draft.name, config: { ...data.config, modelSelection: selection },
         } : { ...data, ...placement, name: draft.name } });
       } else if (entry.type === "screenplay") {
         entries.set(draft.id, { type: "screenplay", data: {
-          ...entry.data, ...placement, config: { ...entry.data.config, currentDocument: draft.prompt },
+          ...entry.data, ...placement, name: draft.name, config: {
+            ...entry.data.config, currentDocument: draft.prompt, manuscriptCreatedAt: new Date().toISOString(),
+            scriptGenerator: emptyScriptGenerator(storyboardEnabled ? undefined : "legacy", draft.prompt),
+          },
         } });
       } else if (entry.type === "videoClip") {
         entries.set(draft.id, { type: "videoClip", data: {
@@ -13605,19 +17614,33 @@ export function WorkspaceApp({
       if (entry.type !== "gen" || (entry.data.kind !== "image" && entry.data.kind !== "video")) continue;
       const sources = plan.links.filter(link => link.to === id)
         .map(link => entries.get(link.from) ?? state.nodesById[turn.sources[link.from] ?? ""]);
-      const media = sources.map(source => source?.type === "output" ? source.data.mediaType :
+      const draft = plan.nodes.find(node => node.id === id)!;
+      const media = [...sources, ...(draft.target ? state.assetEdges.filter(edge => edge.toKey === entry.data.key)
+        .map(edge => state.nodesById[edge.fromKey]) : [])].map(source => source?.type === "output" ? source.data.mediaType :
         source && "kind" in source.data ? source.data.kind : null)
         .filter(kind => kind === "image" || kind === "video" || kind === "audio");
       const data = entry.data;
       const operation = data.kind === "video" ? "video_generation" :
         media.some(kind => kind === "image" || kind === "video") ? "image_to_image" : "text_to_image";
-      const model = turn.quality === "hd" ? resolveGenerationSelection(data.kind, data.config.modelSelection, providerCatalog)?.model : undefined;
-      const hd = model ? directorHdParameter(model, operation, data.config.parameterValues, media.length > 0) : null;
-      const parameterValues = hd ? { ...data.config.parameterValues, [hd.key]: hd.value } : data.config.parameterValues;
+      const requestedDuration = data.kind === "video" ? draft.durationSeconds : undefined;
+      const model = turn.quality === "hd" || requestedDuration != null
+        ? resolveGenerationSelection(data.kind, data.config.modelSelection, providerCatalog)?.model : undefined;
+      let parameterValues = data.config.parameterValues;
+      if (requestedDuration != null) {
+        const duration = model && modelParameterCapabilities(model.operationSchema, operation, model.remoteModelId)
+          .find(parameter => parameter.key === "duration");
+        const value = duration?.options.find(option => Number(option.value) === requestedDuration)?.value ?? requestedDuration;
+        if (!duration || parameterValueIssue(duration, value)) {
+          throw new Error(`${data.name}要求 ${requestedDuration} 秒，当前默认视频模型无法使用该时长。请切换为支持该时长的模型后重试。`);
+        }
+        parameterValues = { ...parameterValues, [duration.key]: value };
+      }
+      const hd = turn.quality === "hd" && model ? directorHdParameter(model, operation, parameterValues, media.length > 0) : null;
+      if (hd) parameterValues = { ...parameterValues, [hd.key]: hd.value };
       if (turn.quality === "hd") appliedQuality[id] = hd ? "写入节点画质 · " + hd.label : "此模型没有可用的高清档位，沿用节点设置。";
       if (data.kind === "video") {
-        const firstFrame = media.length === 1 && media[0] === "image";
-        if (hd || firstFrame) entries.set(id, { type: "gen", data: {
+        const firstFrame = !draft.target && media.length === 1 && media[0] === "image";
+        if (hd || firstFrame || requestedDuration != null) entries.set(id, { type: "gen", data: {
           ...data, config: { ...data.config, parameterValues, ...(firstFrame ? { videoMode: "first_frame" } : {}) },
         } });
       } else if (hd) {
@@ -13625,66 +17648,168 @@ export function WorkspaceApp({
       }
     }
     const first = entries.values().next().value;
-    if (!first || insertSubgraph([...entries.values()], edges, {
+    if (replacements.length) canvasStore.getState().setPromptDocuments(promptContents.snapshotAll());
+    if (!first || runWithCoalescedHistory(() => insertSubgraph([...entries.values()], edges, {
       selectNodeKey: null,
+      replaceNodes: replacements,
       ...(groupId ? { groups: { [groupId]: {
-        id: groupId, name: "TV Director · " + turn.input.slice(0, 36), collapsed: false,
+        id: groupId, name: "TV Director · " + turn.input.slice(0, 36),
       } } } : {}),
-    }) !== "applied") throw new Error("未能将导演方案放到画布。");
+    })) !== "applied") throw new Error("未能将导演方案放到画布。");
 
     promptContents.restoreSubset(documents);
     canvasStore.getState().setPromptDocuments(promptContents.snapshotAll());
-    scheduleCanvasSaveRef.current();
-    if (!storyboardEnabled) locateDirectorPlan([...entries.values()].map(entry => entry.data.key), panelLeft);
+    void flushCanvasDocument().catch(() => undefined);
+    if (!storyboardEnabled) {
+      const singleManuscript = !replacements.length && entries.size === 1 && first.type === "screenplay";
+      locateDirectorPlan([...entries.values()].map(entry => entry.data.key), panelLeft, singleManuscript ? 1.31 : undefined);
+      if (singleManuscript) {
+        selectNode(first.data.key);
+        if (turn.intent !== "script_original" && !hasSeenManuscriptGuide()) {
+          setDirectorOpen(false);
+          setGuideOpen(false);
+          setManuscriptGuide({ key: first.data.key, step: 0 });
+        }
+      }
+    }
     return turn.quality === "hd" ? appliedQuality : undefined;
   }
 
+  function directorConfiguration(key: string) {
+    const state = canvasStore.getState();
+    const entry = state.nodesById[key];
+    if (entry?.type !== "gen" || entry.data.kind === "prompt") throw new Error("方案中的媒体节点已移除。");
+    return JSON.stringify([entry.data.config, promptContents.read(key)?.document,
+      state.assetEdges.filter(edge => edge.toKey === key), canvasInputsFor(key).media]);
+  }
+
+  function describeDirectorRun(turn: DirectorTurn, draftId: string): DirectorRunPreview {
+    const key = directorNodeKey(turn, draftId);
+    const entry = canvasStore.getState().nodesById[key];
+    const planned = turn.plan?.nodes.find(node => node.id === draftId);
+    const name = planned?.name ?? (entry && "name" in entry.data ? entry.data.name : undefined) ?? turn.sourceNames?.[draftId] ?? "画布节点";
+    const base = { draftId, name };
+    if (entry?.type !== "gen" || entry.data.kind === "prompt") return { ...base, issue: "请先将媒体节点放到画布。" };
+    const inputs = canvasInputsFor(key);
+    const node = generationWithLibraryResources(entry.data, inputs.libraryResources);
+    if (node.kind === "prompt") return { ...base, issue: "方案节点不是媒体节点。" };
+    const config = node.config;
+    const configuration = directorConfiguration(key);
+    const upscale = node.kind === "image" && node.config.imageMode === "upscale";
+    const upscaleModel = upscale && node.kind === "image" ? resolveImageUpscaler(providerCatalog, node.config.upscaleProviderId) : undefined;
+    const selection = upscaleModel ? { providerId: upscaleModel.provider.provider.id, modelDefinitionId: upscaleModel.model.definitionId }
+      : node.kind === "audio" ? audioStudioSelection(node.config, providerCatalog)?.selection : config.modelSelection;
+    const resolved = upscaleModel ?? (selection ? resolveGenerationSelection(node.kind, selection, providerCatalog) : undefined);
+    if (!selection || !resolved || (upscale && !upscaleModel)) return { ...base, configuration, issue: "请在节点中选择可用的模型。" };
+
+    const document = promptContents.read(key)?.document;
+    const hasImage = inputs.media.some(input => input.kind === "image" || input.kind === "video") ||
+      document?.items.some(item => item.kind === "media_reference" && item.target.mediaType !== "audio" ||
+        item.kind === "attachment" && (item.mediaType === "image" || item.mediaType === "video"));
+    const operation: GenerationOperation = node.kind === "video" ? "video_generation" : node.kind === "audio" ? "speech_generation"
+      : hasImage || upscale || node.config.styleReference ? "image_to_image" : "text_to_image";
+    const caps = operation === "text_to_image" || operation === "image_to_image"
+      ? canvasImageParameterCapabilities(resolved.model, operation, resolved.provider.provider.adapterId)
+      : modelParameterCapabilities(resolved.model.operationSchema, operation, resolved.model.remoteModelId);
+    const imagePreset = node.kind === "image" && !upscale ? canvasImageParameterPreset(node.config.imagePreset?.scene) : undefined;
+    const values = storyboardImageParameterValues(imagePreset, caps, config.parameterValues,
+      (resolved.model.operationSchema[operation] as Record<string, unknown> | undefined)?.["requestProfileId"]);
+    const normalized = node.kind === "image" ? normalizeCanvasImageParameters(node.config.panoramaEnabled
+      ? { ...node.config.parameterValues, ...preferredPanoramaParameters(caps) } : values,
+    resolved.provider.provider.adapterId, resolved.model.remoteModelId) : values;
+    const parameters = generationParameters(caps, normalized, inputs.media.length > 0);
+    if (node.kind === "audio") Object.assign(parameters, audioStudioParameters(node.config, speechRequestProfile(resolved.model.operationSchema)));
+    if (caps.some(field => field.key === "n" && field.type === "integer")) parameters["n"] = 1;
+    const details = describeDirectorRequest(node.kind, selection, resolved.provider.provider.displayName, resolved.model.displayName, parameters, caps);
+    const expected = planned ? directorModelForDraft(turn, planned) : undefined;
+    const toolOnly = node.kind === "video" && (node.config.retake || node.config.depthTask || node.config.upscaleTask || node.config.mattingTask || node.config.subtitleEraseTask);
+    const issue = toolOnly ? "请通过对应画布工具执行这个节点。"
+      : config.generationCount !== 1 || (node.kind === "video" && node.config.videoMode === "longVideo2video" && !node.config.continuation)
+      ? "导演任务需要单次生成，请检查节点的生成数量和模式。"
+      : expected && (expected.providerId !== selection.providerId || expected.modelDefinitionId !== selection.modelDefinitionId)
+        ? `节点模型已变更，请恢复方案所选的 ${expected.label}。`
+        : !resolved.model.operations.includes(operation) ? "该模型不支持节点当前的生成方式，请检查模型与参考素材。" : undefined;
+    return { ...base, configuration, details, ...(issue ? { issue } : {}) };
+  }
+
   async function runDirectorMedia(turn: DirectorTurn, jobs: readonly DirectorJob[], saveJob: (job: DirectorJob) => void,
-    setProgress: (progress: string) => void, signal: AbortSignal) {
+    setProgress: (progress: string) => void, signal: AbortSignal, runOptions?: DirectorRunOptions) {
     const plan = turn.plan;
     if (!plan || !isDesktopRuntime() || !canvasHydrated) throw new Error("请在桌面画布中运行生成方案。");
-    const canvasKey = (id: string) => Object.hasOwn(turn.sources, id) ? turn.sources[id]! : directorDraftKey(turn.id, id);
+    const canvasKey = (id: string) => directorNodeKey(turn, id);
     const ensureActive = () => {
       signal.throwIfAborted();
       if (!activeRef.current) throw new Error("已切换画布，生成方案已暂停。");
     };
-    const configuration = (key: string) => {
-      const state = canvasStore.getState();
-      const entry = state.nodesById[key];
-      if (entry?.type !== "gen" || entry.data.kind === "prompt") throw new Error("方案中的媒体节点已移除。");
-      return JSON.stringify([
-        entry.data.config, promptContents.read(key)?.document,
-        state.assetEdges.filter(edge => edge.toKey === key),
-      ]);
-    };
-    const initialConfigurations = new Map(jobs.map(job => [job.draftId, configuration(canvasKey(job.draftId))]));
+    const initialConfigurations = new Map(jobs.map(job => [job.draftId, directorConfiguration(canvasKey(job.draftId))]));
+    const reviewed = new Map(runOptions?.reviewed?.map(preview => [preview.draftId, preview]));
+    for (const job of jobs) {
+      const preview = reviewed.get(job.draftId);
+      if (job.status === "ready" && preview && preview.configuration !== initialConfigurations.get(job.draftId)) {
+        throw new Error(preview.name + "的参数或引用已变化，请核对更新后的方案再确认。");
+      }
+    }
     for (const job of jobs) {
       ensureActive();
+      let receipt = job;
       const draft = plan.nodes.find(node => node.id === job.draftId);
-      if (!draft || !isDirectorMediaKind(draft.kind)) throw new Error("方案任务记录不匹配。");
-      const key = canvasKey(draft.id);
-      setProgress("正在核对 · " + draft.name);
+      const key = canvasKey(job.draftId);
+      const entry = canvasStore.getState().nodesById[key];
+      const kind = entry?.type === "gen" ? entry.data.kind : null;
+      if (!entry || !kind || !isDirectorMediaKind(kind === "prompt" ? "text" : kind) || (draft && draft.kind !== kind)) {
+        throw new Error("方案任务与当前画布中的媒体节点不匹配。");
+      }
+      const name = draft?.name ?? ("name" in entry.data ? entry.data.name : key);
+      setProgress("正在核对 · " + name);
       if (job.status === "ready") {
-        const previous = await generationClient.list({ canvasId, sourceNodeId: key, limit: 1 });
-        ensureActive();
-        if (previous.items.length) throw new Error(draft.name + "已有生成记录，请在画布节点上核对结果。");
-        const state = canvasStore.getState();
-        const missingLink = plan.links.some(link => link.to === draft.id &&
-          !state.assetEdges.some(edge => edge.fromKey === canvasKey(link.from) && edge.toKey === key));
-        if (missingLink || configuration(key) !== initialConfigurations.get(draft.id)) {
-          throw new Error(draft.name + "的参数或连线已变化，请重新确认方案。");
+        const expectedModel = draft ? directorModelForDraft(turn, draft) : undefined;
+        if (expectedModel && (entry.type !== "gen" ||
+            entry.data.config.modelSelection.providerId !== expectedModel.providerId ||
+            entry.data.config.modelSelection.modelDefinitionId !== expectedModel.modelDefinitionId ||
+            !resolveGenerationSelection(expectedModel.kind, expectedModel, providerCatalog))) {
+          throw new Error(`${name}的模型已变更或停用，请恢复所选模型 ${expectedModel.label} 后继续。`);
         }
-        saveJob({ ...job, status: "recorded" });
-        const result = await handleStartGeneration(key, { clientTaskId: job.taskId });
+        const previous = await generationClient.list({ canvasId, sourceNodeId: key, limit: 1,
+          ...(!draft || draft.target ? { statuses: ["created", "submitting", "retry_wait", "queued", "running"] } : {}),
+        });
+        ensureActive();
+        if (previous.items.length) throw new Error(name + "已有生成记录，请在画布节点上核对结果。");
+        const state = canvasStore.getState();
+        const missingLink = plan.links.some(link => link.to === job.draftId &&
+          !state.assetEdges.some(edge => edge.fromKey === canvasKey(link.from) && edge.toKey === key));
+        if (missingLink || directorConfiguration(key) !== initialConfigurations.get(job.draftId)) {
+          throw new Error(name + "的参数或连线已变化，请重新确认方案。");
+        }
+        const ensureSubmissionAllowed = () => {
+          ensureActive();
+          if (runOptions?.allowNewSubmission && !runOptions.allowNewSubmission()) throw new Error("已切换为手动生成，请审核并确认剩余节点。");
+          if (directorConfiguration(key) !== initialConfigurations.get(job.draftId)) throw new Error(name + "的参数或连线已变化，请重新确认方案。");
+        };
+        ensureSubmissionAllowed();
+        await flushCanvasDocument();
+        ensureSubmissionAllowed();
+        const switchTarget = entry.type === "gen" && entry.data.kind === "video" && entry.data.config.videoSwitch
+          ? canvasInputsFor(key).media.find(input => input.kind === "video")?.target : undefined;
+        const switchProbe = switchTarget ? { target: switchTarget, metadata: await videoPreparationClient.probe(switchTarget) } : undefined;
+        ensureSubmissionAllowed();
+        const result = await handleStartGeneration(key, { clientTaskId: job.taskId, ...(switchProbe ? { switchProbe } : {}), beforeSubmit: details => {
+          ensureSubmissionAllowed();
+          const preview = reviewed.get(job.draftId);
+          if (preview && JSON.stringify(preview.details) !== JSON.stringify(details)) {
+            runOptions?.onReviewChange?.({ ...preview, details });
+            throw new Error(name + "的提交参数已更新，请核对确认卡后继续。");
+          }
+          receipt = { ...job, status: "recorded", details };
+          saveJob(receipt);
+        } });
         if (!result) {
-          saveJob(job);
-          throw new Error(draft.name + "未通过生成校验，请打开节点查看原因。");
+          throw new Error(name + "未通过生成校验，请打开节点查看原因。");
         }
         if (!result.taskIds.includes(job.taskId)) {
-          throw new Error(result.errors[0] ?? draft.name + "的提交回执不明确，请查询任务记录。");
+          throw new Error(result.errors[0] ?? name + "的提交回执不明确，请查询任务记录。");
         }
       }
-      setProgress("等待生成与保存 · " + draft.name);
+      setProgress("等待生成与保存 · " + name);
       const deadline = Date.now() + 8 * 60 * 1000;
       for (;;) {
         ensureActive();
@@ -13694,25 +17819,25 @@ export function WorkspaceApp({
           throw new Error("任务记录与方案节点不匹配，已暂停生成。");
         }
         const saved = detail.results.filter(result =>
-          result.mediaType === draft.kind && result.saveStatus === "succeeded" && result.finalPath);
+          result.mediaType === kind && result.saveStatus === "succeeded" && result.finalPath);
         if (detail.summary.status === "succeeded" && saved.length) {
           const complete = await generationClient.get(job.taskId);
           ensureActive();
           const landed = complete.results.filter(record => saved.some(item => item.resultIndex === record.resultIndex &&
             item.finalPath === record.finalPath && record.saveStatus === "succeeded")).map(record => applyGenerationResult(record));
-          if (!landed.some(Boolean)) throw new Error(draft.name + "的文件已保存，请在画布生成历史中恢复产物。");
-          if (job.status !== "complete") saveJob({ ...job, status: "complete" });
+          if (!landed.some(Boolean)) throw new Error(name + "的文件已保存，请在画布生成历史中恢复产物。");
+          if (job.status !== "complete") saveJob({ ...receipt, status: "complete" });
           break;
         }
         if (detail.summary.status !== "succeeded" && isTerminalTaskStatus(detail.summary.status)) {
           const reason = detail.finalError ? backendErrorMessage(detail.finalError) : detail.summary.status;
-          throw new Error(draft.name + "未完成，已暂停后续节点。" + reason);
+          throw new Error(name + "未完成，已暂停后续节点。" + reason);
         }
         if (detail.summary.status === "succeeded" &&
             !detail.results.some(result => result.saveStatus === "pending" || result.saveStatus === "writing")) {
-          throw new Error(draft.name + "未取得可用的本地媒体，已暂停后续节点。");
+          throw new Error(name + "未取得可用的本地媒体，已暂停后续节点。");
         }
-        if (Date.now() >= deadline) throw new Error(draft.name + "仍在处理。可稍后查询同一任务并继续。");
+        if (Date.now() >= deadline) throw new Error(name + "仍在处理。可稍后查询同一任务并继续。");
         await new Promise<void>(resolve => window.setTimeout(resolve, 2000));
       }
     }
@@ -13766,14 +17891,275 @@ export function WorkspaceApp({
         ? (assetGroups.find((group) => group.id === selectedAssetGroupId)?.name ?? null)
         : null;
 
+  const directorMediaOptions = useMemo<readonly DirectorMediaModelOption[]>(() =>
+    providerCatalog.flatMap(({ provider, models }) => provider.enabled ? models.flatMap(model => {
+      const option = { providerId: provider.id, modelDefinitionId: model.definitionId, remoteModelId: model.remoteModelId,
+        label: model.displayName, providerName: provider.displayName };
+      const choices: DirectorMediaModelOption[] = [];
+      if (model.operations.some(operation => operation === "text_to_image" || operation === "image_to_image")) {
+        choices.push({ ...option, kind: "image", capabilities: [
+          ...(model.operations.includes("text_to_image") ? ["文生图"] : []),
+          ...(model.operations.includes("image_to_image") ? ["图片参考"] : []),
+        ] });
+      }
+      if (model.operations.includes("video_generation")) {
+        const parameters = modelParameterCapabilities(model.operationSchema, "video_generation", model.remoteModelId);
+        choices.push({ ...option, kind: "video", capabilities: ["视频生成",
+          ...parameters.filter(field => ["ratio", "resolution", "duration"].includes(field.key)).map(field => `可选${field.label}`),
+        ] });
+      }
+      return choices;
+    }) : []), [providerCatalog]);
+  useActiveCanvasEditor(canvasId, active && canvasHydrated, {
+    describe: () => ({
+      nodeKinds: CANVAS_QUICK_ADD_CHOICES.filter(item => item.available !== false).map(({ kind, label }) => ({ kind, label })),
+      nodeCount: Object.keys(canvasStore.getState().nodesById).length,
+      selection: [...selectedCanvasNodeKeys], groups: selectedGroupIds, selectedEdgeId,
+      view: viewRef.current, canPasteCanvasNodes, starting: [...startingNodeKeys],
+      errors: startErrorsByNode,
+      tasks: generationTasks.slice(0, 20).map(({ id, status, sourceNodeId }) => ({ id, status, sourceNodeId })),
+    }),
+    execute: async args => {
+      if (settingsOpen || !activeRef.current) throw new Error("请返回画布编辑器。");
+      const state = canvasStore.getState();
+      const flow = flowInstanceRef.current;
+      const key = args.nodeKey ?? "";
+      const entry = Object.hasOwn(state.nodesById, key) ? state.nodesById[key] : undefined;
+      const point = args.x != null && args.y != null ? { x: args.x, y: args.y } : undefined;
+      const keys = selectedCanvasOperationKeys();
+      const added = () => Object.keys(canvasStore.getState().nodesById).filter(id => !Object.hasOwn(state.nodesById, id));
+      switch (args.action) {
+        case "add": {
+          const kind = args.kind === "screenplay_legacy" ? args.kind :
+            CANVAS_QUICK_ADD_CHOICES.find(item => item.kind === args.kind && item.available !== false)?.kind;
+          if (!kind) throw new Error("请指定已接入的节点类型 kind。");
+          const nodeKey = createHomeNode(kind, point);
+          if (!nodeKey) throw new Error("创建节点失败。");
+          return { nodeKey };
+        }
+        case "placeAssets": {
+          if (!args.localAssets?.length) throw new Error("请用 canvas_assets 查询后传入 assetIds。");
+          placeLibraryAssets(args.localAssets.map(localAssetToItem));
+          const nodeKeys = added();
+          if (!nodeKeys.length) throw new Error("素材未放入画布，请检查素材是否可用。");
+          return { nodeKeys, assetIds: args.localAssets.map(asset => asset.id) };
+        }
+        case "createAssetGroup": {
+          if (!args.text?.trim()) throw new Error("请提供素材分组名称 text。");
+          const group = await localBase64AssetClient.createGroup({ name: args.text.trim() });
+          refreshLocalAssetGroups();
+          return group;
+        }
+        case "moveAssets": {
+          if (!args.localAssets?.length || !args.groupId) throw new Error("请提供 assetIds 和素材 groupId，移出分组传 ungrouped。");
+          const groupId = args.groupId === LOCAL_ASSET_UNGROUPED_GROUP_ID ? null : args.groupId;
+          const moved = await localBase64AssetClient.moveAssets({ assetIds: args.localAssets.map(a => a.id), groupId });
+          refreshLocalAssetGroups();
+          refreshLocalAssets("group-changed");
+          return { moved, groupId };
+        }
+        case "deleteAssetGroup": {
+          if (!args.confirmed || !args.groupId?.startsWith("local-group-")) throw new Error("请核对素材 groupId 并传 confirmed=true。");
+          await localBase64AssetClient.deleteGroup({ id: args.groupId });
+          if (selectedLocalAssetGroupIdRef.current === args.groupId) handleLocalAssetGroupChanged(null);
+          refreshLocalAssetGroups();
+          refreshLocalAssets("group-deleted");
+          return { deletedGroupId: args.groupId };
+        }
+        case "import": {
+          if (!args.paths?.length || !args.paths.every(path => /^(?:[A-Za-z]:[\\/]|\/(?!\/))/.test(path))) {
+            throw new Error("请提供本机素材绝对路径 paths。");
+          }
+          if (args.paths.length > 15) throw new Error("每次最多导入 15 个文件。");
+          await importUploadedPathsToBoard(args.paths, point ?? viewportCenterBoardCoordinates());
+          const nodeKeys = added();
+          if (!nodeKeys.length) throw new Error("导入失败，请检查文件、应用访问权限与画布提示。");
+          return { nodeKeys, requested: args.paths.length, partial: nodeKeys.length < args.paths.length };
+        }
+        case "select": {
+          if (args.groupId) {
+            if (!Object.hasOwn(state.groups, args.groupId)) throw new Error("找不到分组。");
+            selectCanvasGroup(args.groupId);
+            return { groupId: args.groupId };
+          }
+          const selected = new Set(args.nodeKeys ?? (key ? [key] : []));
+          for (const id of selected) if (!Object.hasOwn(state.nodesById, id)) throw new Error("找不到节点：" + id);
+          selectEdge(null);
+          selectNode(selected.size === 1 ? [...selected][0]! : null);
+          setNodeMarquee(selected.size > 1);
+          setMarqueeNodeKeys(selected.size > 1 ? selected : new Set());
+          return { selection: [...selected] };
+        }
+        case "connect":
+          if (!args.fromKey || !args.toKey || !Object.hasOwn(state.nodesById, args.fromKey) ||
+              !Object.hasOwn(state.nodesById, args.toKey) || !connectCanvasNodes(args.fromKey, args.toKey)) {
+            throw new Error("无法连接，请检查节点、方向、已有连接与输入限制。");
+          }
+          return canvasStore.getState().assetEdges.find(edge => edge.fromKey === args.fromKey && edge.toKey === args.toKey);
+        case "disconnect":
+          if (!args.edgeId || !state.assetEdges.some(edge => edge.id === args.edgeId)) throw new Error("找不到连线。");
+          return disconnectCanvasEdge(args.edgeId);
+        case "group":
+        case "storyboard": {
+          if (args.action === "group" ? !canGroupSelectedNodes : !selectionCanMakeStoryboard) throw new Error("当前选区无法成组。");
+          if (args.action === "group") groupSelectedCanvasNodes();
+          else groupStoryboard();
+          const groupId = Object.keys(canvasStore.getState().groups).find(id => !Object.hasOwn(state.groups, id));
+          if (!groupId) throw new Error("分组未创建。");
+          return { groupId };
+        }
+        case "selectEdge":
+          if (!args.edgeId || !state.assetEdges.some(edge => edge.id === args.edgeId)) throw new Error("找不到连线。");
+          selectNode(null);
+          setMarqueeNodeKeys(new Set());
+          setNodeMarquee(false);
+          return selectEdge(args.edgeId);
+        case "renameGroup":
+        case "groupLayout":
+          if (!args.groupId || !Object.hasOwn(state.groups, args.groupId)) throw new Error("找不到分组。");
+          if (args.action === "renameGroup") {
+            if (!args.text?.trim()) throw new Error("请指定新名称 text。");
+            return updateGroup(args.groupId, { name: args.text.trim() });
+          }
+          if (!args.layout) throw new Error("请指定分组布局 layout。");
+          return layoutCanvasGroup(args.groupId, args.layout);
+        case "ungroup":
+          if (!selectedGroupIds.length) throw new Error("请先用 groupId 选择分组。");
+          dissolveSelectedCanvasGroup();
+          return { dissolved: selectedGroupIds };
+        case "copy": {
+          const copy = copySelectedCanvasNodes();
+          if (!copy) throw new Error("请先选择可复制节点。");
+          return { count: copy.nodes.length };
+        }
+        case "paste":
+        case "duplicate":
+          if (args.action === "paste") pasteCopiedCanvasNodes(undefined, point);
+          else duplicateSelectedCanvasNodes();
+          if (!added().length) throw new Error("未插入节点，请检查选区或画布剪贴板。");
+          return { nodeKeys: added() };
+        case "delete":
+          if (!args.confirmed || !keys.size) throw new Error("删除前请确认选区并传 confirmed=true。");
+          deleteSelectedCanvasNodes();
+          return { removed: [...keys].filter(id => !canvasStore.getState().nodesById[id]) };
+        case "archive": {
+          const path = args.targetPath;
+          if (!args.confirmed || !keys.size || !path || !/^(?:[A-Za-z]:[\\/]|\/(?!\/))[^:]*\.zip$/i.test(path)) {
+            throw new Error("请选择素材，传 confirmed=true 和新 ZIP 文件的本地绝对路径 targetPath。");
+          }
+          const count = await downloadCanvasArchive(keys, "画布素材", path);
+          if (!count) throw new Error("未导出，请检查选区中是否有可下载的素材。");
+          return { count, path };
+        }
+        case "saveToLibrary":
+          if (!args.confirmed || !keys.size) throw new Error("请先选择素材并传 confirmed=true。");
+          await saveSelectedCanvasMedia();
+          return { dispatched: true };
+        case "export": {
+          if (!args.confirmed || !keys.size) throw new Error("导出前请确认选区并传 confirmed=true。");
+          const directory = await exportSelectedArtifacts();
+          if (!directory) throw new Error("未导出，请选择已保存到本机的产物并检查画布提示。");
+          return { directory };
+        }
+        case "undo": return undoCanvasOperation();
+        case "redo": return redoCanvasOperation();
+        case "arrange": return formatCanvasLayout();
+        case "fit":
+        case "viewport": {
+          if (!flow) throw new Error("视口尚未就绪。");
+          if (args.action === "fit") await flow.fitView();
+          else {
+            const current = flow.getViewport();
+            const scale = args.zoom ?? current.zoom * 100;
+            if (scale < MIN_ZOOM || scale > MAX_ZOOM) throw new Error("缩放百分比超出范围。");
+            await flow.setViewport({ x: args.x ?? current.x, y: args.y ?? current.y, zoom: scale / 100 });
+          }
+          const viewport = flow.getViewport();
+          handleFlowMoveEnd(null, viewport);
+          return { x: viewport.x, y: viewport.y, zoom: Math.round(viewport.zoom * 100) };
+        }
+        case "search": return openCanvasSearch();
+        case "assets": setAssetsSubView("library"); onAssetDrawerTabChange("assets"); return;
+        case "tools": setFeaturesExpanded(true); onAssetDrawerTabChange(null); setRailPanel("features"); return;
+        case "history": setHistoryInitialTaskId(null); setHistoryOpen(true); return;
+      }
+      if (!entry) throw new Error("请指定有效的 nodeKey。");
+      switch (args.action) {
+        case "nodeMenu":
+          setNodeContextMenu({ x: window.innerWidth / 2, y: window.innerHeight / 2, nodeKey: key });
+          return { nodeKey: key };
+        case "focus":
+        case "edit": {
+          const { x, y, width, height } = liveCanvasNodeRect(entry);
+          if (flow) {
+            await flow.setCenter(x + width / 2, y + height / 2, { zoom: flow.getZoom() });
+            handleFlowMoveEnd(null, flow.getViewport());
+          }
+          if (!activeRef.current || !canvasStore.getState().nodesById[key]) throw new Error("目标节点已变化。");
+          openNodeEditor(key);
+          if (args.action === "edit") {
+            if (entry.type === "director") openDirectorEditor(key);
+            if (entry.type === "screenplay") openDocumentEditor(key);
+            if (entry.type === "videoClip") handleOpenVideoClipEditor(key);
+          }
+          return { nodeKey: key };
+        }
+        case "preview": return previewNodeFromList(key);
+        case "move":
+          if (!point) throw new Error("缺少 x 和 y。");
+          return applyNodeChanges([{ type: "position", key, position: point }]);
+        case "rename": {
+          const name = args.text?.trim();
+          if (!name || entry.type === "result") throw new Error("名称为空或节点不支持重命名。");
+          if (entry.type === "output") {
+            const issue = validateArtifactName(name);
+            if (issue) throw new Error(issue);
+            await renameOutputNode(key, name);
+          } else renameNodeFromList(key, name);
+          return { name };
+        }
+        case "reorder":
+          if (!args.fromKey || !args.toKey) throw new Error("缺少 fromKey 和 toKey。");
+          return reorderGenerationInput(key, args.fromKey, args.toKey);
+        case "prompt": {
+          const text = args.text;
+          if (text === undefined) throw new Error("缺少 text。");
+          if (entry.type === "director") return setDirectorPrompt(key, text);
+          if (entry.type !== "gen" && entry.type !== "videoClip") throw new Error("该节点请通过 edit 打开编辑器。");
+          state.setPromptDocuments(promptContents.snapshotAll());
+          programmaticPromptWriteRef.current.add(key);
+          try {
+            promptContents.replaceTextKeepingAttachments(key, text, mentionCandidatesFor(key));
+          } finally {
+            programmaticPromptWriteRef.current.delete(key);
+          }
+          const documents = promptContents.snapshotAll();
+          if (entry.type === "gen") patchNode("gen", key, node => node.kind === "prompt" ?
+            { ...node, config: { ...node.config, generatedPrompt: text } } : { ...node }, documents);
+          else patchNode("videoClip", key, node => ({ ...node }), documents);
+          scheduleCanvasSaveRef.current();
+          return { nodeKey: key };
+        }
+        default: throw new Error("未知编辑命令。");
+      }
+    },
+  });
   if (!active) return null;
 
   const clipTimelineNode = clipTimeline ? canvasNodesOfState(canvasStore.getState(), "videoClip").find(node => node.key === clipTimeline.key) : null;
   const clipModelOptions = (operation: "text_generation" | "video_generation" | "speech_generation"):
-    readonly (ClipAgentModelOption & { readonly remoteModelId: string })[] =>
-    providerCatalog.flatMap(entry => entry.provider.enabled ? entry.models.filter(model => model.operations.includes(operation)).map(model => ({
+    readonly (ClipAgentModelOption & { readonly remoteModelId: string; readonly providerName: string; readonly modelName: string })[] =>
+    providerCatalog.flatMap(entry => entry.provider.enabled ? entry.models.filter(model => model.operations.includes(operation) &&
+      (operation !== "speech_generation" || (isSpokenAudioSchema(model.operationSchema) &&
+        speechRequestProfile(model.operationSchema) !== ELEVEN_SPEECH_PROFILE))).map(model => ({
       providerId: entry.provider.id, modelDefinitionId: model.definitionId, remoteModelId: model.remoteModelId,
+      providerName: entry.provider.displayName, modelName: model.displayName,
       label: `${entry.provider.displayName} · ${model.displayName}`,
+    })) : []);
+  const directorTextOptions = providerCatalog.flatMap(({ provider, models }) => provider.enabled && !provider.paused
+    ? models.filter(isTextGenerationModel).map(model => ({
+      providerId: provider.id, modelDefinitionId: model.definitionId, remoteModelId: model.remoteModelId,
+      providerName: provider.displayName, label: model.displayName, ...describeDirectorTextModel(model, provider.adapterId),
     })) : []);
   let clipTimelineInputs = clipTimelineNode ? videoClipInputsFor(canvasReadModelOfState(canvasStore.getState()), clipTimelineNode.key) : [];
   if (clipTimelineNode && !clipTimelineInputs.some(input => input.nodeType === "video")) {
@@ -13783,8 +18169,14 @@ export function WorkspaceApp({
   }
 
   return (
-    <main className={`workspace-shell workspace-shell--immersive${storyboardEnabled
-      ? " workspace-shell--storyboard" : assetDrawerTab ? " workspace-shell--asset-drawer" : ""}${pickingCanvas ? " workspace-shell--reference-picking" : ""}`}>
+    <CanvasVideoDepthProvider onLaunch={launchDepth} beforeStart={flushCanvasDocument}><main className={`workspace-shell workspace-shell--immersive${storyboardEnabled
+      ? " workspace-shell--storyboard" : ""}${clipTimeline?.docked ? " workspace-shell--clip-docked" : ""}${pickingReference || marking.targetKey != null ? " workspace-shell--reference-picking" : ""}`}
+      data-add-node-pinned={!storyboardEnabled && railPanel === "nodes" && addNodePinned || undefined}
+      style={{
+        "--canvas-clip-height": clipTimeline?.docked ? `${clipDockHeight}px` : undefined,
+        "--canvas-library-docked-width": assetDockedWidth == null ? undefined : `${assetDockedWidth}px`,
+        "--canvas-features-width": featuresOpen ? `${featuresWidth}px` : undefined,
+      } as CSSProperties}>
       {directorEntry?.type === "director" ? <Suspense fallback={<div role="status" className="sr-only">正在加载3D导演台…</div>}>
         <LazyDirectorEditor key={directorEntry.data.key} node={directorEntry.data}
           models={clipModelOptions("text_generation")} defaultModel={nodeModelSelections.prompt}
@@ -13807,6 +18199,14 @@ export function WorkspaceApp({
           onCapture={(media, signal) => saveDirectorCaptures(directorEntry.data.key, media, signal)}
           onUndo={undoCanvasOperation} onRedo={redoCanvasOperation} />
       </Suspense> : null}
+      {replaceImageSource ? <CanvasTextImagePicker key={replaceImageSource.key} kind={replaceImageSource.kind}
+        targets={[]} listAssets={listFeatureAssets} hasCloud={false} historyOnly
+        onBack={closeReplaceImage} onChoose={() => {}}
+        onChooseAsset={asset => {
+          try { applyMediaReplacement(replaceImageSource, asset); }
+          catch (error) { toast.error("替换失败：" + backendErrorMessage(error)); }
+        }}
+        onChooseFile={(path, signal) => replaceMediaFile(replaceImageSource, path, signal)} /> : null}
       {directorReferenceKey ? <CanvasTextImagePicker key={directorReferenceKey}
         targets={getFeatureSources({ kind: "image-hd" })} listAssets={listFeatureAssets} hasCloud={assetProvider != null}
         onBack={() => setDirectorReferenceKey(null)}
@@ -13819,20 +18219,6 @@ export function WorkspaceApp({
         onChooseFile={async (path, signal) => {
           const asset = await chooseFeatureFile("image", path, signal);
           if (asset) attachDirectorReference(directorReferenceKey, asset);
-        }}
-      /> : null}
-      {textReferenceKey ? <CanvasTextImagePicker key={textReferenceKey}
-        targets={getFeatureSources({ kind: "image-hd" })} listAssets={listFeatureAssets} hasCloud={assetProvider != null}
-        onBack={() => setTextReferenceKey(null)}
-        onChoose={key => {
-          try { attachTextReference(textReferenceKey, key); } catch (error) { toast.error(backendErrorMessage(error)); }
-        }}
-        onChooseAsset={asset => {
-          try { attachTextReference(textReferenceKey, asset); } catch (error) { toast.error(backendErrorMessage(error)); }
-        }}
-        onChooseFile={async (path, signal) => {
-          const asset = await chooseFeatureFile("image", path, signal);
-          if (asset) attachTextReference(textReferenceKey, asset);
         }}
       /> : null}
       {storyboardEnabled && storyboardScriptEntry?.type === "screenplay" ? <StoryboardScriptDialog
@@ -13848,10 +18234,15 @@ export function WorkspaceApp({
         onUnlink={removeAssetEdge} onExport={handleExportScreenplay} onCreateMedia={handleScriptCreateMedia}
         onCreateAsset={handleScriptCreateAsset} onSmartCompose={handleScriptSmartCompose}
         onStartBatch={handleScriptBatchStart} onResumeBatch={handleScriptBatchResume}
-        onFilm={openScriptFilm} onClose={() => setStoryboardScriptKey(null)}
+        onFilm={openScriptFilm} onLocateBatch={keys => {
+          switchToStoryboard(false);
+          locateDirectorPlan(keys, window.innerWidth);
+        }} onClose={() => setStoryboardScriptKey(null)}
       /> : null}
       {scriptReferencePick ? <CanvasTextImagePicker key={scriptReferencePick.nodeKey}
-        targets={getFeatureSources({ kind: "image-hd" })} listAssets={listFeatureAssets} hasCloud={assetProvider != null}
+        kind={scriptReferencePick.kind ?? "image"}
+        targets={getFeatureSources(scriptReferencePick.kind === "video" ? { kind: "video-crop" } : { kind: "image-hd" })}
+        listAssets={listFeatureAssets} hasCloud={assetProvider != null}
         onBack={() => setScriptReferencePick(null)}
         onChoose={key => {
           try { attachScriptReference(scriptReferencePick, key); } catch (error) { toast.error(backendErrorMessage(error)); }
@@ -13860,12 +18251,17 @@ export function WorkspaceApp({
           try { attachScriptReference(scriptReferencePick, asset); } catch (error) { toast.error(backendErrorMessage(error)); }
         }}
         onChooseFile={async (path, signal) => {
-          const asset = await chooseFeatureFile("image", path, signal);
+          const asset = await chooseFeatureFile(scriptReferencePick.kind ?? "image", path, signal);
           if (asset) attachScriptReference(scriptReferencePick, asset);
         }}
       /> : null}
-      {clipTimelineNode && clipTimeline ? <VideoClipTimeline
+      {clipTimelineNode && clipTimeline ? <Suspense fallback={<div role="status" className="sr-only">正在打开剪辑时间线…</div>}><VideoClipTimeline
         key={clipTimelineNode.key}
+        dock={clipTimeline.docked ? {
+          height: clipDockHeight,
+          onResize: setClipDockHeight,
+          onExpand: () => setClipTimeline(current => current && { ...current, docked: false }),
+        } : undefined}
         name={clipTimelineNode.config.outputName}
         inputs={clipTimelineInputs}
         saved={clipTimelineNode.config.timeline}
@@ -13874,6 +18270,7 @@ export function WorkspaceApp({
         jobs={(clipRenderJobs.data ?? []).filter(job => job.sourceNodeId === clipTimelineNode.key)}
         autoStart={clipTimeline.autoStart}
         models={clipModelsFor(clipTimelineNode.config)}
+        subtitleRecognizer={selectClipSpeechRecognizer(providerCatalog, clipModelsFor(clipTimelineNode.config).text, canvasId, clipTimelineNode.key)}
         modelOptions={{ text: clipModelOptions("text_generation"), video: clipModelOptions("video_generation"), speech: clipModelOptions("speech_generation") }}
         onModelChange={(kind, model) => { const live = canvasStore.getState().nodesById[clipTimelineNode.key]; if (live?.type === "videoClip") { updateVideoClipConfig(clipTimelineNode.key, { agentModels: { ...live.data.config.agentModels, [kind]: model } }); scheduleCanvasSaveRef.current(); } }}
         onRunAgent={!["default", "smartMixCut"].includes(clipTimelineNode.config.modeKey) ? () => startVideoClip(clipTimelineNode.key) : undefined}
@@ -13886,7 +18283,18 @@ export function WorkspaceApp({
         onCancelJob={async id => { await clipRenderClient.cancel(id); await clipRenderJobs.refetch(); }}
         onResumeJob={async id => { await clipRenderClient.resume(id); await clipRenderJobs.refetch(); }}
         onClose={() => setClipTimeline(null)}
-      /> : null}
+        locateMix={id => {
+          const frame = canvasStore.getState().groups[clipMixGroupId(id)]?.frame;
+          const flow = flowInstanceRef.current;
+          const viewport = canvasViewportRef.current;
+          if (!frame || !flow || !viewport) { toast.error("画布上的混剪分段已移除或暂未保存。"); return; }
+          const zoom = Math.max(MIN_ZOOM / 100, Math.min(
+            1, (viewport.clientWidth - 64) / frame.width, (viewport.clientHeight - 140) / frame.height,
+          ));
+          setClipTimeline(null);
+          void flow.setCenter(frame.x + frame.width / 2, frame.y + frame.height / 2, { zoom, duration: 200 });
+        }}
+      /></Suspense> : null}
       {!canvasHydrated ? (
         <div className="canvas-load-notice" role="status">
           <strong>{canvasPersistence.error ? "画布读取失败" : "正在读取画布…"}</strong>
@@ -13904,24 +18312,20 @@ export function WorkspaceApp({
         <a className="skip-link" href={storyboardEnabled ? "#canvas-storyboard-workspace" : "#canvas-workspace"}>
           {storyboardEnabled ? "跳到故事板" : "跳到画布"}
         </a>
-        <header className="workspace-header">
-          <div className="brand-lockup" aria-label="无限画布">
-            <span className="brand-mark" aria-hidden="true">
-              <Icon name="bounding-box" size="2xl" />
-            </span>
-            <span className="brand-name">无限画布</span>
-          </div>
+        <header className="workspace-header" aria-label="画布顶部功能区">
           <div
-            className={`save-state${canvasPersistence.error ? " save-state--error" : ""}`}
-            title={canvasPersistence.error ?? undefined}
+            className={canvasPersistence.error ? "save-state save-state--error"
+              : storyboardEnabled && canvasPersistence.status !== "saved" ? "save-state" : "save-state sr-only"}
+            title={canvasPersistence.error ?? (canvasPersistence.savedAt ? `最近保存于 ${formatSavedAtFull(canvasPersistence.savedAt)}` : undefined)}
+            data-tooltip={canvasPersistence.error ?? (canvasPersistence.savedAt ? `最近保存于 ${formatSavedAtFull(canvasPersistence.savedAt)}` : "正在保存画布")}
             role="status"
           >
             {canvasPersistence.error ? (
               <Icon name="warning-circle" aria-hidden="true" size="sm" />
-            ) : (
+            ) : storyboardEnabled ? (
               <Icon name="check-circle" aria-hidden="true" size="sm" />
-            )}
-            {canvasPersistence.status === "saved"
+            ) : null}
+            <span>{canvasPersistence.status === "saved"
               ? "已保存"
               : canvasPersistence.status === "saving"
                 ? "正在保存…"
@@ -13929,7 +18333,9 @@ export function WorkspaceApp({
                   ? "待保存"
                   : canvasPersistence.status === "loading"
                     ? "正在读取…"
-                    : "保存失败"}
+                    : canvasPersistence.hasRevisionConflict && isDesktopRuntime()
+                      ? "版本冲突 · 关闭时保存副本"
+                      : "保存失败"}</span>
             {/*
              * 保存时间戳：光说「已保存」只说明「上次保存成功了」，不说明
              * 「内容有多新」。崩溃会丢掉防抖窗口里的编辑，磁盘上是旧版本，
@@ -13944,7 +18350,7 @@ export function WorkspaceApp({
                 {formatSavedAt(canvasPersistence.savedAt)}
               </span>
             ) : null}
-            {canvasPersistence.error && canvasHydrated ? (
+            {canvasPersistence.error && canvasHydrated && !(canvasPersistence.hasRevisionConflict && isDesktopRuntime()) ? (
               <button type="button" onClick={canvasPersistence.retry}>
                 重试保存
               </button>
@@ -13967,51 +18373,51 @@ export function WorkspaceApp({
             </div>
           ) : null}
           <div className="workspace-header__navigation">
-            {storyboardEnabled && canvasCatalog?.length ? <CanvasSelect ariaLabel="切换画布" id={`canvas-tab-${canvasId}`}
-              className="storyboard-canvas-select" value={canvasId}
-              options={[
-                ...canvasCatalog.map(canvas => ({ value: canvas.id, label: canvas.name })),
-                ...(onCreateCanvas ? [{ value: "new-canvas", label: "新建画布" }] : []),
-              ]}
-              onChange={value => {
-                if (value === "new-canvas") onCreateCanvas?.();
-                else onSelectCanvas?.(value);
-              }} /> : canvasNavigation}
-            <div className="canvas-storyboard-switch" role="group" aria-label="工作区视图">
+            {storyboardEnabled && canvasCatalog?.length ? <div className="storyboard-workspace-chip">
+              <CanvasSelect ariaLabel="工作区菜单" className="storyboard-workspace-menu" value="" menuWidth={160}
+                triggerValue={{ label: "", icon: <LibTVMediaIcon name="storyboard-workspace-mark" size={26} /> }}
+                chevronIcon={<LibTVMediaIcon name="icon-chevron-down-small" size={10} />}
+                options={[
+                  { value: "workflow", label: "工作流" },
+                  { value: "assets", label: showStoryboardAssets ? "隐藏项目素材" : "显示项目素材" },
+                  { value: "settings", label: "全局设置" },
+                ]}
+                onChange={value => {
+                  if (value === "workflow") switchToStoryboard(false);
+                  if (value === "assets") toggleStoryboardAssets();
+                  if (value === "settings") setSettingsOpen(true);
+                }} />
+              <span className="storyboard-workspace-chip__title">{projectName}</span>
+              <CanvasSelect ariaLabel="切换画布" id={`canvas-tab-${canvasId}`}
+                className="storyboard-canvas-select" value={canvasId}
+                chevronIcon={<LibTVMediaIcon name="icon-chevron-down-small" size={10} />}
+                options={[
+                  ...canvasCatalog.map(canvas => ({ value: canvas.id, label: canvas.name })),
+                  ...(onCreateCanvas ? [{ value: "new-canvas", label: "新建画布" }] : []),
+                ]}
+                onChange={value => {
+                  if (value === "new-canvas") onCreateCanvas?.();
+                  else onSelectCanvas?.(value);
+                }} />
+            </div> : canvasNavigation ? <CanvasTabs {...canvasNavigation}
+              onOpenSettings={trigger => { settingsTriggerRef.current = trigger; setSettingsOpen(true); }}
+              onClearCanvas={openClearCanvasDialog} /> : null}
+            {storyboardEnabled ? <div className="canvas-storyboard-switch" role="group" aria-label="工作区视图">
             <button type="button" aria-label="工作流" data-tooltip="工作流" aria-pressed={!storyboardEnabled}
               onClick={() => switchToStoryboard(false)}>
-              <Workflow size={16} aria-hidden="true" />
+              <LibTVMediaIcon name="storyboard-workflow" size={16} />
             </button>
             <button type="button" aria-label="故事板" data-tooltip="故事板" aria-pressed={storyboardEnabled}
               onClick={() => switchToStoryboard(true)}>
               <LibTVMediaIcon name="storyboard" size={16} />
             </button>
-            </div>
+            </div> : null}
           </div>
-          <div className="header-actions">
-            <button
-              type="button"
-              className="header-icon"
-              aria-label={storyboardEnabled ? "显示项目素材" : "打开素材库侧板"}
-              aria-controls={storyboardEnabled ? undefined : "canvas-asset-drawer"}
-              aria-expanded={storyboardEnabled ? storyboardLayout.showAssets : assetDrawerTab === "assets"}
-              data-tooltip={storyboardEnabled ? "显示项目素材" : "素材库"}
-              onClick={(event) => {
-                if (storyboardEnabled) setStoryboard({ showAssets: !storyboardLayout.showAssets });
-                else toggleAssetDrawer("assets", event.currentTarget);
-              }}
-            >
-              <Icon name="stack-simple" aria-hidden="true" size="lg" />
-            </button>
-            {!storyboardEnabled ? <button
-              type="button"
-              className="header-icon"
-              aria-label="清空画布"
-              data-tooltip="清空画布上的节点与连线"
-              onClick={openClearCanvasDialog}
-            >
-              <Icon name="arrow-counter-clockwise" aria-hidden="true" size="lg" />
-            </button> : null}
+          {!storyboardEnabled ? (
+            <div className="workspace-header__actions">
+              <CanvasExportSettings canvasId={canvasId} active={active} />
+            </div>
+          ) : <div className="header-actions">
             <button
               ref={settingsTriggerRef}
               type="button"
@@ -14028,39 +18434,92 @@ export function WorkspaceApp({
             >
               <Icon name="gear-six" aria-hidden="true" size="lg" />
             </button>
-          </div>
+          </div>}
         </header>
 
+        {!storyboardEnabled ? <>
+          <CanvasMainRail
+            disabled={pickingCanvas}
+            pinned={!storyboardEnabled && ((featuresOpen && featuresPinned) || (railPanel === "nodes" && addNodePinned))}
+            onChoose={chooseMainTool}
+            onHover={previewMainTool}
+            onHoverPointerMove={handleRailPointerMove}
+            onHoverLeave={handleRailPointerLeave}
+            isHoverProtected={isRailHoverProtected}
+            pressed={{ outline: assetDrawerTab === "canvas", assets: assetDrawerTab === "assets",
+              square: railPanel === "square", nodes: railPanel === "nodes",
+              toolbox: featuresOpen, settings: settingsOpen, keyboard: shortcutsAnchor !== null, help: guideOpen || helpMenu !== null }} />
+          <CanvasContextMenu open={helpMenu !== null} position={helpMenu} onClose={() => setHelpMenu(null)}
+            items={[{ id: "tutorial", label: "使用教程" }]} onSelect={openCanvasGuide} />
+          {railPanel === "nodes" ? <CanvasAddNodeDrawer pinned={addNodePinned} trigger={railTriggerRef.current}
+            transient={addNodeOpening === "hover"} focusOnOpen={addNodeOpening === "keyboard"}
+            onPin={() => setAddNodePinned(value => !value)} onDismiss={() => closeRailPanel(false)}
+            onChoose={chooseRailNode} /> : null}
+          {railPanel === "square" ? <CanvasCreationSquare key={squareReplacement?.key ?? "library"}
+            replace={squareReplacement ?? undefined} onClose={closeRailPanel} onUse={useSquareItems}
+            onCharacterStudio={startAt => setCharacterStudio({ targetKey: null, open: true, startAt })} /> : null}
+        </> : null}
+
         <CanvasAssetDrawerHost
-          tab={storyboardEnabled ? null : assetDrawerTab}
-          onTabChange={onAssetDrawerTabChange}
-          onClose={closeAssetDrawer}
+          tab={!active || storyboardEnabled ? null : assetDrawerTab}
+          assetsSubView={pickingReference ? "library" : assetsSubView}
+          onAssetsSubViewChange={pickingReference ? undefined : setAssetsSubView}
+          localFoldersContent={pickingReference ? undefined : (
+            <CanvasLocalFolders
+              active={active && !storyboardEnabled && assetDrawerTab === "assets" && assetsSubView === "local-folders"}
+              canvasId={canvasId}
+              selectedFolderId={selectedLocalFolderId}
+              foldersRevision={localFoldersRevision}
+              onSelectFolderId={setSelectedLocalFolderId}
+              onFoldersChanged={() => setLocalFoldersRevision((current) => current + 1)}
+              onAddPathsToCanvas={async (paths) => {
+                try {
+                  await importUploadedPathsToBoard(paths, viewportCenterBoardCoordinates());
+                } catch (failure) {
+                  toast.error("添加到画布失败", { description: backendErrorMessage(failure) });
+                }
+              }}
+            />
+          )}
+          searchRequest={canvasSearchRequest}
+          onPinnedWidthChange={setAssetDockedWidth}
+          onTransientClose={nodeListOpenedFromPointer ? closeTransientNodeList : undefined}
+          selectedNodeKeys={selectedCanvasNodeKeys}
+          startingNodeKeys={startingNodeKeys}
+          activeTasks={activeTaskByNode}
+          startErrors={startErrorsByNode}
           referenceSelection={reference.selectedByNode}
           onPickReferences={reference.toggleNodes}
-          canvases={canvasCatalog ?? []}
-          activeCanvasId={canvasId}
-          onSelectCanvas={(id) => onSelectCanvas?.(id)}
           embeddedOutputOwners={embeddedOutputOwners}
+          onRenameNode={renameNodeFromList}
+          onPreviewNode={previewNodeFromList}
+          onNodeAction={runNodeListAction}
           onLocateNode={(key) => {
-            const groupId = canvasEntryByKey(key)?.data.assetGroupId;
-            if (groupId && canvasGroupMetadata[groupId]?.collapsed) updateGroup(groupId, { collapsed: false });
             locateQuickAddNode(key);
           }}
           onLocateGroup={(id) => {
             selectCanvasGroup(id);
             const group = canvasAssetGroups.find((item) => item.groupId === id);
             if (!group) return;
-            const { x, y, width, height } = assetGroupBounds(group.members);
-            const collapsed = canvasGroupMetadata[id]?.collapsed;
+            const { x, y, width, height } = canvasGroupMetadata[id]?.frame ?? assetGroupBounds(group.members);
             const flow = flowInstanceRef.current;
             if (flow) void flow.setCenter(
-              x + (collapsed ? 460 : width) / 2,
-              y + (collapsed ? 112 : height) / 2,
+              x + width / 2,
+              y + height / 2,
               { zoom: flow.getZoom(), duration: 200 },
             );
           }}
         >
-        <AssetPanel
+        {pickingReference ? <AssetPanel
+          active={active && !storyboardEnabled && assetDrawerTab === "assets"}
+          onCloseDrawer={closeAssetDrawer}
+          canvasId={canvasId}
+          projectOnly={assetProjectOnly}
+          onScopeChange={changeAssetScope}
+          onOpenHistory={openGenerationHistory}
+          onOpenSharedAssets={isDesktopRuntime() ? () => setSharedAssetPickerOpen(true) : undefined}
+          onCreateDefaults={isDesktopRuntime() ? createDefaultAssetGroups : undefined}
+          defaultsBusy={creatingDefaultAssetGroups}
           uploadActionLabel={uploadActionLabel}
           onImportLocalAssets={() => {
             void handleImportLocalAssets(undefined, {
@@ -14084,9 +18543,11 @@ export function WorkspaceApp({
             setCloudCollection(next);
           }}
           onSourceChange={(next) => {
+            if (assetLibrarySource === next) return;
             setAssetLibrarySource(next);
             persistWorkspaceUi(activeAssetProviderId, next);
             setAssetSearch("");
+            setPickedAssets([]);
             if (!isDesktopRuntime()) return;
             if (next === "local") refreshLocalAssets("initial");
             else setAssetsLoading(Boolean(assetProvider));
@@ -14162,12 +18623,12 @@ export function WorkspaceApp({
           uploadGroupName={uploadGroupName}
           resultSummary={
             !isDesktopRuntime()
-              ? `找到 ${visibleAssets.length} 个${ASSET_KIND_LABELS[assetKind]}素材`
+              ? `找到 ${visibleAssets.length} 项资产`
               : assetLibrarySource === "local"
-                ? `找到 ${localAssetTotal} 个${ASSET_KIND_LABELS[assetKind]}素材`
+                ? `找到 ${localAssetTotal} 项资产`
                 : cloudCollection === "object_storage"
-                  ? `找到 ${objectStorageTotal} 个${ASSET_KIND_LABELS[assetKind]}对象`
-                  : `本页 ${visibleAssets.length} 个${ASSET_KIND_LABELS[assetKind]}素材`
+                  ? `找到 ${objectStorageTotal} 个对象`
+                  : `本页 ${visibleAssets.length} 项资产`
           }
           visibleAssets={visibleAssets}
           onPreviewAsset={handlePreviewAsset}
@@ -14183,6 +18644,10 @@ export function WorkspaceApp({
           canReferenceAsset={pickingReference ? reference.acceptsAsset : undefined}
           onPlacePickedAssets={handlePlacePickedAssets}
           onClearPickedAssets={() => setPickedAssets([])}
+          allVisiblePicked={allVisibleAssetsPicked}
+          onToggleVisibleAssets={toggleVisibleAssets}
+          onDownloadPickedAssets={isDesktopRuntime() ? downloadPickedAssets : undefined}
+          downloadBusy={downloadingPickedAssets}
           localPage={localAssetPageNumber}
           localTotalPages={localAssetTotalPages}
           localTotal={localAssetTotal}
@@ -14202,14 +18667,52 @@ export function WorkspaceApp({
           onCloudPageChange={
             cloudCollection === "object_storage" ? goToObjectStoragePage : goToCloudAssetPage
           }
-        />
+        /> : <CanvasAssetLibrary
+          active={active && !storyboardEnabled && assetDrawerTab === "assets"} canvasId={canvasId} onClose={closeAssetDrawer}
+          listAssets={listFeatureAssets} cloudAccounts={availableAssetProviders} cloudAccount={assetProvider}
+          cloudAccountsError={assetAccounts.error} cloudAccountsLoading={assetAccounts.isPending}
+          onCloudAccountsRetry={() => { void assetAccounts.refetch(); }}
+          onCloudProvider={handleAssetProviderChanged}
+          onCreateCloudGroup={() => setNewGroupDialogOpen(true)}
+          onDeleteCloudGroup={async id => {
+            if (!assetProvider || !isDeletableCloudAssetGroupId(id)) throw new Error("此分组由供应商管理。");
+            await assetLibraryClient.deleteAssetGroup({ providerConnectionId: assetProvider.id, id });
+            refreshAssetGroups(assetProvider.id);
+          }}
+          onOpenSharedAssets={isDesktopRuntime() ? () => setSharedAssetPickerOpen(true) : undefined}
+          onOpenRealPerson={assetProvider ? () => setRealPersonDialogOpen(true) : undefined}
+          onPullObjectStorage={isDesktopRuntime() ? () => { void handlePullObjectStorageBucket(); } : undefined}
+          pullingBucket={pullingBucket}
+          uploads={assetUploads} onDismissUpload={dismissAssetUpload}
+          onUpload={(destination, groupId) => handleImportLocalAssets(undefined, {
+            destination: destination === "objects" ? "object_storage" : destination, targetGroupId: groupId, alwaysToast: true,
+          })}
+          onDataChanged={() => {
+            if (!isDesktopRuntime()) return;
+            refreshLocalAssets("manual");
+            refreshLocalAssetGroups();
+            if (assetProvider) refreshAssetGroups(assetProvider.id);
+          }}
+          onPlaceAssets={placeLibraryAssets} onDropAsset={handleDropAssetToCanvas}
+          onPlaceHistory={(items, drop) => {
+            const point = drop ? dropClientPointToBoard(drop.x, drop.y) : viewportCenterBoardCoordinates();
+            return point ? importHistoryResources(items.map(item => ({ ...item, source: "local" as const })), point) : Promise.resolve(false);
+          }}
+          onEditHistory={item => {
+            if (onShowAssetSource(item.canvasId, item.sourceNodeId)) closeAssetDrawer();
+            else toast.error("原画布不可用，可以从资产库将产物添加到当前画布。");
+          }}
+          onSendToAgent={sendLibraryItemsToDirector}
+          localRevision={localAssets} cloudRevision={assetUploads} cloudGroupsRevision={assetGroups}
+          cloudAccountsRevision={assetAccounts.dataUpdatedAt}
+        />}
 
         </CanvasAssetDrawerHost>
 
         <section
           id="canvas-workspace"
           className="canvas-stage"
-          aria-label="无限画布工作区"
+          aria-label="节点画布"
           aria-hidden={storyboardEnabled || undefined}
           inert={storyboardEnabled || undefined}
           tabIndex={-1}
@@ -14239,7 +18742,7 @@ export function WorkspaceApp({
             </div>
           ) : null}
           <div
-            className={`canvas-viewport${isPanning ? " is-panning" : ""}${nodeMarquee ? " is-selecting" : ""}${handTool ? " is-hand-tool" : ""}${externalMediaDropHover ? " is-external-media-drop" : ""}${pickingReference ? " canvas-reference-picking" : ""}${marking.targetKey ? " canvas-image-marking" : ""}`}
+            className={`canvas-viewport${isPanning ? " is-panning" : ""}${nodeMarquee ? " is-selecting" : ""}${canGroupSelectedNodes ? " has-multi-selection" : ""}${handTool ? " is-hand-tool" : ""}${externalMediaDropHover ? " is-external-media-drop" : ""}${pickingReference ? " canvas-reference-picking" : ""}${marking.targetKey ? " canvas-image-marking" : ""}`}
             style={{ "--canvas-media-title-scale": 100 / Math.max(50, zoom) } as CSSProperties}
             ref={canvasViewportRef}
             tabIndex={0}
@@ -14247,7 +18750,7 @@ export function WorkspaceApp({
             onPointerMove={(event) => { lastCanvasPointer.current = { x: event.clientX, y: event.clientY }; }}
             onPointerCancel={() => { marqueeGesture.current = null; }}
             onDoubleClick={(event) => {
-              if (pickingCanvas) return;
+              if (pickingCanvas || handTool) return;
               if (
                 !(event.target instanceof Element) ||
                 !event.target.classList.contains("react-flow__pane")
@@ -14267,26 +18770,51 @@ export function WorkspaceApp({
                 松开以将素材放入画布并保存到本地素材库
               </div>
             ) : null}
-            <CanvasVideoFrameCropContext.Provider value={videoFrameCrop}>
+            <CanvasReferenceLibraryContext.Provider value={referenceLibrary}>
+            <CanvasReferencePickingContext.Provider value={reference.context}>
+            <CanvasVideoOpeningContext.Provider value={openCanvasOpening}>
+            <CanvasVideoReversePromptContext.Provider value={key => { openCanvasFeature(VIDEO_PROMPT_REVERSE_ACTION, key, VIDEO_PROMPT_REVERSE_TITLE); }}>
+            <CanvasVideoElementReplaceContext.Provider value={openCanvasElementReplace}>
+            <CanvasVideoFrameCropContext.Provider value={frameCropContext}>
+            <CanvasVideoSegmentTrimContext.Provider value={segmentTrimContext}>
+            <CanvasVideoSubjectEditContext.Provider value={launchSubjectEdit}>
+              <CanvasVideoContinuationContext.Provider value={continuationContext}>
+            <CanvasVideoFrameCaptureContext.Provider value={frameCaptureActions}>
+            <CanvasVideoUpscaleActionContext.Provider value={launchUpscale}>
+            <CanvasVideoSeparationContext.Provider value={separationContext}>
+            <CanvasVideoRetakeContext.Provider value={retakeContext}>
+            <CanvasVideoMattingContext.Provider value={videoMatting ? { ...videoMatting, providers: providerCatalog } : null}>
+            <CanvasVideoMattingActionContext.Provider value={launchMatting}>
+            <CanvasVideoSubtitleEraseContext.Provider value={videoSubtitleErase ? { ...videoSubtitleErase, providers: providerCatalog } : null}>
+            <CanvasSubtitleEraseActionsContext.Provider value={launchSubtitleErase}>
+            <CanvasShotBreakdownActionContext.Provider value={launchShotBreakdown}>
+            <CanvasShotBreakdownContext.Provider value={shotBreakdown}>
+            <CanvasShotBreakdownPicking />
             {/* Capture the node grab offset on press so the first mouse move also moves the node. */}
             <LiveCanvasFlow
               className="canvas-react-flow"
+              data-canvas-engine={highPerformanceCanvas ? "high-performance" : "legacy"}
               nodes={flowNodes}
               edges={visibleFlowEdges}
-              onlyRenderVisibleElements={canvasViewportMeasured}
+              onlyRenderVisibleElements={process.env.NODE_ENV !== "test" && highPerformanceCanvas}
               nodeTypes={CANVAS_FLOW_NODE_TYPES}
               edgeTypes={CANVAS_FLOW_EDGE_TYPES}
               defaultViewport={DEFAULT_CANVAS_FLOW_VIEWPORT}
               minZoom={MIN_ZOOM / 100}
               maxZoom={MAX_ZOOM / 100}
               snapToGrid={snapToGrid}
-              snapGrid={[24, 24]}
+              snapGrid={CANVAS_SNAP_GRID}
               panOnDrag={handTool || pickingCanvas ? [0, 1] : [1]}
+              panActivationKeyCode={null}
               nodesDraggable={!handTool && !pickingCanvas}
-              nodeDragThreshold={0}
+              nodeDragThreshold={1}
               nodesConnectable={!handTool && !pickingCanvas}
+              nodesFocusable={!handTool}
+              edgesFocusable={!handTool}
               elementsSelectable={!handTool && !pickingCanvas}
-              selectionOnDrag={!handTool && !pickingCanvas}
+              selectionOnDrag={false}
+              selectionKeyCode={handTool || pickingCanvas ? null : "Shift"}
+              multiSelectionKeyCode={["Shift", "Control", "Meta"]}
               selectionMode={SelectionMode.Partial}
               onSelectionStart={() => { marqueeGesture.current = new Set(); }}
               onSelectionEnd={handleNodeSelectionEnd}
@@ -14294,6 +18822,8 @@ export function WorkspaceApp({
               zoomOnScroll={false}
               zoomOnPinch
               zoomOnDoubleClick={false}
+              autoPanOnNodeFocus={false}
+              panOnScrollSpeed={1}
               preventScrolling
               connectionRadius={CANVAS_CONNECTION_RADIUS}
               connectionDragThreshold={CANVAS_PORT_DRAG_THRESHOLD}
@@ -14310,12 +18840,13 @@ export function WorkspaceApp({
               onConnectEnd={handleConnectEnd}
               onMoveStart={() => {
                 closeConnectionQuickAdd();
+                setPaneContextMenu(null);
                 setIsPanning(true);
               }}
               onMoveEnd={handleFlowMoveEnd}
               onPaneClick={() => {
                 canvasViewportRef.current?.focus({ preventScroll: true });
-                if (pickingCanvas) return;
+                if (pickingCanvas || handTool) return;
                 selectNode(null);
                 selectEdge(null);
                 setMarqueeNodeKeys(new Set());
@@ -14323,33 +18854,31 @@ export function WorkspaceApp({
               }}
               onPaneContextMenu={(event) => {
                 event.preventDefault();
-                if (pickingCanvas) return;
-                const boardPosition = dropClientPointToBoard(event.clientX, event.clientY);
-                if (!boardPosition) return;
-                setConnectionQuickAdd({
-                  connection: null,
-                  position: { x: event.clientX, y: event.clientY },
-                  boardPosition,
-                });
+                if (pickingCanvas || handTool) return;
+                closeConnectionQuickAdd();
+                setPaneContextMenu({ x: event.clientX, y: event.clientY });
               }}
               onNodeContextMenu={(event, node) => {
                 event.preventDefault();
-                if (pickingCanvas) return;
+                if (pickingCanvas || handTool) return;
+                const groupId = assetGroupIdFromFlowId(node.id);
+                if (groupId != null) { selectCanvasGroup(groupId); return; }
                 setNodeContextMenu({ x: event.clientX, y: event.clientY, nodeKey: node.id });
-              }}
-              onSelectionContextMenu={(event) => {
-                event.preventDefault();
-                if (pickingCanvas) return;
-                const nodeKey = selectedGroupableNodeKeys[0];
-                if (canGroupSelectedNodes && nodeKey) {
-                  setNodeContextMenu({ x: event.clientX, y: event.clientY, nodeKey });
-                }
               }}
               onNodeClick={(event, node) => {
                 if (handTool || pickingCanvas) return;
                 const groupId = assetGroupIdFromFlowId(node.id);
                 if (groupId != null) {
-                  selectCanvasGroup(groupId);
+                  if (event.shiftKey || event.ctrlKey || event.metaKey) {
+                    setMarqueeNodeKeys(current => {
+                      const next = new Set(current);
+                      if (selectedNodeKey) next.add(selectedNodeKey);
+                      if (next.has(node.id)) next.delete(node.id); else next.add(node.id);
+                      return next;
+                    });
+                    selectNode(null);
+                    selectEdge(null);
+                  } else selectCanvasGroup(groupId);
                   return;
                 }
                 if (nodeMarquee || event.shiftKey || event.ctrlKey || event.metaKey) {
@@ -14373,8 +18902,9 @@ export function WorkspaceApp({
                 selectEdge(null);
               }}
               onEdgeClick={(_, edge) => {
-                if (nodeMarquee || pickingCanvas) return;
+                if (nodeMarquee || pickingCanvas || handTool) return;
                 if (edge.selectable !== false) {
+                  setMarqueeNodeKeys(new Set());
                   selectEdge(edge.id);
                   selectNode(null);
                 }
@@ -14382,6 +18912,20 @@ export function WorkspaceApp({
               aria-label="无限画布节点编辑器"
               attributionPosition="bottom-left"
             >
+              <CanvasFlowViewportScale />
+              {canGroupSelectedNodes && !handTool && !pickingCanvas && active ? <NodeToolbar
+                nodeId={selectedGroupableNodeKeys} isVisible offset={14}
+                className="canvas-asset-group-toolbar canvas-selection-group-toolbar nodrag nopan"
+                role="toolbar" aria-label="选区工具"
+                onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
+                <button type="button" onClick={() => { void saveSelectedCanvasMedia(); }}><LibraryBig size={18} aria-hidden="true" />保存到资产</button>
+                <button type="button" onClick={duplicateSelectedCanvasNodes}><Copy size={18} aria-hidden="true" />创建副本</button>
+                <span className="canvas-asset-group-toolbar__divider" />
+                <CanvasSelectionGroupControls onGroup={groupSelectedCanvasNodes} onStoryboard={groupStoryboard}
+                  canMakeStoryboard={selectionCanMakeStoryboard} />
+                <button type="button" aria-label="批量下载" data-tooltip="批量下载" disabled={canvasArchiveBusy}
+                  onClick={() => { void downloadCanvasArchive(selectedCanvasOperationKeys(), "画布素材"); }}><Download size={18} aria-hidden="true" /></button>
+              </NodeToolbar> : null}
                 <CanvasMarqueeSelectionReader
                   selectableKeysRef={canvasNodeKeySetRef}
                   readSelectionRef={readNodeSelectionRef}
@@ -14390,8 +18934,8 @@ export function WorkspaceApp({
               <Background
                 id="canvas-grid-minor"
                 variant={BackgroundVariant.Dots}
-                gap={24}
-                size={2}
+                gap={16}
+                size={1}
                 lineWidth={1}
                 className="canvas-flow-bg canvas-flow-bg--minor"
               />
@@ -14409,11 +18953,58 @@ export function WorkspaceApp({
                 />
               ) : null}
             </LiveCanvasFlow>
+            </CanvasShotBreakdownContext.Provider>
+            </CanvasShotBreakdownActionContext.Provider>
+            </CanvasSubtitleEraseActionsContext.Provider>
+            </CanvasVideoSubtitleEraseContext.Provider>
+            </CanvasVideoMattingActionContext.Provider>
+            </CanvasVideoMattingContext.Provider>
+            </CanvasVideoRetakeContext.Provider>
+            </CanvasVideoSeparationContext.Provider>
+            </CanvasVideoUpscaleActionContext.Provider>
+            </CanvasVideoFrameCaptureContext.Provider>
+            </CanvasVideoContinuationContext.Provider>
+              </CanvasVideoSubjectEditContext.Provider>
+            </CanvasVideoSegmentTrimContext.Provider>
             </CanvasVideoFrameCropContext.Provider>
+            </CanvasVideoElementReplaceContext.Provider>
+            </CanvasVideoReversePromptContext.Provider>
+            </CanvasVideoOpeningContext.Provider>
+            </CanvasReferencePickingContext.Provider>
+            </CanvasReferenceLibraryContext.Provider>
+
+            {/* Keep the portal outside React Flow's keyboard selection handlers. */}
+            {active && videoSegmentTrim ? <CanvasVideoSegmentTrim key={videoSegmentTrim.key} session={videoSegmentTrim} /> : null}
+
+            {active && !storyboardEnabled && !pickingCanvas && !handTool && !featureMedia && singleSelectedNode && selectedImage?.src ?
+              <CanvasImageToolbar key={singleSelectedNode.data.key} nodeKey={singleSelectedNode.data.key} viewportRef={canvasViewportRef}
+                replaceable={singleSelectedNode.type === "asset" && !singleSelectedNode.data.libraryResource}
+                downloadable={!!selectedImage.localPath || singleSelectedNode.type === "asset"}
+                sourcePath={selectedImage.localPath}
+                busy={imageToolsBusy}
+                onEditLayers={canEditImageLayers(selectedImageOutput) ? () =>
+                  setLayerComposition({ nodeKey: singleSelectedNode.data.key, source: selectedImageOutput }) : undefined}
+                onAction={(action, label) => openCanvasFeature(action, singleSelectedNode.data.key, label, selectedImage.src)}
+                onDownload={(selection) => { void downloadSelectedImage(singleSelectedNode.data.key, selection); }}
+                onPreview={() => {
+                  if (!selectedImageOutput?.panorama) {
+                    if (singleSelectedNode.type === "asset") setPreviewAssetNodeKey(singleSelectedNode.data.key);
+                    else setPreviewOutputNodeKey(singleSelectedNode.data.key);
+                    return;
+                  }
+                  const source = findFeatureSource({ kind: "image-preset", scene: "720_panoramic" }, singleSelectedNode.data.key);
+                  if (source) setPanoramaPreviewSource({ nodeKey: source.key, name: source.label, target: source.target,
+                    output: source.output, modelSelection: singleSelectedNode.type === "gen" && singleSelectedNode.data.kind === "image"
+                      ? singleSelectedNode.data.config.modelSelection : nodeModelSelections.image });
+                }}
+                onReplace={mode => replaceAssetMedia(singleSelectedNode.data.key, mode)} /> : null}
 
             <CanvasReferenceLibraryContext.Provider value={referenceLibrary}>
               <CanvasReferencePickingContext.Provider value={reference.context}>
               <CanvasImageMarkingContext.Provider value={marking.context}>
+              <CanvasModelManagementContext.Provider value={openModelSettings}>
+              <CanvasVideoSubjectEditContext.Provider value={launchSubjectEdit}>
+              <CanvasVideoContinuationContext.Provider value={continuationContext}>
               <div className="video-node-editor-layer">
                 {[...genFlowNodes, ...screenplayFlowNodes, ...videoClipFlowNodes].map((node) => (
                   <RetainedNodeEditor key={node.id} open={editingNodeKey === node.id}>
@@ -14424,20 +19015,20 @@ export function WorkspaceApp({
                   </RetainedNodeEditor>
                 ))}
               </div>
+              </CanvasVideoContinuationContext.Provider>
+              </CanvasVideoSubjectEditContext.Provider>
+              </CanvasModelManagementContext.Provider>
               </CanvasImageMarkingContext.Provider>
               </CanvasReferencePickingContext.Provider>
             </CanvasReferenceLibraryContext.Provider>
 
             {connectionQuickAdd && quickAddEndpointExists ? (
               <ConnectionQuickAddMenu
-                key={connectionQuickAdd.searchOnly ? "node-search" : "add-node"}
+                key={`${connectionQuickAdd.position.x}:${connectionQuickAdd.position.y}`}
                 position={connectionQuickAdd.position}
-                aboveTrigger={connectionQuickAdd.aboveTrigger === true}
-                connectionMode={connectionQuickAdd.connection !== null}
-                searchOnly={connectionQuickAdd.searchOnly === true}
+                connectionHandle={connectionQuickAdd.connection?.handleType}
                 allowedKinds={quickAddIsCharacter ? ["image", "video"]
-                  : quickAddResource?.kind === "style" ? ["image"]
-                  : quickAddResource?.kind === "effect" ? ["video"] : undefined}
+                  : quickAddResource ? canvasLibraryResourceTargets(quickAddResource) : undefined}
                 hint={
                   connectionQuickAdd.besidePort
                     ? connectionQuickAdd.connection?.handleType === "source"
@@ -14445,116 +19036,40 @@ export function WorkspaceApp({
                       : "选择后创建并接入该节点"
                     : undefined
                 }
-                triggerElement={connectionQuickAdd.portTrigger ?? (connectionQuickAdd.connection ? null : nodeMenuTriggerElement)}
+                triggerElement={connectionQuickAdd.portTrigger ?? null}
                 portSide={connectionQuickAdd.besidePort ? connectionQuickAdd.connection?.handleType === "target" ? "left" : "right" : undefined}
                 onSelect={handleConnectionQuickAdd}
-                onUpload={() => { void uploadQuickAddMedia(); }}
+                onUpload={() => { void uploadQuickAddMedia(connectionQuickAdd.boardPosition); }}
                 onHistory={selectQuickAddHistory}
-                readSearchNodes={readQuickAddSearchNodes}
-                onLocate={locateQuickAddNode}
+                onSearch={openCanvasSearch}
                 onClose={closeConnectionQuickAdd}
               />
             ) : null}
 
-            {/* 空态提示与连线/拖动捕获层挂在视口上，不随画布平移缩放。 */}
-            {!hasCanvasNodes ? (
-              <div className="canvas-empty-hint">
-                {/*
-                  原站 liblib 的空画布就是一行提示 + 一排创建入口（实测截图与
-                  i18n：guideDoubleClickCanvas「双击画布」+ guideFreelyCreateNodes
-                  「自由生成节点」，下面五个入口是图片生成 / 视频生成 / 音频生成 /
-                  剧本生成 / 智能剪辑）。
-                */}
-                <p className="canvas-empty-hint__guide">
-                  <CanvasChromeIcon name="move" size={18} />
-                  <span>双击画布</span>
-                  <span>自由生成节点</span>
-                </p>
-                <div className="canvas-empty-hint__actions">
-                  {EMPTY_CANVAS_SHORTCUTS.map(({ kind, label, icon }) => (
-                    <button
-                      key={kind}
-                      type="button"
-                      className={`canvas-empty-hint__action canvas-empty-hint__action--${kind}`}
-                      onClick={() => createNodeFromEmptyCanvas(kind)}
-                    >
-                      <span className="canvas-empty-hint__action-icon" aria-hidden="true">
-                        <Icon name={icon} size="md" />
-                      </span>
-                      <span className="canvas-empty-hint__action-label">{label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : null}
+            {!pickingCanvas ? <CanvasEmptyHome
+              hasNodes={hasCanvasNodes}
+              directorOpen={directorOpen}
+              onCreate={createHomeNode}
+              onAgent={() => setDirectorOpen(true)}
+              onConnectLocalFolder={handleConnectLocalFolder}
+              folderPickerFolders={folderPickerFolders}
+              onPickConnectedFolder={openLocalFolderInDrawer}
+              onAttachAnotherFolder={() => { void attachNewLocalFolderAndOpen(); }}
+              onCloseFolderPicker={() => setFolderPickerFolders(null)}
+            /> : null}
           </div>
-
-          {!pickingCanvas ? <CanvasBottomDock
-            characterStudioOpen={characterStudio?.open === true}
-            onOpenCharacterStudio={() => {
-              closeConnectionQuickAdd();
-              if (characterStudio && !characterStudio.open) setCharacterStudio({ ...characterStudio, open: true });
-              else openCharacterStudio();
-            }}
-            onOpenLibrary={(kind) => {
-              closeConnectionQuickAdd();
-              setLibraryDialog({ kind });
-            }}
-            featuresOpen={featuresOpen}
-            onOpenFeatures={() => {
-              closeConnectionQuickAdd();
-              setFeaturesOpen(true);
-            }}
-            addNodeOpen={connectionQuickAdd !== null}
-            addNodeTriggerRef={setNodeMenuTriggerElement}
-            onAddNode={(trigger) => {
-              if (connectionQuickAdd) {
-                closeConnectionQuickAdd();
-                return;
-              }
-              const bounds = trigger.getBoundingClientRect();
-              setConnectionQuickAdd({
-                connection: null,
-                position: { x: bounds.left, y: bounds.top },
-                boardPosition: viewportCenterBoardCoordinates(),
-                aboveTrigger: true,
-              });
-            }}
-            handTool={handTool}
-            onToggleHandTool={() => chooseCanvasTool(!handTool)}
-            onOpenHistory={() => {
-              setHistoryResourceAnchor(null);
-              setHistoryOpen(true);
-            }}
-            onPreloadHistory={preloadHistoryDialog}
-            shortcutsOpen={shortcutsAnchor != null}
-            onOpenShortcuts={setShortcutsAnchor}
-            onOpenGuide={() => {
-              setGuideOpen(true);
-            }}
-            directorOpen={directorOpen}
-            onToggleDirector={() => setDirectorOpen(previous => !previous)}
-          /> : null}
 
           <div className="canvas-viewport-dock">
             <CanvasChromeControls
-              onOpenAssets={(trigger) => {
-                if (assetDrawerTab) closeAssetDrawer();
-                else toggleAssetDrawer("canvas", trigger);
-              }}
-              assetsOpen={assetDrawerTab != null}
+              toolMode={canvasToolMode}
+              handActive={handTool}
+              onChooseTool={chooseCanvasTool}
+              onOpenStoryboard={() => switchToStoryboard(true)}
               onFormatLayout={formatCanvasLayout}
-              minimapVisible={minimapVisible}
-              onToggleMinimap={() => {
-                setMinimapVisible((visible) => !visible);
-              }}
+              onRevertLayout={undoCanvasOperation}
               edgesVisible={edgesVisible}
               onToggleEdges={() => {
                 setEdgesVisible((visible) => !visible);
-              }}
-              snapToGrid={snapToGrid}
-              onToggleSnap={() => {
-                setSnapToGrid((enabled) => !enabled);
               }}
               zoomControl={
                 <CanvasZoomMenu
@@ -14570,6 +19085,10 @@ export function WorkspaceApp({
                   }}
                   open={zoomMenuOpen}
                   onOpenChange={setZoomMenuOpen}
+                  minimapVisible={minimapVisible}
+                  onToggleMinimap={() => setMinimapVisible(value => !value)}
+                  snapToGrid={snapToGrid}
+                  onToggleSnap={() => setSnapToGrid(value => !value)}
                 />
               }
             />
@@ -14579,38 +19098,74 @@ export function WorkspaceApp({
         <div id="canvas-storyboard-workspace" tabIndex={storyboardEnabled ? -1 : undefined} className={"canvas-storyboard-layout" +
           (storyboardEnabled ? " is-active" : "") + (storyboardLayout.chatSide === "right" ? " is-chat-right" : "")}>
           <CanvasTvDirector key={canvasId} canvasId={canvasId} open={active && (storyboardEnabled || directorOpen)}
-            onClose={() => setDirectorOpen(false)} models={clipModelOptions("text_generation")}
+            onClose={() => setDirectorOpen(false)} models={directorTextOptions} modelsReady={providerCatalogLoaded} mediaModels={directorMediaOptions}
+            onDirectorGuideStart={() => {
+              setGuideOpen(false);
+              setManuscriptGuide(null);
+              const assets = projectStoryboard(canvasReadModelOfState(canvasStore.getState()));
+              const selected = assets.find(asset => asset.kind === "video" && selectedCanvasNodeKeys.has(asset.key));
+              setDirectorGuide({ step: 0, asset: selected ?? assets.find(asset => asset.kind === "video") ?? null });
+            }}
+            directorGuideStep={directorGuide?.step}
+            onDirectorGuideAdvance={() => setDirectorGuide(current => current?.step === 1 ? { ...current, step: 2 } : current)}
             defaultModel={nodeModelSelections.prompt} nodeKeys={canvasNodeKeys} getCanvasContext={getDirectorCanvasContext}
+            getProjectAssets={() => projectStoryboard(canvasReadModelOfState(canvasStore.getState()))}
+            getReferenceTask={(key, taskId) => taskId ? taskById.get(taskId) : latestTaskByNode.get(key)}
             getSources={kind => getFeatureSources(kind === "image" ? { kind: "image-hd" } :
               kind === "video" ? { kind: "video-crop" } : { kind: "audio", mode: "trim" })
               .map(source => ({ ...source, displayName: source.label }))}
-            listAssets={listFeatureAssets} hasCloud={assetProvider != null}
+            listAssets={listFeatureAssets} assetProviderId={assetProvider?.id}
             assetReference={asset => {
               const { target } = characterSourceFromAsset(asset);
               return target ? { target, displayName: asset.name } : null;
             }}
-            importFile={chooseFeatureFile} onApply={applyDirectorPlan} onLocate={(keys, panelLeft) => {
+            importFile={chooseFeatureFile} onApply={applyDirectorPlan}
+            screenplayNode={{ read: readDirectorScreenplay, create: createDirectorScreenplay, write: writeDirectorScreenplay,
+              open: (key, section) => openDocumentEditor(key, false, section) }}
+            onLocate={(keys, panelLeft) => {
               if (storyboardEnabled) switchToStoryboard(false);
               locateDirectorPlan(keys, storyboardEnabled ? window.innerWidth : panelLeft);
-            }} onRun={runDirectorMedia}
+            }} onRun={runDirectorMedia} describeRun={describeDirectorRun}
             referenceRequest={storyboardReference}
+            assetReferenceRequest={libraryDirectorRequest}
+            manuscriptRequest={directorManuscript}
+            initialPromptRequest={homeDirectorPrompt}
+            onInitialPromptHandled={id => setHomeDirectorPrompt(current => current?.id === id ? null : current)}
+            onImportLocalPaths={paths => importUploadedPathsToBoard(paths, viewportCenterBoardCoordinates())}
+            manuscriptEditorKey={scriptEditorKey}
+            manuscriptGuideStep={manuscriptGuide?.step}
+            onManuscriptGuideAction={action => {
+              if (!manuscriptGuide) return;
+              const { key, step } = manuscriptGuide;
+              if (action === "open-preset" && step === 1) setManuscriptGuide({ key, step: 2 });
+              if (action === "cancel-preset" && step === 2) setManuscriptGuide({ key, step: 1 });
+              if (action === "confirm-preset" && step === 2) setManuscriptGuide({ key, step: 3 });
+              if (action === "send" && step === 3) finishManuscriptGuide();
+            }}
+            onManuscriptHandled={id => setDirectorManuscript(current => current?.id === id ? null : current)}
             onReferenceHandled={id => setStoryboardReference(current => current?.id === id ? null : current)}
+            onAssetReferencesHandled={id => setLibraryDirectorRequest(current => current?.id === id ? null : current)}
+            screenplayEntry={screenplayEntry} onScreenplayEntryHandled={clearScreenplayEntry}
             storyboard={storyboardEnabled ? {
               layout: storyboardLayout, onChange: setStoryboard,
-              getAssets: () => projectStoryboard(canvasReadModelOfState(canvasStore.getState())),
+              assetsVisible: showStoryboardAssets,
               openScript: openStoryboardScript, openFilm: openDirectorFilm,
             } : undefined} />
-          {active && storyboardEnabled && storyboardLayout.showAssets ? <>
-            <StoryboardResizeHandle axis="horizontal" label="调整项目素材列宽" value={storyboardLayout.width} min={260} max={740}
-              reverse={storyboardLayout.chatSide === "left"} onResize={width => setStoryboard({ width })}
+          {active && showStoryboardAssets ? <>
+            <StoryboardResizeHandle axis="horizontal" label="调整项目素材列宽" value={storyboardPaneWidth} min={storyboardPaneMinimum}
+              max={storyboardDetailOpen ? Math.max(storyboardPaneMinimum, window.innerWidth - 300) : 740}
+              reverse={storyboardLayout.chatSide === "left"}
+              onResize={width => setStoryboard(storyboardDetailOpen ? { detailWidth: width } : { width })}
               onPreview={width => {
-                if (storyboardFrameRef.current) storyboardFrameRef.current.style.width = `min(${width}px, 50%)`;
+                if (storyboardFrameRef.current) storyboardFrameRef.current.style.width = `min(${width}px, ${storyboardPaneLimit})`;
               }}
-              onReset={() => setStoryboard({ width: 360 })} />
+              onReset={() => setStoryboard(storyboardDetailOpen ? { detailWidth: 808 } : { width: 360 })} />
             <div className="storyboard-assets-frame" ref={storyboardFrameRef}
-              style={{ width: `min(${storyboardLayout.width}px, 50%)` }}>
-              <CanvasStoryboardAssets canvasId={canvasId} project={projectStoryboard} listAssets={listFeatureAssets}
+              style={{ width: `min(${storyboardPaneWidth}px, ${storyboardPaneLimit})` }}>
+              <CanvasStoryboardAssets canvasId={canvasId} assets={storyboardAssets} listAssets={listFeatureAssets}
                 hasCloud={assetProvider != null} onChooseFile={chooseFeatureFile}
+                onDetailChange={setStoryboardDetailOpen}
+                onOpenSharedAssets={isDesktopRuntime() ? () => setSharedAssetPickerOpen(true) : undefined}
                 getTargets={kind => getFeatureSources(kind === "image" ? { kind: "image-hd" } :
                   kind === "video" ? { kind: "video-crop" } : { kind: "audio", mode: "trim" })}
                 onImport={async () => {
@@ -14625,7 +19180,7 @@ export function WorkspaceApp({
                   const { x, y } = viewportCenterBoardCoordinates();
                   insertSubgraph([createQuickAddEntry(kind, x, y)], []);
                 }}
-                onReference={asset => setStoryboardReference({ id: crypto.randomUUID(), asset })}
+                onReference={assets => setStoryboardReference({ id: crypto.randomUUID(), assets })}
                 onScript={openStoryboardScript} onFilm={sources => openStoryboardFilm(sources, "项目成片")}
                 onEditFilm={handleOpenVideoClipEditor}
                 onLocate={key => {
@@ -14637,9 +19192,18 @@ export function WorkspaceApp({
         </div>
       </div>
       {/* 原站 liblib 首次进入画布时的 4 步引导（浮坞「教程」格可以再次打开）。 */}
+      {active && directorGuide ? <CanvasManuscriptGuide director nodeKey={directorGuide.asset?.key ?? null}
+        step={directorGuide.step} onClose={() => setDirectorGuide(null)} onNext={() => {
+          if (directorGuide.step === 2) { setDirectorGuide(null); return; }
+          setDirectorOpen(true);
+          if (directorGuide.asset) setStoryboardReference({ id: crypto.randomUUID(), assets: [directorGuide.asset] });
+          setDirectorGuide({ ...directorGuide, step: 1 });
+        }} /> : null}
+      {active && !storyboardEnabled && manuscriptGuide ? <CanvasManuscriptGuide nodeKey={manuscriptGuide.key}
+        step={manuscriptGuide.step} onNext={advanceManuscriptGuide} onClose={finishManuscriptGuide} /> : null}
       <CanvasOnboardingGuide
         ready={active && canvasHydrated && !storyboardEnabled}
-        open={guideOpen && !storyboardEnabled}
+        open={active && guideOpen && !storyboardEnabled}
         onClose={() => {
           setGuideOpen(false);
         }}
@@ -14652,15 +19216,63 @@ export function WorkspaceApp({
       />
       {active && featuresOpen ? (
         <CanvasAllFeaturesDialog
-          onClose={() => setFeaturesOpen(false)}
+          canvasId={canvasId}
+          catalogExpanded={featuresExpanded}
+          pinned={!storyboardEnabled && featuresPinned}
+          transient={featuresOpening === "hover"}
+          instantEnter={railPanelInstant}
+          trigger={railTriggerRef.current}
+          canDrop={() => activeRef.current && canvasHydrated && !pickingCanvas && !storyboardEnabled && !featureModalOpen}
+          width={featuresWidth}
+          focusOnOpen={featuresKeyboardOpen}
+          selectedMedia={selectedFeatureMedia}
+          onExpandedChange={(value) => {
+            setFeaturesOpening("click");
+            setRailPanelInstant(false);
+            setFeaturesExpanded(value);
+          }}
+          onPin={() => {
+            setFeaturesOpening("click");
+            setFeaturesPinned(value => !value);
+          }}
+          onResize={setFeaturesWidth}
+          onDismiss={() => closeRailPanel(false)}
+          onClose={closeRailPanel}
           getTargets={getFeatureSources}
-          onChoose={openCanvasFeature}
+          onChoose={(action, key, label) => openCanvasFeature(action, key, label, undefined, "catalog")}
+          onChooseUtility={openFeatureUtility}
           onChooseAsset={openCanvasFeatureAsset}
           onChooseFile={chooseFeatureFile}
           listAssets={listFeatureAssets}
+          videoPromptLibrary={videoPromptLibrary}
           hasCloud={assetProvider != null}
         />
       ) : null}
+      {active && videoReverseSetup ? <CanvasVideoPromptReverseDialog
+        sourceName={videoReverseSetup.kind === "canvas" ? videoReverseSetup.sourceName : videoReverseSetup.asset.name}
+        catalog={providerCatalog} ready={providerCatalogLoaded} preferred={nodeModelSelections.prompt}
+        onConfirm={confirmVideoPromptReverse}
+        onClose={() => setVideoReverseSetup(null)}
+        onSettings={() => { setVideoReverseSetup(null); setSettingsOpen(true); }} /> : null}
+      {active && toolboxOpen ? <Suspense fallback={<div role="status" className="sr-only">正在打开工具箱…</div>}>
+        <CanvasToolboxDialog onClose={() => setToolboxOpen(false)} onChoose={insertToolboxPreset}
+          onOpenGroupPresets={() => { setToolboxOpen(false); setGroupPresets({ capture: null }); }} />
+      </Suspense> : null}
+      {active && groupPresets ? <CanvasGroupPresets capture={groupPresets.capture}
+        onInsert={source => pasteCopiedCanvasNodes(source, viewportCenterBoardCoordinates(), false)}
+        onClose={() => setGroupPresets(null)} /> : null}
+      {active && layerComposition ? <CanvasLayerComposition canvasId={canvasId} nodeKey={layerComposition.nodeKey} source={layerComposition.source}
+        onClose={() => setLayerComposition(null)} onSaved={() => refreshLocalAssets("upload-finished")} /> : null}
+      {active && sharedAssetPickerOpen ? <SharedProductionAssetPicker action="添加到画布"
+        onUse={placeSharedProductionAsset} onClose={() => setSharedAssetPickerOpen(false)} /> : null}
+      {active && sharedAssetDraft ? <ShareProductionAssetDialog draft={sharedAssetDraft.draft}
+        onClose={() => setSharedAssetDraft(null)} onSaved={asset => {
+          const entry = canvasStore.getState().nodesById[sharedAssetDraft.nodeKey];
+          if (entry) canvasStore.getState().patchNode(entry.type, entry.data.key,
+            data => ({ ...data, sharedProductionAsset: { id: asset.id, kind: asset.kind } }));
+          refreshLocalAssets("upload-finished");
+          toast.success("已加入共享资产");
+        }} /> : null}
       {libraryDialog?.kind === "style" ? <CanvasImageStyleMarket
         canvasAction={libraryDialog.replaceKey ? "replace" : "add"}
         selected={currentLibraryResource?.kind === "style" ? currentLibraryResource.style : undefined}
@@ -14671,40 +19283,94 @@ export function WorkspaceApp({
         selectedId={currentLibraryResource?.kind === "effect" ? currentLibraryResource.versionId : undefined}
         onSelect={(template) => applyLibraryResource({ kind: "effect", versionId: template.versionId })}
         onClose={() => setLibraryDialog(null)} /> : null}
-      {characterStudio ? <CanvasCharacterStudio key={characterStudio.targetKey ?? "dock"} open={characterStudio.open}
+      {characterStudio ? <CanvasCharacterStudio key={characterStudio.startAt?.kind === "edit" ? characterStudio.startAt.item.id
+        : characterStudio.startAt?.kind ?? characterStudio.targetKey ?? "dock"} open={characterStudio.open} startAt={characterStudio.startAt}
         targetName={characterTarget?.type === "gen" ? (characterTarget.data.kind === "image" ? "图片节点" : "视频节点") : null}
         onClose={() => setCharacterStudio(null)}
         onSuspend={() => setCharacterStudio(previous => previous ? { ...previous, open: false } : previous)}
         getSources={(kind) => getFeatureSources(kind === "image" ? { kind: "image-hd" } : { kind: "audio", mode: "trim" })
           .map((source) => source.output?.finalPath ? { ...source, path: source.output.finalPath } : source)}
         listAssets={listFeatureAssets} hasCloud={assetProvider != null}
-        onUse={useCharacterInCanvas} onDraft={stageCharacterDraft} /> : null}
-      {active && featureMedia ? <CanvasFeatureMediaEditor session={featureMedia}
+        onUse={useCharacterInCanvas} onDraft={stageCharacterDraft} onGenerate={generateCharacterMedia} imageModels={characterImageModels()} /> : null}
+      {active && featureMedia ? <Suspense fallback={<div role="status" className="sr-only">正在打开媒体编辑器…</div>}><CanvasFeatureMediaEditor session={featureMedia}
         providers={providerCatalog} onImageRegion={handleEditImageRegion}
-        onOpeningLayerSplit={startOpeningLayerSplit}
-        onVideoOpening={openVideoOpeningDraft} onClose={() => setFeatureMedia(null)} /> : null}
+        onElements={handleEditElements} canvasId={canvasId} recognitionSelection={nodeModelSelections.prompt}
+        onMultiAngle={handleMultiAngle} onRelight={handleRelight} onPortraitEmotion={handlePortraitEmotion}
+        imageSelection={(() => {
+          const owner = canvasEntryByKey(featureMedia.nodeKey);
+          return owner?.type === "gen" && owner.data.kind === "image" ? owner.data.config.modelSelection : nodeModelSelections.image;
+        })()} videoSelection={nodeModelSelections.video}
+        referenceTargets={getFeatureSources({kind:"image-local",mode:"elements"})}
+        listAssets={listFeatureAssets} hasCloud={assetProvider != null}
+        onOpeningLayerSplit={startOpeningLayerSplit} onGridUpscale={startGridUpscale}
+        onClose={closeFeatureMedia} /></Suspense> : null}
+      {active && videoSubjectEdit ? <CanvasVideoSubjectEdit key={videoSubjectEdit.id} session={videoSubjectEdit} canvasId={canvasId} providers={providerCatalog}
+        recognitionSelection={nodeModelSelections.prompt} targets={getFeatureSources({ kind: "image-hd" })}
+        listAssets={listFeatureAssets} hasCloud={assetProvider != null} /> : null}
       {active && atlasTool ? <CanvasAtlasToolDialog session={atlasTool} providers={providerCatalog}
         onSubmit={async options => { await startAtlasCanvasTool(atlasTool, options); }} onClose={() => setAtlasTool(null)} /> : null}
       <CanvasContextMenu
+        pane
+        open={paneContextMenu !== null}
+        position={paneContextMenu}
+        items={[
+          { id: "upload", label: "上传" },
+          { id: "save", label: "保存到我的资产", disabled: true },
+          { id: "add", label: "添加节点" },
+          { id: "undo", label: "撤销", shortcut: "mod+z", separatorBefore: true, disabled: canvasStore.temporal.getState().pastStates.length === 0 },
+          { id: "redo", label: "重做", shortcut: "Shift+mod+z", disabled: canvasStore.temporal.getState().futureStates.length === 0 },
+          { id: "paste", label: "粘贴", shortcut: "mod+v", separatorBefore: true, disabled: !canPasteCanvasNodes },
+        ]}
+        onClose={() => setPaneContextMenu(null)}
+        onSelect={(action) => {
+          if (!paneContextMenu) return;
+          const boardPosition = dropClientPointToBoard(paneContextMenu.x, paneContextMenu.y);
+          switch (action) {
+            case "add":
+              if (boardPosition) {
+                canvasViewportRef.current?.focus({ preventScroll: true });
+                setConnectionQuickAdd({ connection: null, position: paneContextMenu, boardPosition });
+              }
+              break;
+            case "upload":
+              if (boardPosition) void uploadQuickAddMedia(boardPosition);
+              break;
+            case "undo": undoCanvasOperation(); break;
+            case "redo": redoCanvasOperation(); break;
+            case "paste": pasteCopiedCanvasNodes(undefined, boardPosition); break;
+          }
+        }}
+      />
+      <CanvasContextMenu
         open={nodeContextMenu !== null}
         position={nodeContextMenu}
-        items={canGroupSelectedNodes && nodeContextMenu && selectedCanvasNodeKeys.has(nodeContextMenu.nodeKey)
-          ? [{ id: "group", label: "成组", shortcut: "Ctrl+G" }]
-          : nodeContextMenuItems}
+        items={nodeContextMenuItems}
         onClose={() => {
           setNodeContextMenu(null);
         }}
         onSelect={handleNodeContextMenuAction}
       />
-      <CanvasContextMenu
-        open={groupContextMenu !== null}
-        position={groupContextMenu}
-        items={groupContextMenuItems}
-        onClose={() => {
-          setGroupContextMenu(null);
-        }}
-        onSelect={handleGroupContextMenuAction}
-      />
+      {groupRunConfirmation || groupStopConfirmation ? <dialog ref={groupRunDialog} className="canvas-delete-dialog"
+        aria-labelledby="canvas-group-run-title" onCancel={event => { event.preventDefault(); closeGroupRunDialog(); }}>
+        <header className="canvas-delete-dialog__header">
+          <h2 id="canvas-group-run-title">{groupStopConfirmation ? "停止运行" : "运行分组"}</h2>
+        </header>
+        <div className="canvas-delete-dialog__body">
+          {groupStopConfirmation ? <p>停止后续生成。已提交的任务可能产生费用。</p> : <>
+            <p>将运行 {groupRunNodeCount} 个生成节点。组内互不依赖的节点将并行运行。</p>
+            <p className="canvas-delete-dialog__retained">仅运行生成节点。费用由各节点所选供应商结算。</p>
+          </>}
+        </div>
+        <footer className="canvas-delete-dialog__actions">
+          <button type="button" autoFocus onClick={closeGroupRunDialog}>取消</button>
+          {groupStopConfirmation
+            ? <button type="button" onClick={() => {
+                groupRuns.current.get(groupStopConfirmation)?.abort();
+                closeGroupRunDialog();
+              }}>停止运行</button>
+            : <button type="button" disabled={!groupRunNodeCount} onClick={() => { void confirmGroupRun(); }}>继续</button>}
+        </footer>
+      </dialog> : null}
       {settingsOpen ? (
         <Suspense
           fallback={
@@ -14717,16 +19383,24 @@ export function WorkspaceApp({
         >
           <ProviderSettingsDialog
             open
+            initialSection={settingsInitialSection}
             onClose={closeSettings}
             onCatalogChanged={refreshProviderCatalog}
-            activeAssetProviderId={assetProvider?.id ?? null}
-            onAssetProviderChanged={handleAssetProviderChanged}
+            initialModelProviderId={modelSettingsTarget?.providerId}
+            firstModelSetup={modelSettingsTarget?.firstRun}
+            initialAdapterId={mattingSettingsTrigger ? MEDIAKIT_ADAPTER_ID : undefined}
+            activeAssetProviderId={activeAssetProviderId ? assetAccountProviderId(activeAssetProviderId) : null}
             onAssetLibraryLoaded={handleAssetLibraryLoaded}
             onAssetLibraryLoading={handleAssetLibraryLoading}
             onAssetLibraryLoadFailed={handleAssetLibraryLoadFailed}
           />
         </Suspense>
       ) : null}
+      {historyResourceAnchor && active ? <CanvasHistoryPicker
+        returnFocusRef={historyResourceReturnFocus}
+        onClose={() => setHistoryResourceAnchor(null)}
+        onConfirm={items => importHistoryResources(items, historyResourceAnchor)}
+      /> : null}
       {historyOpen ? (
         <Suspense
           fallback={
@@ -14744,7 +19418,6 @@ export function WorkspaceApp({
             initialTaskId={historyInitialTaskId}
             onRegenerateGeneration={regenerateGenerationFromHistory}
             onRestoreImage={restoreImageFromHistory}
-            onAddResource={historyResourceAnchor ? addQuickAddHistoryResult : undefined}
             onPromoteSeedanceDraft={promoteSeedanceDraftFromHistory}
           />
         </Suspense>
@@ -14847,7 +19520,12 @@ export function WorkspaceApp({
           />
         </Suspense>
       ) : null}
-      {previewImageNode ? <ImageLightbox key={previewImageNode.key}
+      {panoramaPreviewSource ? <CanvasPanoramaSourceDialog session={panoramaPreviewSource} onClose={() => setPanoramaPreviewSource(null)} /> : null}
+      {previewImageNode && previewPanorama?.panorama && (previewPanorama.finalPath || previewPanorama.previewSrc) ?
+        <CanvasPanoramaPreview key={previewPanorama.resultKey} nodeKey={previewImageNode.key}
+          name={previewImageNode.name ?? "全景图"} src={previewPanorama.finalPath ? toMediaSrc(previewPanorama.finalPath) : previewPanorama.previewSrc!}
+          source={previewPanorama.finalPath ? previewPanorama : null} modelSelection={previewImageNode.config.modelSelection}
+          onClose={() => setPreviewOutputNodeKey(null)} /> : previewImageNode ? <ImageLightbox key={previewImageNode.key}
         items={(previewImageNode.imageGeneration?.results ?? []).flatMap(result => {
           const src = result.finalPath ? toMediaSrc(result.finalPath) : result.previewSrc;
           return src ? [{ id: result.resultKey, src, name: previewImageNode.name ?? "生成图片" }] : [];
@@ -14902,6 +19580,7 @@ export function WorkspaceApp({
         >
           <VideoLocalEditDialog
             source={videoLocalEdit.source}
+            initialOperation={videoLocalEdit.operation}
             candidates={mentionCandidatesFor(videoLocalEdit.nodeKey)}
             canUploadToLibrary={assetProvider != null}
             resolveFrame={resolveVideoLocalEditFrame}
@@ -14972,6 +19651,6 @@ export function WorkspaceApp({
           </div>
         </form>
       </dialog>
-    </main>
+    </main></CanvasVideoDepthProvider>
   );
 }

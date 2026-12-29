@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronDown } from "lucide-react";
+import { AudioLines, Check, ChevronDown, FileText, Film } from "lucide-react";
 import { placeFloatingLayer } from "../../components/floatingLayer";
 import { ErrorAlert } from "../../components/ErrorAlert";
 import { useEscapeHandler } from "../../components/escapeArbiter";
@@ -9,6 +9,8 @@ import { FloatingLayerParentContext, hasOpenChildLayer, isInsideFloatingLayerFam
 import { CanvasChromeIcon } from "./CanvasChromeIcons";
 import { PromptMentionInput } from "./PromptNodeViews";
 import { CanvasReferenceTools } from "./CanvasReferenceTools";
+import { VideoMiddleFrame } from "./VideoMiddleFrame";
+import { useLocalVideoPoster } from "./localVideoPoster";
 import type { PromptContentEditorSession } from "../../lib/promptContent";
 import type { MentionCandidate, VideoClipInput, VideoClipNodeData } from "./workspaceModel";
 import {
@@ -184,12 +186,20 @@ function VideoClipMaterialTile({
   readonly onUnlink: () => void;
   readonly disabled: boolean;
 }) {
+  const video = input.nodeType === "video";
+  const localPath = video && input.target?.kind === "local_file" ? input.target.path : null;
+  const poster = useLocalVideoPoster(localPath);
+  const preview = poster.src ?? input.previewUrl;
+  const useVideoFrame = video && !poster.src && (localPath != null || /\.(mp4|mov|webm|m4v)(?:[?#]|$)/i.test(preview ?? ""));
+  const Placeholder = input.nodeType === "audio" ? AudioLines : input.nodeType === "text" ? FileText : Film;
   return (
-    <span className="video-clip-editor__tile" title={input.name}>
-      {input.previewUrl ? (
-        <img className="video-clip-editor__tile-image" src={input.previewUrl} alt={input.name} />
+    <span className="video-clip-editor__tile" data-tooltip={input.name}>
+      {preview && (video || input.nodeType === "image") ? (
+        useVideoFrame ? <VideoMiddleFrame src={preview} objectFit="cover" eager firstFrame
+          placeholder={<span className="video-clip-editor__tile-placeholder"><Film size={17} /></span>} />
+          : <img className="video-clip-editor__tile-image" src={preview} alt={input.name} />
       ) : (
-        <span className="video-clip-editor__tile-placeholder" />
+        <span className="video-clip-editor__tile-placeholder"><Placeholder size={17} aria-hidden="true" /></span>
       )}
       <span className="video-clip-editor__tile-index" aria-hidden="true">
         {index}

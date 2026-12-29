@@ -1,19 +1,25 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "../../lib/toast";
+import { usePartnerBuild } from "../../lib/canvasLicense";
+import { useCanvasMcpEditor } from "./useCanvasMcpEditor";
+import { createPromptContentModule } from "../../lib/promptContent";
 import { ErrorAlert, type ErrorAlertNotice } from "../../components/ErrorAlert";
 import {
   backendErrorMessage,
   formatRawBackendError,
   frontendLog,
+  generalSettingsClient,
   isDesktopRuntime,
   windowCloseClient,
 } from "../../lib/backend";
 import {
   registerAppUpdateBeforeInstallFlush,
+  setAutoDownloadUpdatesEnabled,
   startAutomaticAppUpdateChecks,
 } from "../../lib/appUpdate";
 import {
   canvasDocumentRepository,
+  isCanvasDocumentRevisionConflict,
   readActiveCanvasId,
   writeActiveCanvasId,
 } from "../canvas/canvasDocumentRepository";
@@ -22,17 +28,67 @@ import type {
   CanvasSessionHandle,
   CanvasSessionServices,
 } from "../canvas/useCanvasDocumentPersistence";
-import { CanvasTabs } from "./CanvasTabs";
 import type { CanvasAssetDrawerTab } from "./CanvasAssetDrawer";
 import { CanvasDeleteDialog } from "./CanvasDeleteDialog";
+import { DesktopHomePage, type DesktopHomeTab } from "../home/DesktopHomePage";
+import type { HomeComposerSubmitPayload } from "../home/DesktopHomePluginCatalog";
+import { pickCanvasUploadFiles } from "./canvasResourceUpload";
+import type { CanvasDocumentV2 } from "../canvas/canvasStore";
+import { canvasProjectClient, type ProjectLibrary } from "../canvas/canvasProjects";
+import { captureCanvasNodes, pasteCanvasNodes } from "./canvasNodeClipboard";
 import { openCreateStudio } from "../create/openCreateStudio";
+import { reverseCanvasCatalogEvent } from "../create/createReverseCanvas";
+import { listenForCreateToolCanvasRequests, receiveCreateToolCanvasOpen } from "../../lib/createToolCanvasBridge";
+import { sendBoxMedia } from "../threeBox/boxCanvasBridge";
 import { WorkspaceApp } from "./WorkspaceApp";
+import { DesktopTabBar } from "./DesktopTabBar";
+import { DeferredDialogFallback, ProviderSettingsDialog } from "./deferredDialogs";
 import { CANVAS_ID, CANVAS_DOCUMENT_TITLE, DEFAULT_ZOOM } from "./workspaceModel";
 import "./CanvasWorkspace.css";
+import "../../styles/studio.css";
+import "../../styles/libtv-canvas.css";
+
+const ThreeBox = lazy(() => import("../threeBox/ThreeBox"));
+const PROJECT_NAME_KEY = "canvas.workspace-name";
+const DEFAULT_PROJECT_NAME = "未命名项目";
+const OPEN_TABS_KEY = "canvas.desktop-open-tabs";
+
+function readOpenTabIds(fallbackId: string): string[] {
+  try {
+    const raw = localStorage.getItem(OPEN_TABS_KEY);
+    if (!raw) return [fallbackId];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [fallbackId];
+    const ids = parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+    return ids.length > 0 ? Array.from(new Set(ids)) : [fallbackId];
+  } catch {
+    return [fallbackId];
+  }
+}
+
+function writeOpenTabIds(ids: readonly string[]): void {
+  try {
+    localStorage.setItem(OPEN_TABS_KEY, JSON.stringify(ids));
+  } catch {
+    // Ignore storage quota errors for transient tab strip persistence.
+  }
+}
+
+function readProjectName() {
+  try {
+    return localStorage.getItem(PROJECT_NAME_KEY)?.trim() || DEFAULT_PROJECT_NAME;
+  } catch {
+    return DEFAULT_PROJECT_NAME;
+  }
+}
 
 interface CanvasTab {
   readonly id: string;
   readonly name: string;
+}
+
+interface CanvasWorkspaceError extends ErrorAlertNotice {
+  readonly retryClose: boolean;
 }
 
 /**
@@ -76,6 +132,41 @@ async function withCloseFlushTimeout(work: Promise<void>): Promise<void> {
 }
 
 export function CanvasWorkspace() {
+  const partnerBuild = usePartnerBuild();
+  const [projectName, setProjectName] = useState(readProjectName);
+  const renameProject = useCallback((name: string) => {
+    try {
+      localStorage.setItem(PROJECT_NAME_KEY, name);
+      setProjectName(name);
+    } catch (failure) {
+      toast.error("无法保存项目名称", { description: backendErrorMessage(failure) });
+    }
+  }, []);
+  const [threeBoxOpen, setThreeBoxOpen] = useState(false);
+  const [homeTab, setHomeTab] = useState<DesktopHomeTab | null>(() => {
+    if (typeof window !== "undefined") {
+      const surface = new URLSearchParams(window.location.search).get("surface");
+      if (surface === "canvas") return null;
+    }
+    return "home";
+  });
+  const [catalogRevision, setCatalogRevision] = useState(0);
+  const [homeSettingsOpen, setHomeSettingsOpen] = useState(false);
+  const homeSettingsTriggerRef = useRef<HTMLElement | null>(null);
+  const closeHomeSettings = useCallback(() => {
+    setHomeSettingsOpen(false);
+    window.requestAnimationFrame(() => {
+      const trigger = homeSettingsTriggerRef.current;
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    });
+  }, []);
+  const [homeLaunch, setHomeLaunch] = useState<{
+    readonly id: string;
+    readonly canvasId: string;
+    readonly prompt?: string;
+    readonly files?: readonly string[];
+    readonly homePayload?: HomeComposerSubmitPayload;
+  } | null>(null);
   const [initialCanvasId] = useState(() => {
     try {
       return readActiveCanvasId() ?? CANVAS_ID;
@@ -89,20 +180,42 @@ export function CanvasWorkspace() {
   const canvasNames = useRef<Map<string, string>>(undefined!);
   canvasNames.current ??= new Map([[initialCanvasId, CANVAS_DOCUMENT_TITLE]]);
   const [activeCanvasId, setActiveCanvasId] = useState(initialCanvasId);
+  const [openTabIds, setOpenTabIds] = useState<readonly string[]>(() => readOpenTabIds(initialCanvasId));
+  const ensureTabOpen = useCallback((id: string) => {
+    setOpenTabIds((current) => {
+      if (current.includes(id)) return current;
+      const next = [...current, id];
+      writeOpenTabIds(next);
+      return next;
+    });
+  }, []);
+  const updateOpenTabIds = useCallback((updater: (current: readonly string[]) => readonly string[]) => {
+    setOpenTabIds((current) => {
+      const next = updater(current);
+      writeOpenTabIds(next);
+      return next;
+    });
+  }, []);
   const [assetDrawerTab, setAssetDrawerTab] = useState<CanvasAssetDrawerTab | null>(null);
+  const [assetSource, setAssetSource] = useState<{ readonly canvasId: string; readonly nodeId: string } | null>(null);
+  const [featuresRequest, setFeaturesRequest] = useState(0);
   const activeId = useRef(initialCanvasId);
   const [visited, setVisited] = useState<readonly string[]>([initialCanvasId]);
   const sessions = useRef<Map<string, CanvasSessionHandle>>(undefined!);
   sessions.current ??= new Map();
   const [readyIds, setReadyIds] = useState<ReadonlySet<string>>(new Set());
   const [loading, setLoading] = useState(true);
+  const catalogRequest = useRef(0);
+  const loadedInitialCatalog = useRef(false);
+  const persistedCanvases = useRef(new Set<string>());
   const [busy, setBusy] = useState(false);
   const mutation = useRef(false);
+  const [closing, setClosing] = useState(false);
+  const closeInProgress = useRef(false);
+  const requestWindowClose = useRef<(() => Promise<void>) | null>(null);
   // 存原始错误对象：摘要、展开与复制统一交给 ErrorAlert，界面不再自己拼 JSON。
-  const [error, setError] = useState<ErrorAlertNotice | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<CanvasTab | null>(null);
-  // 删除确认弹窗只接受字符串（CanvasDeleteDialog 不在本轮改动范围内），
-  // 因此这里存人话摘要，原始 payload 走日志。
+  const [error, setError] = useState<CanvasWorkspaceError | null>(null);
+  const [deleteTargets, setDeleteTargets] = useState<readonly CanvasTab[] | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const focusActivatedTab = useRef(false);
 
@@ -112,9 +225,9 @@ export function CanvasWorkspace() {
    * 以前这里直接把 `formatRawBackendError` 的结果拼进文案，用户看到的是一坨
    * `{"details":null,"kind":"validation",…}`；现在调用点只负责递原始错误对象。
    */
-  const showFailure = useCallback((failure: unknown, label?: string) => {
+  const showFailure = useCallback((failure: unknown, label?: string, retryClose = false) => {
     frontendLog("error", `[canvas] ${label ?? "操作失败"}：${formatRawBackendError(failure)}`);
-    setError({ label, error: failure });
+    setError({ label, error: failure, retryClose });
   }, []);
 
   useEffect(() => {
@@ -123,13 +236,13 @@ export function CanvasWorkspace() {
       !readyIds.has(activeCanvasId) ||
       loading ||
       busy ||
-      deleteTarget !== null
+      deleteTargets !== null
     ) {
       return;
     }
     focusActivatedTab.current = false;
     document.getElementById(`canvas-tab-${activeCanvasId}`)?.focus();
-  }, [activeCanvasId, readyIds, loading, busy, deleteTarget]);
+  }, [activeCanvasId, readyIds, loading, busy, deleteTargets]);
 
   const services = useMemo<CanvasSessionServices>(
     () => ({
@@ -154,16 +267,56 @@ export function CanvasWorkspace() {
           current.map((canvas) => (canvas.id === id ? { id, name: title } : canvas)),
         );
       },
+      recoverySaved: (id, title) => {
+        canvasNames.current.set(id, title);
+        setCanvases((current) =>
+          current.some((canvas) => canvas.id === id) ? current : [...current, { id, name: title }],
+        );
+        toast.success("已保留未保存的画布改动", {
+          description: `可在画布列表打开「${title}」。`,
+        });
+      },
     }),
     [],
   );
 
+  const activate = useCallback((id: string) => {
+    focusActivatedTab.current = true;
+    activeId.current = id;
+    setVisited((current) => (current.includes(id) ? current : [...current, id]));
+    setActiveCanvasId(id);
+    ensureTabOpen(id);
+    try {
+      writeActiveCanvasId(id);
+    } catch (failure) {
+      // toast 的描述是人话摘要；原始 payload 只进日志。
+      frontendLog("error", `[canvas] 无法记住当前画布：${formatRawBackendError(failure)}`);
+      toast.error("无法记住当前画布", { description: backendErrorMessage(failure) });
+    }
+  }, [ensureTabOpen]);
+
   const loadCatalog = useCallback(async () => {
+    const request = ++catalogRequest.current;
     try {
       const records = await canvasDocumentRepository.list();
+      if (request !== catalogRequest.current) return;
       const tabs = [...records]
         .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
         .map((record) => ({ id: record.id, name: record.title }));
+      if (!loadedInitialCatalog.current && activeId.current === initialCanvasId &&
+          !tabs.some((canvas) => canvas.id === initialCanvasId) && isDesktopRuntime()) {
+        // 文档列表会过滤回收站，也可能缺少尚未保存的空白画布。向项目库确认后才换掉旧入口。
+        const library = await canvasProjectClient.list().catch(() => null);
+        if (request !== catalogRequest.current) return;
+        const trashed = library?.projects.some((project) => project.id === initialCanvasId && project.trashedAt !== null);
+        if (trashed && activeId.current === initialCanvasId) {
+          sessions.current.get(initialCanvasId)?.checkpointDraft();
+          setVisited((current) => current.filter((id) => id !== initialCanvasId));
+          activate(`canvas-${crypto.randomUUID()}`);
+        }
+      }
+      loadedInitialCatalog.current = true;
+      persistedCanvases.current = new Set(records.map(record => record.id));
       const currentId = activeId.current;
       if (!tabs.some((canvas) => canvas.id === currentId)) {
         tabs.unshift({
@@ -173,13 +326,20 @@ export function CanvasWorkspace() {
       }
       for (const canvas of tabs) canvasNames.current.set(canvas.id, canvas.name);
       setCanvases(tabs);
+      const validIds = new Set(tabs.map((canvas) => canvas.id));
+      updateOpenTabIds((current) => {
+        const kept = current.filter((id) => validIds.has(id));
+        if (kept.length > 0) return kept;
+        return validIds.has(currentId) ? [currentId] : [];
+      });
+      setCatalogRevision(current => current + 1);
       setError(null);
     } catch (failure) {
-      showFailure(failure, "读取画布列表失败");
+      if (request === catalogRequest.current) showFailure(failure, "读取画布列表失败");
     } finally {
-      setLoading(false);
+      if (request === catalogRequest.current) setLoading(false);
     }
-  }, [showFailure]);
+  }, [activate, initialCanvasId, showFailure]);
 
   useEffect(() => {
     // The catalog is external storage; results update the tab list after the read completes.
@@ -187,12 +347,28 @@ export function CanvasWorkspace() {
     void loadCatalog();
   }, [loadCatalog]);
 
-  const flushAll = useCallback(async () => {
+  const flushAll = useCallback(async (mode: "save" | "close" = "save") => {
     const results = await Promise.allSettled(
-      [...sessions.current.values()].map((session) => session.flush()),
+      [...sessions.current].map(async ([id, session]) => {
+        if (mode === "close") {
+          const recoveryId = await session.flushForClose();
+          return id === activeId.current ? recoveryId : null;
+        }
+        await session.flushPending();
+        return null;
+      }),
     );
     const failed = results.find((result) => result.status === "rejected");
     if (failed?.status === "rejected") throw failed.reason;
+
+    const activeRecovery = results.find((result) => result.status === "fulfilled" && result.value);
+    if (activeRecovery?.status === "fulfilled" && activeRecovery.value) {
+      try {
+        writeActiveCanvasId(activeRecovery.value);
+      } catch (failure) {
+        frontendLog("warn", `[canvas] 无法记住恢复副本：${formatRawBackendError(failure)}`);
+      }
+    }
   }, []);
 
   useEffect(() => {
@@ -208,12 +384,31 @@ export function CanvasWorkspace() {
 
   const activeCanvasReady = readyIds.has(activeCanvasId);
   useEffect(() => {
-    if (!activeCanvasReady || !import.meta.env.PROD || !isDesktopRuntime()) return;
-    return startAutomaticAppUpdateChecks();
-  }, [activeCanvasReady]);
+    if (!isDesktopRuntime()) return;
+    let disposed = false;
+    let stopChecks: (() => void) | undefined;
+    void generalSettingsClient
+      .get()
+      .then((settings) => {
+        if (!disposed) setAutoDownloadUpdatesEnabled(settings.autoDownloadUpdates);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (disposed || partnerBuild || !activeCanvasReady || process.env.NODE_ENV !== "production") {
+          return;
+        }
+        stopChecks = startAutomaticAppUpdateChecks();
+      });
+    return () => {
+      disposed = true;
+      stopChecks?.();
+    };
+  }, [activeCanvasReady, partnerBuild]);
 
   useEffect(() => {
     const flush = () => {
+      if (closeInProgress.current) return;
+      for (const session of sessions.current.values()) session.checkpointDraft();
       void flushAll().catch(() => undefined);
     };
     window.addEventListener("beforeunload", flush);
@@ -226,79 +421,67 @@ export function CanvasWorkspace() {
     if (!isDesktopRuntime()) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
-    let closing = false;
     void import("@tauri-apps/api/window")
       .then(async ({ getCurrentWindow }) => {
         if (disposed) return;
         const appWindow = getCurrentWindow();
-        /*
-         * 关闭流程的三个不变量：
-         *
-         * 1. **窗口一定要关得掉**。Tauri 侧只要发现本窗口注册过 close-requested
-         *    的 JS 监听器，就会无条件 prevent_close（原生 WM_CLOSE 被吞掉），
-         *    窗口能否关掉全看这里有没有跑到 `destroy()`。所以这里任何一条分支
-         *    都必须走到 destroy，不能存在「既不关窗口、又不复位闩锁」的出口。
-         * 2. **保存卡住 ≠ 保存失败**。卡住（超时）时应用已经不可用，强制关窗；
-         *    失败（明确报错）时画布还在内存里，保留窗口让用户重试。
-         * 3. **闩锁不能卡死**。`closing` 置位后必须在每条出口上复位，否则用户
-         *    再点一次 ❌ 会被 `if (closing) return` 静默吞掉——表现同样是「关不掉」。
-         */
-        // 退订函数要能从 handler 里拿到（销毁失败时要用），所以放在闭包变量里。
-        let unregisterCloseListener: (() => void) | undefined;
         const stop = await appWindow.onCloseRequested(async (event) => {
           event.preventDefault();
-          frontendLog("info", "[canvas] 收到关闭请求，开始保存");
-          if (closing) return;
-          closing = true;
+          if (closeInProgress.current) return;
+          closeInProgress.current = true;
+          setClosing(true);
+          frontendLog("info", "[canvas] 收到关闭请求，检查未保存的改动");
           let saved = false;
+          let destroyed = false;
           try {
-            await withCloseFlushTimeout(flushAll());
-            saved = true;
-          } catch (failure) {
-            closing = false;
-            if (!(failure instanceof CloseFlushTimeoutError)) {
-              // 保存明确失败：窗口保持打开，让用户重试。
-              // 同时撤掉 Rust 侧的关闭兜底，否则它会在几秒后强制销毁窗口，
-              // 与「窗口保持打开」的提示自相矛盾。
-              await windowCloseClient.cancelForcedClose().catch(() => undefined);
-              showFailure(failure, "画布保存失败，窗口保持打开");
+            try {
+              await withCloseFlushTimeout(flushAll("close"));
+              saved = true;
+            } catch (failure) {
+              if (!(failure instanceof CloseFlushTimeoutError)) {
+                // The live window still has edits that could not be written.
+                await windowCloseClient.cancelForcedClose().catch(() => undefined);
+                await appWindow.show().catch(() => undefined);
+                showFailure(failure, "画布保存失败，窗口保持打开", true);
+                return;
+              }
+              frontendLog("error", `[canvas] 关闭时保存超时（${CLOSE_FLUSH_TIMEOUT_MS}ms），强制关闭窗口`);
+            }
+
+            const action = await windowCloseClient.completeClose();
+            if (action === "hidden") {
+              frontendLog("info", "[canvas] 主窗口已收进系统托盘");
               return;
             }
-            // 保存卡住：应用已经不可用，继续留着窗口也救不回来，只能强制关。
-            frontendLog(
-              "error",
-              `[canvas] 关闭时保存超时（${CLOSE_FLUSH_TIMEOUT_MS}ms），强制关闭窗口`,
-            );
-          }
-          try {
+            if (action === "quit") {
+              destroyed = true;
+              return;
+            }
             await appWindow.destroy();
+            destroyed = true;
           } catch (failure) {
-            // 销毁失败就把闩锁复位：否则用户再点 ❌ 会被静默吞掉。
-            closing = false;
-            frontendLog("error", `[canvas] 关闭窗口失败：${formatRawBackendError(failure)}`);
-            /*
-             * 销毁失败几乎都是「Tauri 的事件循环代理失效」：这时 Tauri 的
-             * destroy/close 都发不出去（runtime error: failed to send message to
-             * the webview），Rust 侧的兜底看门狗同样发不出去——窗口会永远关不掉。
-             *
-             * 还有一条**不依赖事件循环代理**的路：原生关闭请求。只要本窗口不再
-             * 注册 close-requested 监听器，Tauri 就不会拦截它，tao 会直接销毁
-             * 窗口。所以这里把监听器摘掉——用户再点一次 ❌，窗口就真的关掉了。
-             * （画布此时要么已保存、要么本来就卡在保存上，不会更糟。）
-             */
-            unregisterCloseListener?.();
-            unregisterCloseListener = undefined;
+            // A failed Tauri destroy can leave the native close usable once the JS listener is gone.
+            unlisten?.();
+            unlisten = undefined;
+            requestWindowClose.current = null;
             showFailure(
               failure,
               saved
-                ? "关闭失败，画布已保存，请再点一次关闭按钮"
-                : "关闭失败，画布可能未保存，请再点一次关闭按钮",
+                ? "关闭失败，画布已保存，请再点一次系统关闭按钮"
+                : "关闭失败，画布可能未保存，请再点一次系统关闭按钮",
             );
+          } finally {
+            if (!destroyed) {
+              closeInProgress.current = false;
+              setClosing(false);
+            }
           }
         });
-        unregisterCloseListener = stop;
         if (disposed) stop();
-        else unlisten = stop;
+        else {
+          unlisten = stop;
+          requestWindowClose.current = () => appWindow.close();
+        }
       })
       .catch((failure: unknown) => {
         showFailure(failure, "注册关闭保存失败");
@@ -306,93 +489,249 @@ export function CanvasWorkspace() {
     return () => {
       disposed = true;
       unlisten?.();
+      requestWindowClose.current = null;
     };
   }, [flushAll, showFailure]);
 
-  const activate = (id: string) => {
-    focusActivatedTab.current = true;
-    activeId.current = id;
-    setVisited((current) => (current.includes(id) ? current : [...current, id]));
-    setActiveCanvasId(id);
+  useEffect(() => {
+    if (!isDesktopRuntime()) return;
+    let stopped = false;
+    const listeners: (() => void)[] = [];
+    const register = (unlisten: () => void) => { if (stopped) unlisten(); else listeners.push(unlisten); };
+    void import("@tauri-apps/api/event").then(({ listen }) =>
+      listen(reverseCanvasCatalogEvent, () => { void loadCatalog(); })).then(register).catch(showFailure);
+    listeners.push(listenForCreateToolCanvasRequests(failure => showFailure(failure, "注册画布窗口请求失败")));
+    return () => { stopped = true; for (const stop of listeners) stop(); };
+  }, [loadCatalog, showFailure]);
+
+  useEffect(() => {
+    if (!isDesktopRuntime() || loading || !activeCanvasReady || busy || closing || deleteTargets !== null) return;
+    let stopped = false;
+    const stop = receiveCreateToolCanvasOpen(async id => {
+      if (stopped || mutation.current || closeInProgress.current) return false;
+      const origin = activeId.current;
+      const record = await canvasDocumentRepository.get(id);
+      const current = sessions.current.get(origin);
+      if (!current?.isReady()) return false;
+      await current.flushPending();
+      if (stopped || mutation.current || closeInProgress.current || activeId.current !== origin) return false;
+      canvasNames.current.set(id, record.title);
+      setCanvases(current => current.some(tab => tab.id === id) ? current : [...current, { id, name: record.title }]);
+      activate(id);
+      setHomeTab(null);
+      return true;
+    });
+    return () => { stopped = true; stop(); };
+  }, [activeCanvasId, activeCanvasReady, activate, busy, closing, deleteTargets, loading]);
+
+  const mutate = async (action: () => Promise<void>) => {
+    if (mutation.current) throw new Error("请等待当前画布操作完成。");
+    mutation.current = true;
+    setBusy(true);
+    setError(null);
     try {
-      writeActiveCanvasId(id);
-    } catch (failure) {
-      // toast 的描述是人话摘要；原始 payload 只进日志。
-      frontendLog("error", `[canvas] 无法记住当前画布：${formatRawBackendError(failure)}`);
-      toast.error("无法记住当前画布", { description: backendErrorMessage(failure) });
+      await action();
+    } finally {
+      mutation.current = false;
+      setBusy(false);
     }
   };
 
   const runMutation = (action: () => Promise<void>) => {
     if (mutation.current) return;
-    mutation.current = true;
-    setBusy(true);
-    setError(null);
-    void action()
-      .catch((failure: unknown) => {
-        showFailure(failure);
-      })
-      .finally(() => {
-        mutation.current = false;
-        setBusy(false);
-      });
+    void mutate(action).catch((failure: unknown) => showFailure(failure));
   };
 
-  const flushActive = async (title?: string) => {
+  const flushActive = async (keepEmpty = false) => {
     const session = sessions.current.get(activeCanvasId);
     if (!session) throw new Error("当前画布尚未加载完成。");
-    await session.flush(title);
+    await session.flushPending();
+    if (keepEmpty && !persistedCanvases.current.has(activeCanvasId)) {
+      await session.flush();
+      persistedCanvases.current.add(activeCanvasId);
+    }
   };
 
   const selectCanvas = (id: string) => {
     if (id === activeCanvasId || !canvases.some((canvas) => canvas.id === id)) return;
     runMutation(async () => {
-      await flushActive();
+      await flushActive(true);
       activate(id);
     });
   };
+  const showAssetSource = (canvasId: string, nodeId: string) => {
+    if (mutation.current || !canvases.some(canvas => canvas.id === canvasId)) return false;
+    if (canvasId === activeCanvasId) setAssetSource({ canvasId, nodeId });
+    else runMutation(async () => {
+      await flushActive(true);
+      setAssetSource({ canvasId, nodeId });
+      activate(canvasId);
+    });
+    return true;
+  };
 
-  const createCanvas = () =>
-    runMutation(async () => {
-      await flushActive();
+  const saveNewCanvas = async (name: string, document: CanvasDocumentV2, folderId: string | null = null, open = true) => {
+    const canvas = { id: `canvas-${crypto.randomUUID()}`, name };
+    await canvasDocumentRepository.save({ id: canvas.id, title: name, document });
+    persistedCanvases.current.add(canvas.id);
+    canvasNames.current.set(canvas.id, name);
+    setCanvases((current) => [...current, canvas]);
+    setCatalogRevision(current => current + 1);
+    if (folderId !== null) {
+      try {
+        await canvasProjectClient.change({ kind: "move", canvasId: canvas.id, folderId });
+      } catch (failure) {
+        throw new Error(`「${name}」已保存到根目录。移至文件夹失败：${backendErrorMessage(failure)}`, { cause: failure });
+      }
+    }
+    if (open) activate(canvas.id);
+    return canvas.id;
+  };
+
+  const saveBlankCanvas = async (folderId: string | null = null, preferredTitle?: string) => {
+    // 首页创建独立项目时只保存上张画布的待保存编辑。保留空白标签是画布内新建的行为。
+    if (sessions.current.has(activeCanvasId)) await flushActive(homeTab === null);
+    let name = preferredTitle?.trim() || "";
+    if (!name) {
       let number = canvases.length + 1;
       while (canvases.some((canvas) => canvas.name === `画布 ${number}`)) number += 1;
-      const canvas = { id: `canvas-${crypto.randomUUID()}`, name: `画布 ${number}` };
-      const document = createCanvasState(DEFAULT_ZOOM).commands.snapshotV2({});
-      await canvasDocumentRepository.save({ id: canvas.id, title: canvas.name, document });
-      canvasNames.current.set(canvas.id, canvas.name);
-      setCanvases((current) => [...current, canvas]);
-      activate(canvas.id);
-    });
+      name = `画布 ${number}`;
+    }
+    return saveNewCanvas(name, createCanvasState(DEFAULT_ZOOM).commands.snapshotV2({}), folderId);
+  };
 
-  const renameCanvas = (id: string, title: string) => {
-    const name = title.trim();
-    if (!name || canvasNames.current.get(id) === name) return;
-    runMutation(async () => {
-      const session = sessions.current.get(id);
-      if (session && !session.isReady()) throw new Error("请等待画布读取完成后再重命名。");
-      // Keep the requested name authoritative while writes are in flight. Background
-      // autosaves must use it too, including retries after a failed rename save.
-      canvasNames.current.set(id, name);
-      setCanvases((current) => current.map((canvas) => (canvas.id === id ? { id, name } : canvas)));
-      if (session) await session.flush(name);
-      else await canvasDocumentRepository.rename(id, name);
+  const createCanvas = () => runMutation(async () => { await saveBlankCanvas(); });
+
+  const duplicateProject = (project: Pick<ProjectLibrary["projects"][number], "id" | "title"> & { folderId?: string | null }, open = false) => mutate(async () => {
+    if (open) await flushActive(true);
+    if (project.id !== activeCanvasId || !open) await sessions.current.get(project.id)?.flushPending();
+    const record = await canvasDocumentRepository.get(project.id);
+    const from = createCanvasState(DEFAULT_ZOOM);
+    const restored = from.commands.restoreDocument(record.document);
+    if (!restored.ok) throw new Error(`画布存档无法读取：${restored.issues.join("；")}`);
+    const prompts = createPromptContentModule();
+    const restoredPrompts = prompts.restoreAll(restored.promptContents);
+    if (!restoredPrompts.ok) throw new Error("副本的提示词无法读取，请检查原画布存档。");
+    const keys = new Set<string>();
+    for (const nodes of Object.values(from.getSnapshot().nodes)) {
+      for (const node of nodes) keys.add(node.key);
+    }
+    const captured = captureCanvasNodes(from.commands.snapshotV2(prompts.snapshotAll(keys)), keys);
+    const pasted = pasteCanvasNodes(captured, { x: 0, y: 0 }, entry => `${entry.type}-${crypto.randomUUID()}`);
+    const copy = createCanvasState(DEFAULT_ZOOM);
+    if (pasted.nodes.length) {
+      const inserted = copy.commands.insertSubgraph(pasted.nodes, pasted.edges, { groups: pasted.groups });
+      if (inserted !== "applied") throw new Error("无法将节点写入副本。");
+    }
+    copy.commands.setView(restored.view);
+    const prefix = project.title + " 副本";
+    let name = prefix;
+    const names = new Set(canvasNames.current.values());
+    for (let number = 2; names.has(name); number += 1) name = `${prefix} ${number}`;
+    const folderId = project.folderId === undefined && isDesktopRuntime()
+      ? (await canvasProjectClient.list()).projects.find(item => item.id === project.id)?.folderId : project.folderId;
+    await saveNewCanvas(name, copy.commands.snapshotV2(pasted.promptContents), folderId ?? null, open);
+    toast.success(open ? "已创建画布副本" : "已创建项目副本", {
+      ...(captured.skippedPendingOutputs ? { description: `跳过 ${captured.skippedPendingOutputs} 个尚未保存的产物。` } : {}),
+    });
+  });
+
+  const createCanvasWithLocalFiles = async () => {
+    if (!isDesktopRuntime()) {
+      toast.info("导入本地文件创作需在桌面端运行");
+      return;
+    }
+    const paths = await pickCanvasUploadFiles();
+    if (!paths.length) return;
+    await mutate(async () => {
+      const firstName = paths[0]?.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "").trim();
+      const canvasId = await saveBlankCanvas(null, firstName || "本地文件项目");
+      setHomeLaunch({ id: crypto.randomUUID(), canvasId, files: paths });
+      setHomeTab(null);
     });
   };
 
+  const submitCreativePromptFromHome = async (payload: HomeComposerSubmitPayload) => {
+    await mutate(async () => {
+      const seedFromPrompt = payload.prompt.replace(/\s+/g, " ").trim().slice(0, 20);
+      const seedFromAttachment = payload.attachments[0]?.label?.replace(/\.[^.]+$/, "").trim().slice(0, 20);
+      const seedFromPlugin = payload.plugins[0]?.displayLabel ?? payload.plugins[0]?.label;
+      const titleSeed =
+        seedFromPrompt ||
+        seedFromAttachment ||
+        seedFromPlugin ||
+        (payload.skillAssistant
+          ? payload.editSkill
+            ? `编辑技能 · ${payload.editSkill.name}`
+            : "技能助手"
+          : "未命名项目");
+      const canvasId = await saveBlankCanvas(null, titleSeed);
+      setHomeLaunch({
+        id: crypto.randomUUID(),
+        canvasId,
+        ...(payload.prompt ? { prompt: payload.prompt } : {}),
+        homePayload: payload,
+      });
+      setHomeTab(null);
+    });
+  };
+
+  const showCreateStudio = useCallback(() => {
+    void openCreateStudio().catch((failure: unknown) => {
+      frontendLog("error", `[canvas] 无法打开创作台：${formatRawBackendError(failure)}`);
+      toast.error("无法打开创作台", { description: backendErrorMessage(failure) });
+    });
+  }, []);
+
+  const persistCanvasName = async (id: string, title: string) => {
+    const name = title.trim();
+    if (!name || canvasNames.current.get(id) === name) return;
+    const session = sessions.current.get(id);
+    if (session && !session.isReady()) throw new Error("请等待画布读取完成后再重命名。");
+    // Background autosaves must use the requested name, including retries.
+    canvasNames.current.set(id, name);
+    setCanvases((current) => current.map((canvas) => (canvas.id === id ? { id, name } : canvas)));
+    if (session) await session.flush(name);
+    else await canvasDocumentRepository.rename(id, name);
+    setCatalogRevision(current => current + 1);
+  };
+
+  const renameCanvas = (id: string, title: string) => {
+    if (!title.trim() || canvasNames.current.get(id) === title.trim()) return;
+    // The switcher is disabled while the asynchronous save owns the mutation.
+    // Restore focus after that save, when the active canvas chip is enabled again.
+    focusActivatedTab.current = true;
+    runMutation(() => persistCanvasName(id, title));
+  };
+
   const confirmDelete = () => {
-    if (!deleteTarget) return;
-    const target = deleteTarget;
+    if (!deleteTargets?.length) return;
+    const targets = deleteTargets;
+    const targetIds = new Set(targets.map(target => target.id));
     runMutation(async () => {
       setDeleteError(null);
-      const session = sessions.current.get(target.id);
+      const prepared = new Set<CanvasSessionHandle>();
       let replacement: CanvasTab | undefined;
       let preferenceChanged = false;
       try {
-        if (!session) throw new Error("当前画布尚未加载完成。");
-        await session.prepareDelete();
-        const index = canvases.findIndex((canvas) => canvas.id === target.id);
-        let next = canvases[index + 1] ?? canvases[index - 1];
+        for (const target of targets) {
+          const session = sessions.current.get(target.id);
+          if (session) {
+            try {
+              await session.flushPending();
+              prepared.add(session);
+              await session.prepareDelete();
+            } catch (failure) {
+              throw new Error(`「${target.name}」${backendErrorMessage(failure)}`, { cause: failure });
+            }
+          } else if (target.id === activeId.current) {
+            throw new Error("当前画布尚未加载完成。");
+          }
+        }
+        const index = canvases.findIndex(canvas => canvas.id === activeId.current);
+        const remaining = canvases.filter(canvas => !targetIds.has(canvas.id));
+        let next = remaining.find(canvas => canvas.id === activeId.current)
+          ?? canvases.slice(index + 1).find(canvas => !targetIds.has(canvas.id)) ?? remaining.at(-1);
         if (!next) {
           replacement = {
             id: `canvas-${crypto.randomUUID()}`,
@@ -408,22 +747,29 @@ export function CanvasWorkspace() {
         // Remember the surviving canvas first so a restart cannot recreate the deleted ID.
         writeActiveCanvasId(next.id);
         preferenceChanged = true;
-        await canvasDocumentRepository.delete(target.id);
-        canvasNames.current.delete(target.id);
+        if (isDesktopRuntime()) {
+          await canvasProjectClient.change({ kind: "trash_many", canvasIds: [...targetIds] });
+        } else {
+          await canvasDocumentRepository.delete(targets[0]!.id);
+        }
+        // An in-flight catalog read may still include the just-trashed canvases.
+        catalogRequest.current += 1;
+        for (const id of targetIds) {
+          canvasNames.current.delete(id);
+          sessions.current.delete(id);
+        }
         if (replacement) canvasNames.current.set(replacement.id, replacement.name);
-        sessions.current.delete(target.id);
-        setReadyIds((current) => {
-          const remaining = new Set(current);
-          remaining.delete(target.id);
-          return remaining;
-        });
+        setReadyIds(current => new Set([...current].filter(id => !targetIds.has(id))));
         setCanvases((current) => [
-          ...current.filter((canvas) => canvas.id !== target.id),
+          ...current.filter((canvas) => !targetIds.has(canvas.id)),
           ...(replacement ? [replacement] : []),
         ]);
-        setVisited((current) => current.filter((id) => id !== target.id));
+        updateOpenTabIds((current) => current.filter((id) => !targetIds.has(id)));
+        setVisited(current => current.filter(id => !targetIds.has(id)));
         activate(next.id);
-        setDeleteTarget(null);
+        setDeleteTargets(null);
+        if (targetIds.size > 1) toast.success(`已将 ${targetIds.size} 张画布移入回收站`);
+        await loadCatalog();
       } catch (failure) {
         // 删除确认弹窗只接受字符串：这里存人话摘要，原始 payload 走日志。
         frontendLog("error", `[canvas] 删除画布失败：${formatRawBackendError(failure)}`);
@@ -441,7 +787,7 @@ export function CanvasWorkspace() {
             messages.push(`恢复当前画布记录失败：${backendErrorMessage(restoreFailure)}`);
           }
         }
-        session?.resumeAfterDeleteFailure();
+        for (const session of prepared) session.resumeAfterDeleteFailure();
         if (replacement) {
           try {
             // The persisted active ID must never point at a replacement we also removed.
@@ -466,60 +812,277 @@ export function CanvasWorkspace() {
     });
   };
 
+  function requestCanvasTrashMany(ids: readonly string[]) {
+    if (mutation.current) return;
+    const selected = new Set(ids);
+    const targets = canvases.filter(canvas => selected.has(canvas.id));
+    if (targets.length === 0 || targets.length !== selected.size) return;
+    setDeleteError(null);
+    setDeleteTargets(targets);
+  }
+
+  function requestCanvasTrash(id: string) {
+    requestCanvasTrashMany([id]);
+  }
+
+  const openDesktopTabs = useMemo(() => {
+    const byId = new Map(canvases.map((canvas) => [canvas.id, canvas]));
+    return openTabIds
+      .map((id) => byId.get(id))
+      .filter((canvas): canvas is CanvasTab => canvas !== undefined);
+  }, [canvases, openTabIds]);
+
+  const handleGoHome = useCallback(() => {
+    void flushAll().catch(() => undefined);
+    setHomeTab("home");
+  }, [flushAll]);
+
+  const handleSelectDesktopTab = (id: string) => {
+    if (!canvases.some((canvas) => canvas.id === id)) return;
+    if (id === activeCanvasId) {
+      ensureTabOpen(id);
+      setHomeTab(null);
+      return;
+    }
+    runMutation(async () => {
+      if (sessions.current.has(activeCanvasId)) await flushActive(homeTab === null);
+      activate(id);
+      setHomeTab(null);
+    });
+  };
+
+  const handleCloseDesktopTab = (id: string) => {
+    runMutation(async () => {
+      await sessions.current.get(id)?.flushPending();
+      const index = openTabIds.indexOf(id);
+      const remaining = openTabIds.filter((tabId) => tabId !== id);
+      updateOpenTabIds(() => remaining);
+      if (homeTab === null && id === activeCanvasId) {
+        const nextId = remaining[index] ?? remaining[index - 1];
+        if (nextId && canvases.some((canvas) => canvas.id === nextId)) {
+          activate(nextId);
+        } else {
+          setHomeTab("home");
+        }
+      }
+    });
+  };
+
+  const handleCloseOtherDesktopTabs = (keepId: string) => {
+    runMutation(async () => {
+      await flushAll();
+      updateOpenTabIds((current) => (current.includes(keepId) ? [keepId] : [keepId]));
+      if (homeTab === null && activeCanvasId !== keepId && canvases.some((canvas) => canvas.id === keepId)) {
+        activate(keepId);
+      }
+    });
+  };
+
+  const handleMoveDesktopTab = useCallback(
+    (sourceId: string, targetIndex: number) => {
+      updateOpenTabIds((current) => {
+        const from = current.indexOf(sourceId);
+        if (from < 0 || from === targetIndex) return current;
+        const next = [...current];
+        const [moved] = next.splice(from, 1);
+        if (!moved) return current;
+        const clamped = Math.max(0, Math.min(targetIndex, next.length));
+        next.splice(clamped, 0, moved);
+        return next;
+      });
+    },
+    [updateOpenTabIds],
+  );
+
+  const handleNewDesktopTab = () => {
+    runMutation(async () => {
+      await saveBlankCanvas(null);
+      setHomeTab(null);
+    });
+  };
+
+  const handleDuplicateDesktopTab = (id: string) => {
+    const target = canvases.find((canvas) => canvas.id === id);
+    if (!target) return;
+    void duplicateProject({ id, title: target.name }, true)
+      .then(() => setHomeTab(null))
+      .catch(showFailure);
+  };
+
+  const canCloseWithRecovery = isDesktopRuntime() && isCanvasDocumentRevisionConflict(error?.error);
+  const retryClosing = error?.retryClose || canCloseWithRecovery;
+
+  useCanvasMcpEditor({
+    currentId: homeTab === null ? activeCanvasId : null,
+    busy: loading || busy || closing || deleteTargets !== null || threeBoxOpen,
+    session: id => sessions.current.get(id),
+    open: id => mutate(async () => {
+      const record = (await canvasDocumentRepository.list()).find(item => item.id === id);
+      if (!record) throw new Error("找不到画布，请重新调用 canvas_list。");
+      await sessions.current.get(activeId.current)?.flushPending();
+      canvasNames.current.set(id, record.title);
+      persistedCanvases.current.add(id);
+      setCanvases(current => current.some(tab => tab.id === id) ? current : [...current, { id, name: record.title }]);
+      activate(id);
+      setHomeTab(null);
+    }),
+    rename: (id, name) => mutate(() => persistCanvasName(id, name)),
+    duplicate: id => duplicateProject({ id, title: services.getTitle(id) }, true),
+  });
+
   return (
-    <div className="multi-canvas-workspace">
+    <div className="multi-canvas-workspace" inert={closing} aria-busy={closing || undefined}>
+      <DesktopTabBar
+        tabs={openDesktopTabs}
+        activeTabId={activeCanvasId}
+        homeActive={homeTab !== null}
+        busy={loading || busy}
+        inert={deleteTargets !== null || threeBoxOpen || homeSettingsOpen}
+        onGoHome={handleGoHome}
+        onSelectTab={handleSelectDesktopTab}
+        onCloseTab={handleCloseDesktopTab}
+        onCloseOtherTabs={handleCloseOtherDesktopTabs}
+        onNewTab={handleNewDesktopTab}
+        onRenameTab={renameCanvas}
+        onDuplicateTab={handleDuplicateDesktopTab}
+        onMoveTab={handleMoveDesktopTab}
+        onCloseWindow={() => {
+          void requestWindowClose.current?.().catch((failure: unknown) => {
+            showFailure(failure, "关闭窗口失败", true);
+          });
+        }}
+      />
+      <div className="multi-canvas-workspace__body">
       <div
         className="canvas-session-panel"
         role="tabpanel"
         id={`canvas-panel-${activeCanvasId}`}
         aria-labelledby={`canvas-tab-${activeCanvasId}`}
-        inert={deleteTarget !== null}
+        inert={homeTab !== null || deleteTargets !== null || threeBoxOpen}
       >
         {visited.map((id) => (
           <CanvasStoreProvider key={id} initialZoom={DEFAULT_ZOOM}>
             <WorkspaceApp
               canvasId={id}
-              active={id === activeCanvasId}
+              active={homeTab === null && id === activeCanvasId}
               services={services}
               canvasCatalog={canvases}
               onSelectCanvas={selectCanvas}
               onCreateCanvas={createCanvas}
+              projectName={projectName}
+              featuresRequest={featuresRequest}
+              homeLaunchRequest={homeLaunch?.canvasId === id ? homeLaunch : null}
+              onHomeLaunchHandled={handledId => setHomeLaunch(current => current?.id === handledId ? null : current)}
               assetDrawerTab={assetDrawerTab}
               onAssetDrawerTabChange={setAssetDrawerTab}
-              canvasNavigation={
-                id === activeCanvasId ? (
-                  <CanvasTabs
-                    canvases={canvases}
-                    activeCanvasId={activeCanvasId}
-                    busy={loading || busy || deleteTarget !== null || !readyIds.has(activeCanvasId)}
-                    onSelect={selectCanvas}
-                    onCreate={createCanvas}
-                    onRename={renameCanvas}
-                    onDelete={(canvasId) => {
-                      const target = canvases.find((canvas) => canvas.id === canvasId);
-                      if (!target || mutation.current) return;
-                      setDeleteError(null);
-                      setDeleteTarget(target);
-                    }}
-                    onOpenCreateStudio={() => {
-                      void openCreateStudio().catch((failure: unknown) => {
-                        // toast 的描述是人话摘要；原始 payload 只进日志。
-                        frontendLog(
-                          "error",
-                          `[canvas] 无法打开创作台：${formatRawBackendError(failure)}`,
-                        );
-                        toast.error("无法打开创作台", {
-                          description: backendErrorMessage(failure),
-                        });
-                      });
-                    }}
-                  />
-                ) : null
-              }
+              assetSourceNodeId={assetSource?.canvasId === id ? assetSource.nodeId : null}
+              onShowAssetSource={showAssetSource}
+              onAssetSourceShown={() => setAssetSource(current => current?.canvasId === id ? null : current)}
+              canvasNavigation={id === activeCanvasId ? {
+                canvases, activeCanvasId, projectName, onRenameProject: renameProject,
+                busy: loading || busy || deleteTargets !== null || !readyIds.has(activeCanvasId),
+                onSelect: selectCanvas, onCreate: createCanvas, onRename: renameCanvas,
+                onOpenHome: () => {
+                  void flushAll().catch(() => undefined);
+                  setHomeTab("home");
+                },
+                onOpenProjects: () => {
+                  void flushAll().catch(() => undefined);
+                  setHomeTab("projects");
+                },
+                onOpenThreeBox: () => setThreeBoxOpen(true),
+                onDuplicate: id => {
+                  const canvas = canvases.find(item => item.id === id);
+                  if (canvas) void duplicateProject({ id, title: canvas.name }, true).catch(showFailure);
+                },
+                onDelete: requestCanvasTrash,
+                ...(isDesktopRuntime() ? { onDeleteMany: requestCanvasTrashMany } : {}),
+                onOpenCreateStudio: showCreateStudio,
+              } : null}
             />
           </CanvasStoreProvider>
         ))}
       </div>
+      {homeTab !== null ? (
+        <DesktopHomePage
+          activeTab={homeTab}
+          onTabChange={setHomeTab}
+          covered={deleteTargets !== null || threeBoxOpen || homeSettingsOpen}
+          catalogRevision={catalogRevision}
+          onOpenProject={(id) =>
+            mutate(async () => {
+              if (id !== activeCanvasId) {
+                if (sessions.current.has(activeCanvasId)) await flushActive();
+                if (!canvasNames.current.has(id)) await loadCatalog();
+                if (!canvasNames.current.has(id)) throw new Error("项目已移除，请刷新项目列表。");
+                activate(id);
+              } else {
+                ensureTabOpen(id);
+              }
+              setHomeTab(null);
+            })
+          }
+          onCreateProject={(folderId) =>
+            mutate(async () => {
+              await saveBlankCanvas(folderId ?? null);
+              setHomeTab(null);
+            })
+          }
+          onCreateWithLocalFiles={createCanvasWithLocalFiles}
+          onSubmitCreativePrompt={submitCreativePromptFromHome}
+          onDuplicateProject={(project) => duplicateProject(project)}
+          onRenameProject={(id, name) => mutate(() => persistCanvasName(id, name))}
+          onTrashProject={requestCanvasTrash}
+          onRestoredProjects={loadCatalog}
+          onOpenAssetDrawer={() => {
+            setHomeTab(null);
+            setAssetDrawerTab("assets");
+          }}
+          onOpenStudio={showCreateStudio}
+          onOpenThreeBox={() => setThreeBoxOpen(true)}
+          onOpenCanvasTools={() => {
+            setHomeTab(null);
+            setFeaturesRequest((current) => current + 1);
+          }}
+          onOpenSettings={() => {
+            // 对齐 LibTV：首页点击「前往设置」直接在当前页上方弹出模型管理浮层，不退出首页。
+            homeSettingsTriggerRef.current =
+              document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            setHomeSettingsOpen(true);
+          }}
+        />
+      ) : null}
+      </div>
+      {homeSettingsOpen ? (
+        <Suspense
+          fallback={
+            <DeferredDialogFallback
+              id="global-settings-dialog"
+              label="全局设置"
+              onClose={closeHomeSettings}
+            />
+          }
+        >
+          <ProviderSettingsDialog
+            open
+            initialSection="models"
+            onClose={closeHomeSettings}
+            onCatalogChanged={() => undefined}
+          />
+        </Suspense>
+      ) : null}
+      {threeBoxOpen && <Suspense fallback={<div className="box-loading" role="status">正在打开 3D-BOX…</div>}>
+        <ThreeBox onClose={() => {
+          setThreeBoxOpen(false);
+          requestAnimationFrame(() => document.getElementById(`canvas-tab-${activeCanvasId}`)?.focus());
+        }} onStudio={() => {
+          void openCreateStudio().catch(failure => toast.error("无法打开创作台", { description: backendErrorMessage(failure) }));
+        }} onSendToCanvas={async path => {
+          setThreeBoxOpen(false);
+          await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+          return sendBoxMedia(path);
+        }}/>
+      </Suspense>}
       {error ? (
         <div className="canvas-session-error">
           <span>
@@ -527,42 +1090,48 @@ export function CanvasWorkspace() {
               error={error.error}
               label={error.label}
               hint={
-                /*
-                 * 版本冲突的处置与普通失败不同：普通失败重试是安全的（写同样的内容），
-                 * 版本冲突重试会用**本窗口的内容覆盖**画布（另一个窗口的改动会丢）。
-                 * 用户必须知情，否则「重试」这个按钮名会让人以为只是重发一次。
-                 */
-                /版本冲突|已在别处被修改|changed since revision/i.test(String(error.error))
-                  ? "这张画布在另一个窗口被改过了。本窗口的内容仍在本机：点「重试」会以本窗口的内容覆盖画布（另一个窗口的改动会丢失）；想保留对方改动，请关闭本窗口后重新打开画布。"
-                  : "画布内容仍然保留在本机；可点「重试」重新保存，展开完整报错可把诊断文本贴给开发者。"
+                canCloseWithRecovery
+                  ? "关闭窗口时，本窗口的改动会另存为恢复副本。"
+                  : error.retryClose
+                    ? "尚未落盘的改动仍在窗口中，可以重试关闭或继续编辑。"
+                    : undefined
               }
             />
           </span>
           <button
             type="button"
-            disabled={busy || loading || deleteTarget !== null}
+            disabled={busy || loading || deleteTargets !== null}
             onClick={() => {
+              if (retryClosing) {
+                void requestWindowClose.current?.().catch((failure: unknown) => {
+                  showFailure(failure, "关闭窗口失败", true);
+                });
+                return;
+              }
               runMutation(async () => {
                 await flushAll();
                 await loadCatalog();
               });
             }}
           >
-            重试
+            {canCloseWithRecovery ? "保存副本并关闭" : retryClosing ? "重试关闭" : "重试"}
           </button>
-          <button type="button" onClick={() => setError(null)} aria-label="关闭画布错误提示">
-            关闭
+          <button type="button" onClick={() => setError(null)}>
+            {retryClosing ? "继续编辑" : "关闭提示"}
           </button>
         </div>
       ) : null}
-      {deleteTarget ? (
+      {deleteTargets ? (
         <CanvasDeleteDialog
-          canvasName={deleteTarget.name}
+          canvases={deleteTargets}
           busy={busy}
+          trash={isDesktopRuntime()}
           error={deleteError}
           onConfirm={confirmDelete}
           onClose={() => {
-            if (!mutation.current) setDeleteTarget(null);
+            if (mutation.current) return;
+            focusActivatedTab.current = true;
+            setDeleteTargets(null);
           }}
         />
       ) : null}

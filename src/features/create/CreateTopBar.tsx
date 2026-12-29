@@ -10,8 +10,8 @@
  *     组内三颗 28×28 的图标钮——搜索（圆角 8）、筛选（圆角 12）、资产库（圆角 12），
  *     搜索与筛选之间、筛选与资产库之间各有一道 0.7×12 的竖分隔线。
  *
- * ── 搜索的交互逻辑（对齐即梦实测，2026-10-22）──────────────────────
- * 即梦的搜索**不是**「一个图标按钮，点开换成另一个输入框」：
+ * ── 搜索的交互逻辑（对齐原站实测，2026-10-22）──────────────────────
+ * 原站的搜索**不是**「一个图标按钮，点开换成另一个输入框」：
  *   - 容器常驻一个 `<input>`，收起态宽 4px（被容器裁掉，只露出放大镜）；
  *   - 容器靠 class 切换 `collapsed` → `expanded`，宽度从 28 过渡到 254
  *     （transition: width .2s cubic-bezier(.4,0,.2,1)）；
@@ -21,16 +21,16 @@
  *   - placeholder 14/400、色 rgba(229,233,250,.4)。
  *
  * 本地先前是「按钮 ↔ label+input」的整体替换：DOM 会重建，输入框拿不到
- * 焦点历史，展开时后面的按钮还留在原地（不重新排布），与即梦不一致。
+ * 焦点历史，展开时后面的按钮还留在原地（不重新排布），与原站不一致。
  * 这里改成同一套：input 常驻，容器用 data 属性切状态。
  *
- * 两处与即梦不同，且是刻意的：
- *   1. 即梦有「消息中心」铃铛，本项目没有通知子系统，不放一个点不动的铃铛；
- *   2. 即梦那枚积分胶囊是 SaaS 的余额。本项目按供应商 API 计费，没有积分概念，
+ * 两处与原站不同，且是刻意的：
+ *   1. 原站有「消息中心」铃铛，本项目没有通知子系统，不放一个点不动的铃铛；
+ *   2. 原站那枚积分胶囊是 SaaS 的余额。本项目按供应商 API 计费，没有积分概念，
  *      所以那枚胶囊显示当前生效的供应商连接——位置、尺寸、字号、颜色都一样。
  *
- * ── 筛选浮层（对齐即梦实测，2026-10-22 二次实测）────────────────────
- * 即梦那枚「筛选」按钮弹出的浮层（`div.lv-popover-content.lv-popover-content-bl`）：
+ * ── 筛选浮层（对齐原站实测，2026-10-22 二次实测）────────────────────
+ * 原站那枚「筛选」按钮弹出的浮层（`div.lv-popover-content.lv-popover-content-bl`）：
  *   - 280×621（max-width 350），底 #262626、圆角 12、描边 1px rgba(204,221,255,.08)、
  *     投影 rgba(0,0,0,.24) 0 8px 56px；字 12/16、色 rgba(246,247,255,.7)；
  *   - **往下弹**：触发器 rect [1365, 24, 28, 28]，浮层 rect [1364.5, 64, 280, 621.33]
@@ -41,14 +41,14 @@
  *
  * 本地先前把筛选做成按钮下方一条右对齐的三项列表（全部/图片/视频）：既没走
  * 共享锚定（浮层留在顶栏 DOM 里，祖先的 overflow 能裁它），方向与对齐也和
- * 即梦不同。现在改成 portal + 共享锚定 hook，内容按即梦的五块重建。
+ * 原站不同。现在改成 portal + 共享锚定 hook，内容按原站的五块重建。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../../components/Icon";
 import { useEscapeHandler } from "../../components/escapeArbiter";
 import { JimengIcon } from "./JimengIcon";
-import type { CreateRecordFilter } from "./createPageModel";
+import { emptyRecordFilter, hasRecordFilter, localCalendarDay, type CreateRecordFacet, type CreateRecordFilter } from "./createPageModel";
 import { useCreateFloatingLayerAnchor, useDismissOnOutside } from "./useFloatingLayerAnchor";
 import "./CreateTopBar.css";
 
@@ -64,70 +64,57 @@ export interface CreateTopBarProps {
   readonly assetsOpen: boolean;
   /** 当前生效的供应商连接名；null = 尚未接入供应商。 */
   readonly providerName: string | null;
+  readonly welcome?: boolean;
+  readonly onOpenHistory?: (() => void) | undefined;
 }
 
 /** 浮层里的一行。 */
 interface FilterEntry {
-  readonly id: string;
+  readonly id: CreateRecordFacet | "favorite";
   readonly label: string;
-  /**
-   * 命中本地记录模型的筛选值。
-   *
-   * null = 本项目还没有对应能力：照实置灰并标注「后端暂未接入」，
-   * 不做成点了没反应的空项。
-   */
-  readonly filter: CreateRecordFilter | null;
 }
 
 /**
- * 筛选浮层的分组（即梦实测：创作 / 分类 / 编辑，日期组另有一对日期框）。
+ * 筛选浮层的分组（原站实测：创作 / 分类 / 编辑，日期组另有一对日期框）。
  *
- * 只有「创作」里的图片、视频能真的改变记录流：本地记录的筛选维度
- * `CreateRecordFilter` 只有 all | image | video 三个值（见 createPageModel.ts）。
- * 其余项要么是即梦独有的创作类型（对口型 / 动作模仿 / Agent 模式 / 音频），
- * 要么是服务端概念（收藏 / 超清 / 补帧）——本地记录模型里没有对应字段，
- * 接不上就是接不上，置灰标注比假装能用诚实。
+ * 图片、视频和本地收藏直接筛选创作记录。
  */
 const FILTER_SECTIONS: readonly {
   readonly title: string;
+  readonly facet: "kinds" | "edits" | "favorite";
   readonly entries: readonly FilterEntry[];
 }[] = [
   {
     title: "创作",
+    facet: "kinds",
     entries: [
-      { id: "image", label: "图片", filter: "image" },
-      { id: "video", label: "视频", filter: "video" },
-      { id: "lip-sync", label: "对口型", filter: null },
-      { id: "agent", label: "Agent 模式", filter: null },
-      { id: "motion", label: "动作模仿", filter: null },
-      { id: "audio", label: "音频", filter: null },
+      { id: "image", label: "图片" },
+      { id: "video", label: "视频" },
+      { id: "lip-sync", label: "对口型" },
+      { id: "agent", label: "Agent 模式" },
+      { id: "motion", label: "动作模仿" },
+      { id: "audio", label: "音频" },
     ],
   },
   {
     title: "分类",
-    entries: [{ id: "favorite", label: "收藏", filter: null }],
+    facet: "favorite",
+    entries: [{ id: "favorite", label: "收藏" }],
   },
   {
     title: "编辑",
+    facet: "edits",
     entries: [
-      { id: "ultra-hd", label: "超清", filter: null },
-      { id: "frame-interpolation", label: "补帧", filter: null },
+      { id: "ultra-hd", label: "超清" },
+      { id: "frame-interpolation", label: "补帧" },
     ],
   },
 ];
 
-/**
- * 日期的三个快捷区间（即梦实测有这三项）。
- *
- * 区间筛选要落到记录流的创建时间上，而本地记录的筛选维度只有媒体类型
- * （`CreateRecordFilter`），没有时间窗这一路通道：接上需要改
- * `createPageModel.ts` 与 `CreateRecordList.tsx` 两个别的写者拥有的文件。
- * 这里置灰并标注原因，不给一个点了不动的假开关。
- */
-const DATE_RANGES: readonly { readonly id: string; readonly label: string }[] = [
-  { id: "week", label: "最近一周" },
-  { id: "month", label: "最近一个月" },
-  { id: "quarter", label: "最近三个月" },
+const DATE_RANGES = [
+  { days: 7, label: "最近一周" },
+  { days: 30, label: "最近一个月" },
+  { days: 90, label: "最近三个月" },
 ];
 
 interface FilterPopoverProps {
@@ -140,7 +127,7 @@ interface FilterPopoverProps {
 /**
  * 筛选浮层本体。
  *
- * 结构对齐即梦：四组（日期 / 创作 / 分类 / 编辑）加一条页脚「清空全部」。
+ * 结构对齐原站：四组（日期 / 创作 / 分类 / 编辑）加一条页脚「清空全部」。
  * 浮层挂在 document.body 上，位置由 `useFloatingLayerAnchor` 按视口算
  * （左边缘与触发器对齐、往下弹、留 12px 缝），不会被顶栏裁掉。
  */
@@ -149,21 +136,14 @@ function FilterPopover({
   filter,
   onFilterChange,
 }: FilterPopoverProps): React.ReactElement {
-  const hasFilter = filter !== "all";
+  const hasFilter = hasRecordFilter(filter);
+  const today = localCalendarDay(Date.now());
 
-  /**
-   * 勾选/取消一个媒体类型。
-   *
-   * 即梦的创作类型是多选复选；本地记录只有一个媒体类型维度，复选框因此
-   * 退化成「选中 / 再点一次取消」——多选在现模型里表达不了。
-   */
-  const toggle = useCallback(
-    (entry: FilterEntry): void => {
-      if (entry.filter === null) return;
-      onFilterChange(filter === entry.filter ? "all" : entry.filter);
-    },
-    [filter, onFilterChange],
-  );
+  function changeDate(key: "from" | "to", value: string) {
+    if (key === "from" && value && filter.to && value > filter.to) onFilterChange({ ...filter, from: value, to: value });
+    else if (key === "to" && value && filter.from && value < filter.from) onFilterChange({ ...filter, from: value, to: value });
+    else onFilterChange({ ...filter, [key]: value });
+  }
 
   /** 上下键在可用的条目之间移动焦点（role="menu" 的键盘约定）。 */
   const moveFocus = useCallback(
@@ -188,7 +168,7 @@ function FilterPopover({
   );
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (event.target instanceof HTMLInputElement || event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
     moveFocus(event.key === "ArrowDown" ? 1 : -1);
   };
@@ -202,40 +182,40 @@ function FilterPopover({
       className="create-topbar__filter-popover"
       onKeyDown={handleKeyDown}
     >
-      {/*
-       * 日期组：即梦是「开始日期 - 结束日期」加三个快捷区间。
-       * 日期框与区间都还没有落地通道，整组置灰。
-       */}
       <div role="group" aria-label="日期" className="create-topbar__filter-section">
         <div className="create-topbar__filter-title" aria-hidden="true">
           日期
         </div>
-        <div role="none" className="create-topbar__filter-range" title="日期筛选后端暂未接入">
-          <span className="create-topbar__filter-field">开始日期</span>
+        <div className="create-topbar__filter-range">
+          <input type="date" aria-label="开始日期" className="create-topbar__filter-field" value={filter.from}
+            onChange={event => changeDate("from", event.currentTarget.value)} />
           <span className="create-topbar__filter-range-sep" aria-hidden="true">
             -
           </span>
-          <span className="create-topbar__filter-field">结束日期</span>
+          <input type="date" aria-label="结束日期" className="create-topbar__filter-field" value={filter.to}
+            onChange={event => changeDate("to", event.currentTarget.value)} />
         </div>
-        {DATE_RANGES.map((range) => (
-          <button
-            key={range.id}
+        {DATE_RANGES.map((range) => {
+          const start = new Date();
+          start.setDate(start.getDate() - range.days + 1);
+          const from = localCalendarDay(start.getTime());
+          const checked = filter.from === from && filter.to === today;
+          return <button
+            key={range.days}
             type="button"
             role="menuitemradio"
-            aria-checked={false}
-            aria-disabled={true}
-            disabled
+            aria-checked={checked}
+            data-checked={checked ? "true" : "false"}
             className="create-topbar__filter-option"
-            title={`${range.label}后端暂未接入`}
+            onClick={() => onFilterChange({ ...filter, from: checked ? "" : from, to: checked ? "" : today })}
           >
             <span
               className="create-topbar__filter-box create-topbar__filter-box--radio"
               aria-hidden="true"
             />
             <span className="create-topbar__filter-label">{range.label}</span>
-            <span className="create-topbar__filter-note">后端暂未接入</span>
-          </button>
-        ))}
+          </button>;
+        })}
       </div>
 
       {FILTER_SECTIONS.map((section) => (
@@ -249,28 +229,28 @@ function FilterPopover({
             {section.title}
           </div>
           {section.entries.map((entry) => {
-            const available = entry.filter !== null;
-            const checked = available && filter === entry.filter;
+            const group = section.facet;
+            const checked = group === "favorite" ? filter.favorite : entry.id !== "favorite" && filter[group].includes(entry.id);
             return (
               <button
                 key={entry.id}
                 type="button"
                 role="menuitemcheckbox"
                 aria-checked={checked}
-                aria-disabled={!available}
-                disabled={!available}
                 data-checked={checked ? "true" : "false"}
                 className="create-topbar__filter-option"
-                title={available ? undefined : `${entry.label}后端暂未接入`}
-                onClick={() => toggle(entry)}
+                onClick={() => {
+                  const id = entry.id;
+                  if (group === "favorite") onFilterChange({ ...filter, favorite: !filter.favorite });
+                  else if (id !== "favorite") onFilterChange({
+                    ...filter, [group]: checked ? filter[group].filter(value => value !== id) : [...filter[group], id],
+                  });
+                }}
               >
                 <span className="create-topbar__filter-box" aria-hidden="true">
                   {checked ? <Icon name="check" size="2xs" aria-hidden="true" /> : null}
                 </span>
                 <span className="create-topbar__filter-label">{entry.label}</span>
-                {available ? null : (
-                  <span className="create-topbar__filter-note">后端暂未接入</span>
-                )}
               </button>
             );
           })}
@@ -278,7 +258,7 @@ function FilterPopover({
       ))}
 
       {/*
-        页脚：清空全部。没有选中任何条件时是禁用态（即梦实测就是禁用态），
+        页脚：清空全部。没有选中任何条件时是禁用态（原站实测就是禁用态），
         但仍留在无障碍树里，读屏用户能听到「当前没有可清空的筛选」。
       */}
       <div role="none" className="create-topbar__filter-footer">
@@ -289,7 +269,7 @@ function FilterPopover({
           className="create-topbar__filter-clear"
           onClick={() => {
             if (!hasFilter) return;
-            onFilterChange("all");
+            onFilterChange(emptyRecordFilter);
           }}
         >
           清空全部
@@ -307,15 +287,18 @@ export function CreateTopBar({
   onOpenAssets,
   assetsOpen,
   providerName,
+  welcome = false,
+  onOpenHistory,
 }: CreateTopBarProps) {
   const [filterOpen, setFilterOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const filterTriggerRef = useRef<HTMLButtonElement>(null);
+  const searchTriggerRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchBoxRef = useRef<HTMLDivElement>(null);
 
   /*
-   * 点别处收回搜索（即梦实测：展开后点页面其它地方，搜索框立刻收回）。
+   * 点别处收回搜索（原站实测：展开后点页面其它地方，搜索框立刻收回）。
    *
    * 用 pointerdown 而不是 blur：
    *   - blur 在「输入框已聚焦时点放大镜」会先触发收起、再被 click 展开，中途闪一下；
@@ -336,9 +319,9 @@ export function CreateTopBar({
    * 筛选浮层的锚定：走共享 hook，与创作台其它浮层同一套规则。
    *
    * 这一个浮层有两条与默认不同的实测值：
-   *   - `leftOffset: 0`：即梦的筛选浮层左边缘与触发器左边缘对齐
+   *   - `leftOffset: 0`：原站的筛选浮层左边缘与触发器左边缘对齐
    *     （触发器 1365 → 浮层 1364.5），不是创作台其它浮层那个 −16；
-   *   - `gap: 12` + `preferAbove: false`：即梦这枚浮层**往下**弹，
+   *   - `gap: 12` + `preferAbove: false`：原站这枚浮层**往下**弹，
    *     触发器底边 52 与浮层顶边 64 之间留 12px。
    */
   const { ref: filterPopoverRef, layerId } = useCreateFloatingLayerAnchor<HTMLDivElement>({
@@ -382,41 +365,40 @@ export function CreateTopBar({
     filterOpen,
   );
 
+  if (welcome) return <div className="create-topbar">
+    <button className="seedream55-top-action" type="button" aria-expanded={assetsOpen} onClick={onOpenAssets}>
+      <JimengIcon name="assets" />资产库
+    </button>
+    {onOpenHistory && <button className="seedream55-top-action" type="button" onClick={onOpenHistory}>
+      <Icon name="clock" size="xs" />生成记录
+    </button>}
+    <div className="create-topbar__provider">
+      <span className="create-topbar__provider-name">{providerName ?? "未接入供应商"}</span>
+    </div>
+  </div>;
+
   return (
     <div className="create-topbar">
-      <div className="create-topbar__group">
-        {/*
-         * 搜索：input 常驻，收起时宽度 4px 被容器裁掉（只露出放大镜），
-         * 展开时容器变宽并让整组重新排布——与即梦一致。
-         *
-         * 展开的触发：点放大镜，或聚焦输入框。
-         * 即梦实测 **hover 不会展开**（收起态 hover 后容器仍是 28 宽），
-         * 所以这里不做 hover 展开。
-         */}
+      <div className="create-topbar__group" role="group" aria-label="生成记录工具">
         <div
           className="create-topbar__search-box"
           ref={searchBoxRef}
-          data-open={searchOpen ? "true" : "false"}
         >
-          <span
-            className="create-topbar__search-icon"
-            role="button"
-            tabIndex={0}
+          <button
+            ref={searchTriggerRef}
+            type="button"
+            className="create-topbar__icon-button"
             aria-label="展开搜索"
+            aria-expanded={searchOpen}
+            data-active={search.trim() ? "true" : "false"}
             onClick={() => {
-              setSearchOpen(true);
-              searchInputRef.current?.focus();
-            }}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter" && event.key !== " ") return;
-              event.preventDefault();
-              setSearchOpen(true);
-              searchInputRef.current?.focus();
+              if (searchOpen) searchInputRef.current?.focus();
+              else setSearchOpen(true);
             }}
           >
             <JimengIcon name="search" />
-          </span>
-          <input
+          </button>
+          {searchOpen && <input
             ref={searchInputRef}
             type="text"
             name="create-search"
@@ -424,16 +406,16 @@ export function CreateTopBar({
             placeholder="搜索"
             aria-label="搜索"
             maxLength={100}
-            onFocus={() => setSearchOpen(true)}
             onChange={(event) => onSearchChange(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Escape") {
+              if (event.key === "Escape" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                event.stopPropagation();
                 onSearchChange("");
                 setSearchOpen(false);
-                searchInputRef.current?.blur();
+                searchTriggerRef.current?.focus();
               }
             }}
-          />
+          />}
         </div>
 
         <span className="create-topbar__separator" aria-hidden="true" />
@@ -446,7 +428,7 @@ export function CreateTopBar({
             aria-label="筛选"
             aria-haspopup="menu"
             aria-expanded={filterOpen}
-            data-active={filter !== "all" ? "true" : "false"}
+            data-active={hasRecordFilter(filter) ? "true" : "false"}
             onClick={() => setFilterOpen((open) => !open)}
           >
             <JimengIcon name="filter" />
@@ -468,8 +450,8 @@ export function CreateTopBar({
       </div>
 
       {/*
-        积分位：即梦放余额，这里放当前供应商连接。
-        形状、字号、颜色都对齐即梦那枚胶囊，未接入供应商时显示提示而不是数字。
+        积分位：原站放余额，这里放当前供应商连接。
+        形状、字号、颜色都对齐原站那枚胶囊，未接入供应商时显示提示而不是数字。
       */}
       <div className="create-topbar__provider">
         <span className="create-topbar__provider-name">{providerName ?? "未接入供应商"}</span>

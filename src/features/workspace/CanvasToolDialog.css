@@ -1,0 +1,72 @@
+.canvas-tool-backdrop {
+  position: fixed;
+  z-index: var(--z-modal, 400);
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: var(--nt-modal-backdrop, rgb(0 0 0 / 60%));
+}
+.canvas-tool-dialog {
+  display: flex;
+  width: min(760px, 100%);
+  max-height: calc(100dvh - 40px);
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--nt-border-neutral-l1, #393939);
+  border-radius: 14px;
+  background: var(--nt-bg-body, #161616);
+  color: var(--nt-text-default, #f5f5f5);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 45%);
+}
+.canvas-tool-dialog[data-wide] { width: min(1050px, 100%); }
+.canvas-tool-dialog__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  gap: 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--nt-border-neutral-l1, #393939);
+}
+.canvas-tool-dialog__header h2 { margin: 0; font-size: 16px; }
+.canvas-tool-dialog__body { min-height: 0; overflow: auto; padding: 16px 18px 20px; }
+.canvas-tool-dialog :is(button, input, textarea) {
+  border: 1px solid var(--nt-border-neutral-l1, #393939);
+  border-radius: 7px;
+  background: var(--nt-bg-overlay, #232323);
+  color: inherit;
+  font: inherit;
+}
+.canvas-tool-dialog button:not(.canvas-select__trigger) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.canvas-tool-dialog button:not(:disabled):hover { background: var(--nt-bg-overlay-hover, #333); }
+.canvas-tool-dialog button:disabled { opacity: .45; cursor: default; }
+.canvas-tool-dialog :is(button, input, textarea):focus-visible { outline: 2px solid var(--nt-text-secondary, #a3a3a3); outline-offset: 2px; }
+.canvas-tool-dialog button[data-primary], .canvas-tool-dialog button[aria-pressed=true] {
+  background: var(--nt-text-default, #f5f5f5);
+  color: var(--nt-bg-body, #161616);
+}
+.canvas-tool-dialog button:is([data-primary], [aria-pressed=true]):not(:disabled):hover { opacity: .85; background: var(--nt-text-default, #f5f5f5); }
+.canvas-tool-dialog button[data-danger] { color: #f9a0a0; }
+.canvas-tool-dialog :is(input, textarea):not([type=range], [type=checkbox], [type=color]) { min-width: 0; padding: 7px 10px; }
+.canvas-tool-dialog input[type=color] { min-width: 38px; height: 34px; padding: 2px; }
+.canvas-tool-dialog label { display: grid; gap: 6px; min-width: 0; }
+.canvas-tool-dialog p { margin: 0; }
+.canvas-tool-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.canvas-tool-bar > input[type=search] { flex: 1 1 160px; }
+.canvas-tool-stack { display: grid; align-content: start; gap: 12px; }
+.canvas-tool-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
+.canvas-tool-muted { color: var(--nt-text-secondary, #a3a3a3); }
+.canvas-tool-pane {
+  padding: 12px;
+  border: 1px solid var(--nt-border-neutral-l1, #393939);
+  border-radius: 9px;
+}

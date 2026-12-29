@@ -30,7 +30,7 @@ import "./LongVideoProcess.css";
 /*
  * 创作过程弹窗的归属。
  *
- * 创作过程只在卡片下方提供入口。按节点记录弹窗拥有者，仍防御 React Flow
+ * 创作过程在节点预览内提供入口。按节点记录弹窗拥有者，仍防御 React Flow
  * 克隆或替换实例时出现两个弹窗与焦点陷阱。
  *
  * 这里把「哪个实例拥有弹窗」放进模块级状态：谁点的「查看创作过程」，谁就是拥有者，
@@ -169,6 +169,7 @@ function ProcessDialog({
     window.dispatchEvent(
       new CustomEvent(LONG_VIDEO_RESULTS_REQUEST_EVENT, { detail: { jobId: job.id, kind } }),
     );
+    onClose();
   };
   const done = job.shots.filter((shot) => shot.finalPath).length;
   const coverage = job.shots.reduce((total, shot) => total + shot.durationSeconds, 0);
@@ -334,7 +335,7 @@ function ProcessDialog({
           ) : null}
           {done > 0 ? (
             <button type="button" disabled={busy} onClick={() => recover("segments")}>
-              展开成功片段
+              查看成功片段
             </button>
           ) : null}
           {!ended && !longVideoRunning(job) && done > 0 ? (
@@ -486,9 +487,11 @@ function Shot({
 export function LongVideoProcess({
   canvasId,
   nodeKey,
+  longMode,
 }: {
   readonly canvasId: string;
   readonly nodeKey: string;
+  readonly longMode: boolean;
 }) {
   const jobs = useLongVideoJobs(canvasId);
   const client = useQueryClient();
@@ -506,7 +509,8 @@ export function LongVideoProcess({
   const runningJob = nodeJobs.find(
     (item) => item.status !== "completed" && item.status !== "cancelled",
   );
-  const job = nodeJobs.find((item) => item.id === selectedId) ?? runningJob ?? nodeJobs[0];
+  const cardJob = runningJob ?? nodeJobs[0];
+  const job = nodeJobs.find((item) => item.id === selectedId) ?? cardJob;
   // 草稿键带上规划批次：重新规划换了 plannerTaskId → 旧的编辑不再适用，自动回到服务端版本。
   const draftKey = job ? `${job.id}:${job.plannerTaskId}` : "";
   const draft: LongVideoDraft = job
@@ -534,9 +538,9 @@ export function LongVideoProcess({
   useEffect(() => {
     if (!job) closeDialog(nodeKey, instanceId);
   }, [job, nodeKey, instanceId]);
-  if (!job) {
+  if (!cardJob || !job) {
     // 读取失败时不能静默：否则「列表读不出来」看起来就像功能根本没启动。
-    return jobs.error ? (
+    return longMode && jobs.error ? (
       <div className="long-video-status nodrag nopan">
         <ErrorAlert
           error={jobs.error}
@@ -555,12 +559,26 @@ export function LongVideoProcess({
       </div>
     ) : null;
   }
+  const completed = cardJob.status === "completed";
+  const saved = cardJob.shots.filter((shot) => shot.finalPath).length;
+  const openProcess = () => {
+    setSelectedId(cardJob.id);
+    openDialog(nodeKey, instanceId);
+  };
+  const expand = () => window.dispatchEvent(
+    new CustomEvent(LONG_VIDEO_RESULTS_REQUEST_EVENT, { detail: { jobId: cardJob.id, kind: "segments" } }),
+  );
   return (
     <div className="long-video-status nodrag nopan">
-      <button type="button" onClick={() => openDialog(nodeKey, instanceId)}>
-        {LONG_VIDEO_STATUS[job.status]} · {job.shots.filter((shot) => shot.finalPath).length}/
-        {job.shots.length || "—"} · 查看创作过程
+      {!completed ? <span role="status">
+        {LONG_VIDEO_STATUS[cardJob.status]}
+        {cardJob.shots.length ? ` · ${saved}/${cardJob.shots.length}` : ""}
+      </span> : null}
+      <button type="button" onClick={completed && saved ? expand : openProcess}>
+        查看生成过程
       </button>
+      {saved > 0 && !completed ? <button type="button" onClick={expand}>查看成功片段</button> : null}
+      {completed && saved > 0 ? <button type="button" onClick={openProcess}>任务详情</button> : null}
       {open ? (
         <ProcessDialog
           key={job.id}

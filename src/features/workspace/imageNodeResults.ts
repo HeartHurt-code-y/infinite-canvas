@@ -1,7 +1,13 @@
 import type { GenerationResultRecord, GenerationTaskSummary } from "../../lib/backend";
-import type { GenNodeData, OutputNodeData } from "./workspaceModel";
+import type { GenNodeData, OutputLayerInfo, OutputNodeData } from "./workspaceModel";
+
+interface ImageSizeAdjustment {
+  readonly requested: string;
+  readonly actual: string;
+}
 
 export interface ImageNodeResult {
+  readonly toolboxPreset?: boolean;
   readonly taskId: string;
   readonly resultKey: string;
   readonly resultIndex: number;
@@ -9,6 +15,25 @@ export interface ImageNodeResult {
   /** 临时预览只在会话内使用，画布快照会移除它。 */
   readonly previewSrc?: string | null;
   readonly name: string | null;
+  readonly panorama?: boolean;
+  readonly layer?: OutputLayerInfo;
+  readonly sizeAdjustment?: ImageSizeAdjustment;
+}
+
+export function imageResultSizeAdjustment(source: unknown): ImageSizeAdjustment | undefined {
+  const adjustment = (source as { sizeAdjustment?: Partial<ImageSizeAdjustment> } | null)?.sizeAdjustment;
+  if (typeof adjustment?.requested !== "string" || typeof adjustment.actual !== "string") return undefined;
+  return { requested: adjustment.requested, actual: adjustment.actual };
+}
+
+export function imageLayerInfo(source: unknown): OutputLayerInfo | undefined {
+  const layer = (source as { layer?: unknown } | null)?.layer;
+  if (!layer || typeof layer !== "object") return undefined;
+  const { zIndex, name, description, boundingBox } = layer as Record<string, unknown>;
+  if (typeof zIndex !== "number" || !Number.isFinite(zIndex)) return undefined;
+  return { zIndex, name: typeof name === "string" ? name : null, description: typeof description === "string" ? description : null,
+    boundingBox: boundingBox && typeof boundingBox === "object" ? boundingBox as Record<string, unknown> : null,
+    isBaseLayer: zIndex === 0 };
 }
 
 export interface ImageNodeGeneration {
@@ -16,6 +41,7 @@ export interface ImageNodeGeneration {
   readonly results: readonly ImageNodeResult[];
   readonly selectedResultKey?: string;
   readonly expectedResults?: Readonly<Record<string, number>>;
+  readonly panoramaTaskIds?: readonly string[];
 }
 
 /** Restore saved artifacts without subscribing the node to old task events again. */
@@ -23,13 +49,17 @@ export function restoreImageNodeGeneration(
   taskId: string,
   records: readonly GenerationResultRecord[],
   selectedResultIndex: number,
+  panorama = false,
 ): ImageNodeGeneration {
   const results = [...new Map(records.filter(record => record.taskId === taskId &&
     record.mediaType === "image" && record.saveStatus === "succeeded" && record.finalPath &&
     Number.isInteger(record.resultIndex) && record.resultIndex >= 0).map(record => {
+    const layer = imageLayerInfo(record.source);
+    const sizeAdjustment = imageResultSizeAdjustment(record.source);
     const result: ImageNodeResult = {
       taskId, resultKey: `${taskId}#${record.resultIndex}`, resultIndex: record.resultIndex,
-      finalPath: record.finalPath, name: record.displayName ?? null,
+      finalPath: record.finalPath, name: record.displayName ?? null, panorama,
+      ...(layer ? { layer } : {}), ...(sizeAdjustment ? { sizeAdjustment } : {}),
     };
     return [result.resultKey, result] as const;
   })).values()].sort((a, b) => a.resultIndex - b.resultIndex);
@@ -52,7 +82,7 @@ export function imageGenerationSlots(node: ImageNode, tasks: readonly Generation
   if (!generation) return [];
   const results = new Map(generation.results.map(result => [result.resultKey, result]));
   const byTask = new Map(tasks.map(task => [task.id, task]));
-  const taskIds = [...new Set([...generation.taskIds, ...generation.results.map(result => result.taskId)])];
+  const taskIds = generation.taskIds.length > 0 ? generation.taskIds : [...new Set(generation.results.map(result => result.taskId))];
   return taskIds.flatMap(taskId => {
     const ready = generation.results.filter(result => result.taskId === taskId);
     const count = Math.max(ready.length, generation.expectedResults?.[taskId] ?? 1);
@@ -77,7 +107,7 @@ export function imageNodePreview(node: ImageNode): OutputNodeData | null {
   const result = selectedImageResult(node);
   return result ? {
     ...result, key: node.key, sourceNodeId: node.key, mediaType: "image",
-    origin: "generation", name: node.name ?? result.name, x: node.x, y: node.y,
+    origin: result.toolboxPreset ? "toolbox_preset" : "generation", name: node.name ?? result.name, x: node.x, y: node.y,
   } : null;
 }
 
@@ -87,7 +117,8 @@ export function imageResultFromOutput(output: OutputNodeData): ImageNodeResult |
   if (!Number.isInteger(resultIndex) || resultIndex < 1) return null;
   return {
     taskId: output.taskId, resultKey: output.resultKey, resultIndex,
-    finalPath: output.finalPath, previewSrc: output.previewSrc ?? null, name: output.name,
+    finalPath: output.finalPath, previewSrc: output.previewSrc ?? null, name: output.name, panorama: output.panorama ?? false,
+    ...(output.layer ? { layer: output.layer } : {}),
   };
 }
 
@@ -106,16 +137,29 @@ export function applyImageNodeResult(
   const previous = results.find(result => result.resultKey === resultKey);
   // 保存事件可能先于预览事件抵达，不能把已落盘的结果退回临时 URL。
   if (previous?.finalPath && !saved) return node;
+  const layer = imageLayerInfo(record.source) ?? previous?.layer;
+  const sizeAdjustment = imageResultSizeAdjustment(record.source) ?? previous?.sizeAdjustment;
   const result: ImageNodeResult = {
     taskId: record.taskId, resultKey, resultIndex: record.resultIndex,
     finalPath: saved ? record.finalPath : null,
     previewSrc: saved ? null : previewSrc,
     name: record.displayName ?? previous?.name ?? null,
+    panorama: previous?.panorama ?? generation.panoramaTaskIds?.includes(record.taskId) ?? false,
+    ...(layer ? { layer } : {}),
+    ...(sizeAdjustment ? { sizeAdjustment } : {}),
   };
-  if (previous?.finalPath === result.finalPath && previous?.previewSrc === result.previewSrc) return node;
+  if (previous && previous.finalPath === result.finalPath && (previous.previewSrc ?? null) === (result.previewSrc ?? null)
+    && Boolean(previous.layer) === Boolean(layer)
+    && previous.sizeAdjustment?.requested === sizeAdjustment?.requested
+    && previous.sizeAdjustment?.actual === sizeAdjustment?.actual) return node;
   const nextResults = [...results.filter(entry => entry.resultKey !== resultKey), result].sort((a, b) =>
     generation.taskIds.indexOf(a.taskId) - generation.taskIds.indexOf(b.taskId) || a.resultIndex - b.resultIndex,
   );
+  // Replaying an already populated batch can refresh its saved path. Keep the
+  // explicitly selected older image. The first result of a new batch still wins.
+  const selectedVersion = results.length > 0 ? generation.results.find(entry =>
+    entry.resultKey === generation.selectedResultKey && !generation.taskIds.includes(entry.taskId)) : undefined;
+  if (selectedVersion) nextResults.push(selectedVersion);
   const selected = nextResults.some(entry => entry.resultKey === generation.selectedResultKey)
     ? generation.selectedResultKey : nextResults[0]?.resultKey;
   return {

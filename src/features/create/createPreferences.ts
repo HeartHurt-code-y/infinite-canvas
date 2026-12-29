@@ -4,7 +4,7 @@
  * 落在服务端偏好（sqlite 的 application_settings）里而不是 localStorage：
  * 自动更新会清掉 WebView 的 localStorage，用户每次回来都要重新选一遍模型。
  *
- * 对齐即梦的 `remember_me`：模型目录里带这个开关，含义相同——
+ * 对齐原站的 `remember_me`：模型目录里带这个开关，含义相同——
  * 「下次进来还按上次的创作类型与模型开始」。
  */
 import { workspaceUiClient } from "../../lib/backend";

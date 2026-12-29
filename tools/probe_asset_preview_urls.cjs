@@ -1,8 +1,8 @@
 // 诊断脚本：读取画布文档中的 assetNodes，报告每个本地素材节点 previewUrl 的签名有效期。
-// 用法: node tools/probe_local_asset_urls.cjs <sqlite 路径>
-const { DatabaseSync } = require("node:sqlite");
+// 用法: bun tools/probe_asset_preview_urls.cjs <sqlite 路径>
+const { Database } = require("bun:sqlite");
 
-const db = new DatabaseSync(process.argv[2], { readOnly: true });
+const db = new Database(process.argv[2], { readonly: true });
 const now = Date.now();
 
 function expiryOf(url) {
@@ -14,7 +14,7 @@ function expiryOf(url) {
   return { issued, expiry: new Date(issued.getTime() + Number(expires) * 1000), expires };
 }
 
-const docs = db.prepare("SELECT id, title, document_json, updated_at FROM canvas_documents").all();
+const docs = db.query("SELECT id, title, document_json, updated_at FROM canvas_documents").all();
 console.log(`canvas documents: ${docs.length}`);
 for (const doc of docs) {
   const payload = JSON.parse(doc.document_json);

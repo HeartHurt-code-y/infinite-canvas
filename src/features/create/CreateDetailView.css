@@ -1,7 +1,7 @@
 /*
- * 产物详情整页视图的外观（即梦「作品详情」浮层的实测口径）。
+ * 产物详情整页视图的外观（原站「作品详情」浮层的实测口径）。
  *
- * 数值全部来自即梦活体实测（2026-10-22，DPR 1.5），
+ * 数值全部来自原站活体实测（2026-10-22，DPR 1.5），
  * 类名对应关系见 docs/integrations/jimeng-generate-page-re.md 第七节。
  */
 
@@ -18,7 +18,7 @@
   line-height: 22px;
 }
 
-/* 左上角返回箭头（即梦 `.back-button-IlGQ4g`：36×36、圆角 8）。 */
+/* 左上角返回箭头（原站 `.back-button-IlGQ4g`：36×36、圆角 8）。 */
 .create-detail__back {
   position: absolute;
   top: 20px;
@@ -78,7 +78,7 @@
   background: rgb(32 33 39 / 0.72);
 }
 
-/* 视频版即梦没有缩略图条，翻页是大图区**右侧竖排**的两枚箭头。 */
+/* 视频版原站没有缩略图条，翻页是大图区**右侧竖排**的两枚箭头。 */
 .create-detail__pager--vertical {
   position: absolute;
   top: 50%;
@@ -122,7 +122,7 @@
   text-align: center;
 }
 
-/* ── 右侧信息栏（即梦 `.detail-area-kykVkS`：440 宽、padding 8px 40px 20px）── */
+/* ── 右侧信息栏（原站 `.detail-area-kykVkS`：440 宽、padding 8px 40px 20px）── */
 
 .create-detail__panel {
   display: flex;
@@ -166,7 +166,7 @@
   color: rgb(255 255 255 / 0.7);
 }
 
-/* 即梦的下载图标是 20px（`.icon-wrapper-jydw2i { font-size:20px }`）。 */
+/* 原站的下载图标是 20px（`.icon-wrapper-jydw2i { font-size:20px }`）。 */
 .create-detail__download svg {
   width: 20px;
   height: 20px;
@@ -195,10 +195,12 @@
   background: rgb(255 255 255 / 0.06);
 }
 
+.create-detail__icon-button[aria-pressed="true"] { color: var(--color-create-tools-accent); }
+
 /*
  * 「重命名」入口与表单。
  *
- * 这是本项目**多出来**的一枚入口（即梦这层没有）：本项目有「给产物命名」的后端
+ * 这是本项目**多出来**的一枚入口（原站这层没有）：本项目有「给产物命名」的后端
  * 能力，删掉就丢了，所以放在顶部行里、挨着「下载」。
  */
 .create-detail__rename-trigger {
@@ -375,7 +377,7 @@
   line-height: 24px;
 }
 
-/* ── 工具面板（即梦 `.group-container-Sia8JH`）───────────────────────── */
+/* ── 工具面板（原站 `.group-container-Sia8JH`）───────────────────────── */
 
 .create-detail__tools {
   display: flex;
@@ -428,6 +430,13 @@
   background: rgb(255 255 255 / 0.08);
 }
 
+.create-detail__tool:disabled { opacity: .4; cursor: default; }
+.create-detail__metadata:not([hidden]) { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 8px 0; }
+.create-detail__metadata dt { opacity: .65; }
+.create-detail__metadata dd { margin: 0; overflow-wrap: anywhere; }
+.create-detail__volume { width: 64px; accent-color: currentColor; }
+.create-detail__audio { width: min(80%, 440px); }
+
 .create-detail__tool svg {
   flex: 0 0 auto;
   width: 16px;
@@ -448,25 +457,10 @@
 }
 
 /* 「多角度」那枚 New 角标。 */
-.create-detail__tool-new {
-  flex: 0 0 auto;
-  padding: 0 4px;
-  border-radius: 4px;
-  background: #2b6cf6;
-  color: #fff;
-  font-size: 10px;
-  line-height: 16px;
-}
 
-/* 即梦给 AI 能力打的蓝色 ✦（「智能超清 / 补帧 / 擦除字幕」）。 */
-.create-detail__tool-ai {
-  flex: 0 0 auto;
-  width: 12px;
-  height: 12px;
-  color: #2b6cf6;
-}
+/* 原站给 AI 能力打的蓝色 ✦（「智能超清 / 补帧 / 擦除字幕」）。 */
 
-/* 视频版的「详细信息 ⓘ」另起一行（即梦 `.detail-info-fBoMDH` 是 column 布局）。 */
+/* 视频版的「详细信息 ⓘ」另起一行（原站 `.detail-info-fBoMDH` 是 column 布局）。 */
 .create-detail__detail-line {
   margin-top: 8px;
 }
@@ -490,7 +484,7 @@
   height: 16px;
 }
 
-/* ── 视频版播放器（即梦用 xgplayer，这里用自绘控件条）────────────────── */
+/* ── 视频版播放器（原站用 xgplayer，这里用自绘控件条）────────────────── */
 
 /* 播放器外壳要「包住视频」而不是铺满区域——控件条才贴得住视频底边。 */
 .create-detail__player {
@@ -509,6 +503,8 @@
   object-fit: contain;
   border-radius: 16px;
 }
+
+.create-detail__video-loading { position: absolute; color: var(--color-create-text-soft); }
 
 /* 进度线：贴着视频底边的一条细线。 */
 .create-detail__player-progress {

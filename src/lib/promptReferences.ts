@@ -4,8 +4,12 @@ import type {
   PromptContentItem,
   PromptContentMediaReferenceItem,
 } from "./promptContent";
+import { safePromptReferenceBoundary, scanOrdinalMentions } from "./promptOrdinalMentions";
 import { appendStyledText, pickPromptTextStyle } from "./promptRichText";
 import { sameMediaReferenceTarget, sameMediaSourceIdentity } from "./promptReferenceTarget";
+import referenceAliases from "../../shared/prompt-reference-aliases.json";
+
+export const PROMPT_REFERENCE_LABELS: Readonly<Record<MediaType, readonly string[]>> = referenceAliases;
 
 /** 引用规则只处理候选和 canonical document，不读取编辑器 DOM。 */
 export interface PromptReferenceCandidate {
@@ -26,6 +30,11 @@ export interface PromptReferenceCandidate {
    * 引用会把这个位置记进自己的快照，用于判断「换图后是哪一处引用需要跟随新素材」。
    */
   readonly slotIndex?: number | undefined;
+  /** Frozen numbering can reserve URL inputs that are not eligible for @ chips. */
+  readonly typePosition?: number | undefined;
+  readonly contentIndex?: number | undefined;
+  /** Mixed-reference editors label the item by its position in the entire strip. */
+  readonly displayPosition?: number | undefined;
 }
 
 export interface PromptReferencePattern {
@@ -60,12 +69,7 @@ export interface PromptReferenceResolutionResult {
   readonly freshMentionIds: readonly string[];
 }
 
-const LABELS = {
-  image: ["图片", "参考图", "图"],
-  video: ["视频", "参考视频", "视"],
-  audio: ["音频", "参考音频", "音"],
-  text: ["文档", "参考文档", "文档"],
-} as const;
+const LABELS = PROMPT_REFERENCE_LABELS;
 /**
  * 全角 "@"（U+FF20）。中文输入法在 macOS 上常把 Shift+2 提交成全角，
  * 用户心里它就是引用标记；与 greenScreen／whiteModelControl 的 NFKC 约定一致
@@ -74,8 +78,6 @@ const LABELS = {
 const FULLWIDTH_AT_SIGN = "\uff20";
 const LINE_BREAK = /[\r\n\u2028\u2029]/u;
 const HORIZONTAL_SPACE = /[^\S\r\n\u2028\u2029]/u;
-const WORDISH = /[a-z0-9._%+@-]/iu;
-const TOKEN_SEPARATOR = /[\s\ufffc<>"'()[\]{},;，。！？；（）【】、]/u;
 
 interface NormalizedText {
   readonly text: string;
@@ -95,6 +97,8 @@ function normalizedText(value: string): NormalizedText {
     const character = String.fromCodePoint(codePoint);
     cursor += character.length;
     let normalized = character === FULLWIDTH_AT_SIGN ? "@" : character.toLowerCase();
+    if (codePoint >= 0xff10 && codePoint <= 0xff19)
+      normalized = String.fromCodePoint(codePoint - 0xfee0);
     if (HORIZONTAL_SPACE.test(character)) {
       while (cursor < value.length && HORIZONTAL_SPACE.test(value[cursor]!)) cursor += 1;
       normalized = " ";
@@ -120,7 +124,7 @@ function nameStem(name: string): string | null {
   return stem.length >= 2 ? stem : null;
 }
 
-/** 编号只取决于同类连线顺序；自然名撞上编号也保留歧义，不另造隐藏优先级。 */
+/** 混排标签的 @ 别名按展示编号，其它类型别名按同类编号。 */
 export function buildReferenceCatalog<TCandidate extends PromptReferenceCandidate>(
   candidates: readonly TCandidate[],
 ): PromptReferenceCatalog<TCandidate> {
@@ -138,11 +142,14 @@ export function buildReferenceCatalog<TCandidate extends PromptReferenceCandidat
     register(candidate.name, candidateIndex);
     const stem = nameStem(candidate.name);
     if (stem != null) register(stem, candidateIndex);
-    const ordinal = (counts.get(candidate.kind) ?? 0) + 1;
-    counts.set(candidate.kind, ordinal);
+    const ordinal = candidate.typePosition ?? (counts.get(candidate.kind) ?? 0) + 1;
+    counts.set(candidate.kind, Math.max(counts.get(candidate.kind) ?? 0, ordinal));
     const labels = LABELS[candidate.kind];
-    aliases.push({ candidateIndex, label: `${labels[0]}${ordinal}` });
-    for (const label of labels) register(`${label}${ordinal}`, candidateIndex);
+    const display = candidate.displayPosition ?? ordinal;
+    aliases.push({ candidateIndex, label: `${labels[0]}${display}` });
+    register(`${labels[0]}${display}`, candidateIndex);
+    register(`${labels[0]} ${display}`, candidateIndex);
+    for (const label of labels.slice(1)) register(`${label}${ordinal}`, candidateIndex);
   });
   const patterns: PromptReferencePattern[] = [...owners].map(([text, indexes]) => ({
     text,
@@ -169,6 +176,12 @@ export function buildReferenceCatalog<TCandidate extends PromptReferenceCandidat
           .filter((pattern) => pattern.text.includes(normalized))
           .flatMap((pattern) => pattern.candidateIndexes),
       );
+      if (!owners.has(normalized)) {
+        const ordinal = scanOrdinalMentions(normalized, candidates).matched.find(
+          (match) => match.from === 0 && match.to === normalized.length,
+        );
+        if (ordinal != null) indexes.add(ordinal.candidateIndex);
+      }
       return candidates.filter(
         (candidate, index) =>
           indexes.has(index) ||
@@ -214,6 +227,9 @@ export function referenceCandidateFromTarget(input: {
   readonly name: string;
   readonly previewUrl?: string | null;
   readonly slotIndex?: number | undefined;
+  readonly typePosition?: number | undefined;
+  readonly contentIndex?: number | undefined;
+  readonly displayPosition?: number | undefined;
 }): PromptReferenceCandidate {
   const { target } = input;
   const shared = {
@@ -225,6 +241,9 @@ export function referenceCandidateFromTarget(input: {
     providerConnectionId: target.kind === "asset" ? target.providerConnectionId : "",
     ...(input.previewUrl !== undefined ? { previewUrl: input.previewUrl } : {}),
     ...(input.slotIndex === undefined ? {} : { slotIndex: input.slotIndex }),
+    ...(input.typePosition === undefined ? {} : { typePosition: input.typePosition }),
+    ...(input.contentIndex === undefined ? {} : { contentIndex: input.contentIndex }),
+    ...(input.displayPosition === undefined ? {} : { displayPosition: input.displayPosition }),
   };
   switch (target.kind) {
     case "asset":
@@ -299,22 +318,6 @@ export function refreshConnectedPromptReferencePositions(
   return changed ? { ...document, items } : document;
 }
 
-function safeMatchBoundary(text: string, start: number, end: number, explicit: boolean): boolean {
-  const before = text[start - 1];
-  const after = text[end];
-  if (before != null && (WORDISH.test(before) || before === "/" || before === "\\")) return false;
-  if (after != null && (WORDISH.test(after) || after === "/" || after === "\\")) return false;
-  let tokenStart = start;
-  let tokenEnd = end;
-  while (tokenStart > 0 && !TOKEN_SEPARATOR.test(text[tokenStart - 1]!)) tokenStart -= 1;
-  while (tokenEnd < text.length && !TOKEN_SEPARATOR.test(text[tokenEnd]!)) tokenEnd += 1;
-  const token = text.slice(tokenStart, tokenEnd);
-  // URL/path 中即使 @ 前是 ? 或 = 也不作为引用；未知 @ 的内部不再进行裸名称识别。
-  if (/[\\/]/u.test(token) || /[a-z0-9._%+-]@/iu.test(token)) return false;
-  if (!explicit && text.slice(tokenStart, start).includes("@")) return false;
-  return true;
-}
-
 /** 编辑器将当前文字块传进来，使用与解析器相同的 @ 边界读取光标查询。 */
 export function referenceQueryInText(
   prefix: string,
@@ -324,12 +327,12 @@ export function referenceQueryInText(
   if (start < 0) return null;
   const query = prefix.slice(start + 1);
   if (LINE_BREAK.test(query) || query.includes("\ufffc")) return null;
-  if (!safeMatchBoundary(prefix, start, prefix.length, true)) return null;
+  if (!safePromptReferenceBoundary(prefix, start, prefix.length, true)) return null;
   return { query, start };
 }
 
 /**
- * explicit 是输入/粘贴默认模式；names 仅供用户主动要求批量识别裸名称时使用。
+ * explicit 是输入/粘贴默认模式；names 仅供用户主动要求批量识别裸名称及位置词时使用。
  * 已有 media/pending 项是明确的文档状态，不根据历史选择或连线变化重新猜测绑定；
  * 唯一的例外见 rebindDanglingPromptReferences：被引用的实例已经不在画布上时按来源/同名自愈。
  */
@@ -354,9 +357,15 @@ export function resolvePromptReferences(
       continue;
     }
     const normalized = normalizedText(item.text);
+    const ordinalMatches = item.block !== "code" &&
+      (options.mode === "names" || /[@＠]/u.test(item.text))
+      ? new Map(scanOrdinalMentions(item.text, candidates, options.mode === "explicit" ? "explicit" : "all")
+          .matched.map((match) => [match.from, match]))
+      : undefined;
     let cursor = 0;
     let copiedUntil = 0;
     while (cursor < normalized.text.length) {
+      const sourceStart = normalized.starts[cursor]!;
       const explicit = normalized.text[cursor] === "@";
       const patternStart = cursor + (explicit ? 1 : 0);
       const pattern =
@@ -366,25 +375,31 @@ export function resolvePromptReferences(
               return (
                 normalized.text.startsWith(entry.text, patternStart) &&
                 // 不允许从一个扩展为多 UTF-16 单元的大小写字符中间截断。
-                normalized.starts[cursor] !== normalized.starts[cursor - 1] &&
+                sourceStart !== normalized.starts[cursor - 1] &&
                 normalized.ends[end - 1] !== normalized.ends[end] &&
-                safeMatchBoundary(normalized.text, cursor, end, explicit)
+                safePromptReferenceBoundary(normalized.text, cursor, end, explicit)
               );
             })
           : undefined;
-      if (pattern == null) {
+      const patternEnd = patternStart + (pattern?.text.length ?? 0);
+      const patternSourceEnd = pattern ? normalized.ends[patternEnd - 1]! : 0;
+      const ordinal = ordinalMatches?.get(sourceStart);
+      // 显式选择优先匹配目录里的标签或名称。裸位置词沿用同类编号，和 AutoLink 一致。
+      const numbered = ordinal != null && (pattern == null || (!explicit && ordinal.to >= patternSourceEnd))
+        ? ordinal
+        : undefined;
+      if (pattern == null && numbered == null) {
         cursor += 1;
         continue;
       }
-      const end = patternStart + pattern.text.length;
-      const sourceStart = normalized.starts[cursor]!;
-      const sourceEnd = normalized.ends[end - 1]!;
+      const sourceEnd = numbered?.to ?? patternSourceEnd;
+      const candidateIndexes = numbered ? [numbered.candidateIndex] : pattern!.candidateIndexes;
       appendStyledText(items, item.text.slice(copiedUntil, sourceStart), pickPromptTextStyle(item));
-      if (pattern.candidateIndexes.length === 1) {
-        const candidateIndex = pattern.candidateIndexes[0]!;
+      if (candidateIndexes.length === 1) {
+        const candidateIndex = candidateIndexes[0]!;
         const candidate = candidates[candidateIndex]!;
         const alias =
-          catalog.options(candidate.name).length > 1
+          numbered != null || catalog.options(candidate.name).length > 1
             ? catalog.aliases[candidateIndex]!.label
             : undefined;
         const reference = createPromptReference(candidate, alias ? { alias } : undefined);
@@ -393,14 +408,18 @@ export function resolvePromptReferences(
       } else {
         items.push({
           kind: "pending_reference",
-          normalizedPattern: pattern.text,
+          normalizedPattern: pattern!.text,
           displayText: item.text.slice(normalized.starts[patternStart], sourceEnd),
-          candidateCount: pattern.candidateIndexes.length,
+          candidateCount: candidateIndexes.length,
         });
         ambiguous += 1;
       }
       copiedUntil = sourceEnd;
-      cursor = end;
+      if (numbered) {
+        while (cursor < normalized.text.length && normalized.starts[cursor]! < sourceEnd) cursor += 1;
+      } else {
+        cursor = patternEnd;
+      }
     }
     appendStyledText(items, item.text.slice(copiedUntil), pickPromptTextStyle(item));
   }
@@ -419,10 +438,10 @@ export interface PromptReferenceRebind {
   readonly canvasNodeKey: string;
   readonly displayName: string;
   /**
-   * identity：同一份素材被重新投放；name：画布上只剩唯一同名素材；
+   * identity：同一份素材被重新投放；
    * slot：原来占的媒体位置被换上了另一份素材（换图回填空槽）。
    */
-  readonly matchedBy: "identity" | "name" | "slot";
+  readonly matchedBy: "identity" | "slot";
 }
 
 export interface PromptReferenceRebindResult {
@@ -430,17 +449,9 @@ export interface PromptReferenceRebindResult {
   readonly rebinds: readonly PromptReferenceRebind[];
 }
 
-/** 名称归一化后逐字相等，或文件主名相等（同名素材换了扩展名也算同一份）。 */
-function sameReferenceName(first: string, second: string): boolean {
-  const normalized = normalizePromptReferenceText(second);
-  if (!normalized) return false;
-  if (normalizePromptReferenceText(first) === normalized) return true;
-  return nameStem(first) === normalized;
-}
-
 /**
- * 先看来源身份（同一份素材重新投放），再看唯一同名；两处都不唯一时交还用户选择，
- * 不在这里另造隐藏优先级。
+ * Only a unique source identity can restore a deleted instance. A unique filename
+ * is not identity: it can belong to the other side of a multi-reference prompt.
  */
 function danglingReplacement(
   item: PromptContentMediaReferenceItem,
@@ -450,13 +461,10 @@ function danglingReplacement(
   readonly matchedBy: PromptReferenceRebind["matchedBy"];
 } | null {
   const identical: number[] = [];
-  const named: number[] = [];
   candidates.forEach((candidate, index) => {
     if (sameMediaSourceIdentity(candidateTarget(candidate), item.target)) identical.push(index);
-    if (sameReferenceName(candidate.name, item.displayNameSnapshot)) named.push(index);
   });
   if (identical.length === 1) return { candidateIndex: identical[0]!, matchedBy: "identity" };
-  if (named.length === 1) return { candidateIndex: named[0]!, matchedBy: "name" };
   return null;
 }
 
@@ -481,6 +489,7 @@ function slotReplacement(
     .filter(
       ({ candidate }) =>
         candidate.slotIndex === item.slotSnapshot &&
+        candidate.kind === item.target.mediaType &&
         !sameMediaSourceIdentity(candidateTarget(candidate), item.target),
     );
   return occupants.length === 1 ? { candidateIndex: occupants[0]!.index, matchedBy: "slot" } : null;
@@ -490,7 +499,7 @@ function slotReplacement(
  * 失效引用重绑到哪个候选。
  *
  * 实例仍在画布上（只是被解绑）时只认「原位置被换上的素材」：那是换图，不是同名猜测。
- * 实例已经不在画布上时按「同源 → 唯一同名 → 原位置被换上的素材」依次判断。
+ * 实例已经不在画布上时按「同源 → 原位置被同类型素材明确替换」判断，文件名不作为身份。
  */
 function referenceReplacement(
   item: PromptContentMediaReferenceItem,
@@ -506,9 +515,9 @@ function referenceReplacement(
 
 /**
  * 引用不再指向当前连着的那一份素材时，把它原地重绑到合适的候选：接入方式是
- * 「同源 → 唯一同名 → 原位置被换上的素材」，三者都不成立时交还用户处理。
+ * 「同源 → 原位置被同类型素材明确替换」，都不成立时交还用户处理。
  *
- * 实例已经不在画布上（素材节点被删掉后又连上新的）走完整三步；实例还在画布上时只认
+ * 实例已经不在画布上（素材节点被删掉后又连上新的）先检查同源；实例还在画布上时只认
  * 位置替换——解绑后原位置被另一份素材填上，或这个位置上的素材本身被换成了另一份，
  * 都是用户主动换图；解绑后位置空着则保持灰化，等他决定。
  * mentionId 原样保留，因此 DOM 身份、撤销栈与「已确认的同名引用」都不会被打断。
@@ -517,6 +526,7 @@ export function rebindDanglingPromptReferences(
   document: PromptContentDocumentV1,
   candidates: readonly PromptReferenceCandidate[],
   aliveCanvasNodeKeys: ReadonlySet<string>,
+  mixedReferenceOrder = false,
 ): PromptReferenceRebindResult {
   const aliases = buildReferenceCatalog(candidates).aliases;
   const items: PromptContentItem[] = [];
@@ -537,12 +547,16 @@ export function rebindDanglingPromptReferences(
     }
     // 实例还在画布上、也还连着，但来源身份已经不是引用记下的那一份：用户把这个位置的
     // 素材本身换掉了（同一实例换了另一份图）。这个位置归他所有，同样算换图。
-    const identityChangedInPlace =
-      aliveCanvasNodeKeys.has(item.canvasNodeKey) &&
-      candidates.some((candidate) => candidate.canvasNodeKey === item.canvasNodeKey);
-    const replacement = identityChangedInPlace
-      ? slotReplacement(item, candidates)
-      : referenceReplacement(item, candidates, aliveCanvasNodeKeys.has(item.canvasNodeKey));
+    const sameNodeIndex = candidates.findIndex(candidate => candidate.canvasNodeKey === item.canvasNodeKey);
+    const instanceAlive = aliveCanvasNodeKeys.has(item.canvasNodeKey);
+    // LibTV mixed badges follow their node ID, including when that node's media changes in place.
+    const replacement = mixedReferenceOrder
+      ? sameNodeIndex >= 0 && candidates[sameNodeIndex]!.kind === item.target.mediaType
+        ? { candidateIndex: sameNodeIndex, matchedBy: "slot" as const }
+        : null
+      : instanceAlive && sameNodeIndex >= 0
+        ? slotReplacement(item, candidates)
+        : referenceReplacement(item, candidates, instanceAlive);
     if (replacement == null) {
       items.push(item);
       continue;

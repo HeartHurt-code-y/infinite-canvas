@@ -51,7 +51,7 @@ export function storyboardIssue(config: VideoStoryboardConfig, totalSeconds: num
   return null;
 }
 
-export function prepareVideoStoryboard(config: VideoStoryboardConfig, modelId: string, totalSeconds: number, connections: readonly PromptContentConnection[], autoLink: boolean, mode?: CanvasVideoMode): {
+export function prepareVideoStoryboard(config: VideoStoryboardConfig, modelId: string, totalSeconds: number, connections: readonly PromptContentConnection[], mode?: CanvasVideoMode): {
   readonly issue: string | null;
   readonly preparation: PromptGenerationPreparation | null;
   readonly ranges: readonly { readonly start: number; readonly end: number; readonly duration: number }[];
@@ -69,7 +69,7 @@ export function prepareVideoStoryboard(config: VideoStoryboardConfig, modelId: s
     const session = createPromptContentEditorSession();
     try {
       session.restore(videoPromptForMode(shot.document, mode));
-      const prepared = session.prepareGeneration({ connections, allowMediaOnly: false, autoLink });
+      const prepared = session.prepareGeneration({ connections, allowMediaOnly: false });
       if (!prepared.ok) return fail(`镜头 ${index + 1} 的提示词为空或含有未确认的素材引用，请检查该镜头后重试。`);
       const promptIssue = storyboardPromptIssue(prepared.frozen.plainText);
       if (promptIssue) return fail(`镜头 ${index + 1}：${promptIssue}`);

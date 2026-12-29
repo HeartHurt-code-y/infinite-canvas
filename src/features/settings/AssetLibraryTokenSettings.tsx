@@ -2,7 +2,6 @@ import { Icon } from "../../components/Icon";
 import { ErrorAlert, type ErrorAlertNotice } from "../../components/ErrorAlert";
 import { useEffect, useId, useState } from "react";
 import {
-  ASSET_LIBRARY_CREDENTIAL_REF,
   assetLibraryCredentialRef,
   assetLibraryClient,
   backendErrorMessage,
@@ -14,6 +13,7 @@ import {
   type ProviderConnection,
   type ProviderSettingsClient,
 } from "../../lib/backend";
+import { dedicatedAssetLibraryAccountId } from "../../lib/assetLibrarySupport";
 
 type CredentialClient = Pick<ProviderSettingsClient, "getCredential" | "setCredential">;
 
@@ -95,14 +95,7 @@ export function AssetLibraryTokenSettings({
       if (!provider) return "";
       const scopedRef = assetLibraryCredentialRef(provider.id);
       try {
-        const scopedToken = await credentialClient.getCredential(scopedRef);
-        if (scopedToken) return scopedToken;
-      } catch {
-        // 首次切换到该供应商时专用凭据不存在属于正常状态。
-      }
-      try {
-        // 兼容旧版本的全局令牌；下次保存会迁移到供应商专用引用。
-        return await credentialClient.getCredential(ASSET_LIBRARY_CREDENTIAL_REF);
+        return await credentialClient.getCredential(scopedRef);
       } catch {
         return "";
       }
@@ -150,7 +143,8 @@ export function AssetLibraryTokenSettings({
         ? composeArkToken(accessKey, secretKey)
         : token.trim();
 
-    onPullStarted(provider.id);
+    const accountId = dedicatedAssetLibraryAccountId(provider.id);
+    onPullStarted(accountId);
     setSaving(true);
     try {
       await credentialClient.setCredential({
@@ -163,14 +157,14 @@ export function AssetLibraryTokenSettings({
       } else {
         setToken(normalizedToken);
       }
-      const assets = await libraryClient.list({ providerConnectionId: provider.id });
-      onAssetsLoaded(provider.id, assets);
+      const assets = await libraryClient.list({ providerConnectionId: accountId });
+      onAssetsLoaded(accountId, assets);
       setSuccessMessage(`令牌已保存，并拉取到 ${assets.length} 个素材。`);
     } catch (error: unknown) {
       // 原始 payload 只进日志；界面上的摘要交给 ErrorAlert，回调给上层的是人话。
       frontendLog("error", `[settings] 素材库拉取失败：${formatRawBackendError(error)}`);
       setRequestError({ label: "素材库拉取失败", error });
-      onPullFailed(provider.id, backendErrorMessage(error));
+      onPullFailed(accountId, backendErrorMessage(error));
     } finally {
       setSaving(false);
     }

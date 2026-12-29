@@ -10,11 +10,13 @@ import {
   type ProviderConnection,
   type ProviderSettingsClient,
   type ProviderTokenGroup,
+  type RemoteVideoTask,
   type RemoteVideoTaskClient,
   type RemoteVideoTaskPage,
   type RemoteVideoTaskQuery,
   type RemoteVideoTaskStatus,
 } from "../../lib/backend";
+import { MOYU_ADAPTER_ID } from "../../lib/providerAdapters";
 import { copyTextToDesktopClipboard, openExternalUrl } from "../workspace/desktopActions";
 import { parseHistoryDateRange } from "./historyDateRange";
 import "./RemoteVideoHistoryPanel.css";
@@ -83,6 +85,7 @@ export function RemoteVideoHistoryPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [settingsRevision, setSettingsRevision] = useState(0);
   const [resumingTaskId, setResumingTaskId] = useState<string | null>(null);
+  const [restoringTaskId, setRestoringTaskId] = useState<string | null>(null);
   const requestRef = useRef(0);
   const mountedRef = useRef(true);
   const errorRef = useRef<HTMLElement>(null);
@@ -220,17 +223,41 @@ export function RemoteVideoHistoryPanel({
     }
   };
 
+  const restoreVideo = async (task: RemoteVideoTask) => {
+    if (!appliedQuery || restoringTaskId) return;
+    const requestId = requestRef.current;
+    setRestoringTaskId(task.taskId);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await client.restore({
+        providerConnectionId: appliedQuery.providerConnectionId,
+        tokenGroup: appliedQuery.tokenGroup,
+        remoteTaskId: task.taskId,
+        submitTime: task.submitTime,
+      });
+      if (!mountedRef.current || requestId !== requestRef.current) return;
+      if (result.saveStatus === "succeeded") {
+        onSelectGenerationTask(result.taskId);
+      } else {
+        setError(errorText(result.error ?? "原视频保存失败，请在本机记录中重试。"));
+        setPage(previous => previous ? { ...previous, items: previous.items.map(item => item.taskId === task.taskId
+          ? { ...item, localTaskId: result.taskId, localTaskStatus: "succeeded" } : item) } : previous);
+      }
+    } catch (reason) {
+      if (mountedRef.current && requestId === requestRef.current) setError(errorText(reason));
+    } finally {
+      if (mountedRef.current) setRestoringTaskId(null);
+    }
+  };
+
   const availableGroups = groups?.providerId === providerId ? groups.items : [];
+  const canRestore = providers.find(provider => provider.id === appliedQuery?.providerConnectionId)?.adapterId === MOYU_ADAPTER_ID;
   const canQuery = Boolean(providerId && groups?.providerId === providerId && !settingsError);
   const totalPages = page ? Math.max(1, Math.ceil(page.total / page.pageSize)) : 1;
 
   return (
-    <div
-      className="remote-video-history"
-      role="tabpanel"
-      id="remoteVideo-history-panel"
-      aria-labelledby="remoteVideo-history-tab"
-    >
+    <div className="remote-video-history">
       <form className="remote-video-history__filters" onSubmit={submit}>
         <label>
           供应商
@@ -484,7 +511,15 @@ export function RemoteVideoHistoryPanel({
                         查看本地记录
                       </button>
                     ) : (
-                      <span className="remote-video-history__hint">未关联本机记录</span>
+                      <>
+                        <span className="remote-video-history__hint">未关联本机记录</span>
+                        {canRestore && task.status === "SUCCESS" && task.taskId && task.submitTime > 0 ? (
+                          <button type="button" disabled={restoringTaskId !== null || loading}
+                            onClick={() => void restoreVideo(task)}>
+                            {restoringTaskId === task.taskId ? "正在恢复原视频…" : "保存到生成历史"}
+                          </button>
+                        ) : null}
+                      </>
                     )}
                     {task.canResumePolling && task.localTaskId ? (
                       <button

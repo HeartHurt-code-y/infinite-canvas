@@ -1,0 +1,19 @@
+.canvas-matting-anchor { position: absolute; inset: 0; pointer-events: none; }
+.canvas-matting-toolbar { position: fixed; z-index: 300; box-sizing: border-box; padding: 8px; border: var(--rule-thin) solid var(--canvas-controls-border); border-radius: 12px; background: var(--panel-background, #262626); box-shadow: 0 4px 10px rgb(0 0 0 / 12%); color: var(--nt-text-default); font-size: 13px; }
+.canvas-matting-toolbar__row { display: flex; align-items: center; justify-content: space-between; gap: 32px; }
+.canvas-matting-toolbar__left, .canvas-matting-toolbar__right { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.canvas-matting-toolbar__left > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-matting-toolbar__right { flex-shrink: 0; }
+.canvas-matting-toolbar__row button { display: grid; width: 32px; height: 32px; flex-shrink: 0; place-items: center; padding: 0; border: 0; border-radius: 8px; color: var(--nt-text-secondary); background: transparent; cursor: pointer; }
+.canvas-matting-toolbar__row button:hover { background: var(--canvas-controls-hover); }
+.canvas-matting-toolbar__row button:disabled { opacity: .5; cursor: not-allowed; }
+.canvas-matting-toolbar :is(button,[tabindex]):focus-visible { outline: 2px solid var(--nt-text-default); outline-offset: 2px; }
+.canvas-matting-toolbar__power { display: flex; align-items: center; gap: 2px; color: var(--nt-text-secondary); font-size: 12px; }
+.canvas-matting-toolbar__power svg { width: 10px; }
+.canvas-matting-toolbar__power > span { min-width: 20px; text-align: center; }
+.canvas-matting-toolbar__row .canvas-matting-toolbar__submit { background: var(--nt-bg-invert); color: var(--nt-text-invert, #171717); }
+.canvas-matting-toolbar__row .canvas-matting-toolbar__submit:hover:enabled { filter: brightness(1.1); }
+.canvas-matting-toolbar__row .canvas-matting-toolbar__submit:active:enabled { filter: brightness(.95); }
+.canvas-matting-toolbar__notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 4px 2px; color: var(--nt-text-secondary); font-size: 12px; }
+.canvas-matting-toolbar__notice button { border: 0; background: none; color: var(--nt-brand-default, #09caf5); cursor: pointer; }
+.canvas-matting-empty { display: grid; place-items: center; gap: 8px; min-height: 180px; color: var(--nt-text-secondary); font-size: 13px; }

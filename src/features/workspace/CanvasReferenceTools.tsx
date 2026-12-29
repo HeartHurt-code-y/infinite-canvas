@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 import { ErrorAlert } from "../../components/ErrorAlert";
-import { backendErrorMessage, localBase64AssetClient, pickLocalMediaFiles, type LocalBase64AssetRecord } from "../../lib/backend";
+import { backendErrorMessage, inferMediaKindFromName, localBase64AssetClient, pickLocalMediaFiles } from "../../lib/backend";
 import { useCanvasCommands, useCanvasStore } from "../canvas/canvasStore";
 import { CanvasReferencePickingContext } from "./canvasReferencePicking";
 import {
@@ -47,10 +47,10 @@ export interface CanvasReferenceToolsProps {
   readonly active: boolean;
   readonly headless?: boolean;
   readonly disabled?: boolean;
+  readonly kinds?: readonly [AssetItem["kind"], ...AssetItem["kind"][]];
+  readonly limit?: number;
   readonly onError?: (error: string | null) => void;
 }
-
-type VideoFrameMode = "first_frame" | "first_last_frame";
 
 export interface CanvasReferenceToolsHandle {
   /**
@@ -60,7 +60,6 @@ export interface CanvasReferenceToolsHandle {
    * 但落库、入画布、连线同样是本地闭环，不需要后端。
    */
   addFiles: (paths?: readonly string[]) => Promise<boolean>;
-  addVideoFrames: (mode: VideoFrameMode) => Promise<boolean>;
 }
 
 /**
@@ -69,7 +68,7 @@ export interface CanvasReferenceToolsHandle {
 export const CanvasReferenceTools = forwardRef<
   CanvasReferenceToolsHandle,
   CanvasReferenceToolsProps
->(function CanvasReferenceTools({ node, active, headless = false, disabled = false, onError }, ref) {
+>(function CanvasReferenceTools({ node, active, headless = false, disabled = false, kinds, limit, onError }, ref) {
   const commands = useCanvasCommands();
   const store = useCanvasStore();
   const [busy, setBusy] = useState(false);
@@ -80,7 +79,7 @@ export const CanvasReferenceTools = forwardRef<
     return () => { mountedRef.current = false; };
   }, []);
   const referencePicking = useContext(CanvasReferencePickingContext);
-  const picking = referencePicking?.session?.targetKey === node.key;
+  const picking = referencePicking?.session?.targetKey === node.key && referencePicking.session.kinds === kinds;
   const pickButtonRef = useRef<HTMLButtonElement>(null);
   const [error, setError] = useState<string | null>(null);
   const disabledRef = useRef(disabled);
@@ -91,12 +90,23 @@ export const CanvasReferenceTools = forwardRef<
   }, [active, disabled, picking, referencePicking]);
   const audioOnly = node.kind === "audio";
   const imageOnly = node.kind === "image";
+  const acceptedKinds = kinds ?? (imageOnly ? IMAGE_REFERENCES : audioOnly ? AUDIO_REFERENCES : MEDIA_REFERENCES);
 
   const connectAssets = useCallback((records: readonly AssetItem[]) => {
     const state = store.getState();
     const live = state.nodesById[node.key];
     if (!live || (live.type !== "gen" && live.type !== "videoClip") || live.data.kind !== node.kind) return false;
     if (disabledRef.current) throw new Error("当前节点正在处理任务，完成后可从素材库连接。");
+    if (limit != null && kinds) {
+      const existing = state.assetEdges.filter(edge => {
+        if (edge.toKey !== node.key) return false;
+        const source = state.nodesById[edge.fromKey];
+        const kind = source?.type === "output" ? source.data.mediaType
+          : source?.type === "asset" || source?.type === "gen" ? source.data.kind : null;
+        return kinds.some(item => item === kind);
+      }).length;
+      if (existing + records.length > limit) throw new Error(`当前槽位最多接受 ${limit} 份素材。`);
+    }
     const occupied = Object.values(state.nodesById).map(entry => {
       const dimensions = entry.type === "asset" ? assetNodeDimensions(entry.data)
         : entry.type === "output" ? outputNodeDimensions(entry.data)
@@ -133,62 +143,37 @@ export const CanvasReferenceTools = forwardRef<
       toKey: node.key,
     })));
     return connection === "applied";
-  }, [commands, node.key, node.kind, store]);
+  }, [commands, kinds, limit, node.key, node.kind, store]);
 
   const addFiles = useCallback(
-    async (paths?: readonly string[], frameMode?: VideoFrameMode) => {
+    async (paths?: readonly string[]) => {
       if (busyRef.current || disabled) return false;
       busyRef.current = true;
       setBusy(true);
       setError(null);
-      const initialEdges = frameMode ? store.getState().assetEdges.filter(edge => edge.toKey === node.key) : [];
       try {
-        let selected: readonly string[];
-        if (frameMode) {
-          const [first] = await pickLocalMediaFiles(["image"], { multiple: false, title: "选择首帧图片" });
-          if (!first || !mountedRef.current || disabledRef.current || !store.getState().nodesById[node.key]) return false;
-          selected = [first];
-          if (frameMode === "first_last_frame") {
-            const [last] = await pickLocalMediaFiles(["image"], { multiple: false, title: "选择尾帧图片" });
-            if (!last) return false;
-            selected = [first, last];
-          }
-        } else {
-          selected = paths ?? await pickLocalMediaFiles(audioOnly ? ["audio"] : imageOnly ? ["image"] : undefined);
+        const selected = paths ?? await pickLocalMediaFiles(kinds ? [...kinds] : audioOnly ? ["audio"] : imageOnly ? ["image"] : undefined);
+        if (kinds?.length === 1 && kinds[0] === "video" && selected.length > 1) {
+          throw new Error("请只选择一份参考视频。");
         }
-        const frames: LocalBase64AssetRecord[] = [];
         let connected = false;
         for (const path of selected) {
-          if ((frameMode && !mountedRef.current) || disabledRef.current || !store.getState().nodesById[node.key]) return false;
+          if (disabledRef.current || !store.getState().nodesById[node.key]) return false;
           const record = await localBase64AssetClient.importAsset({ localPath: path });
-          if (audioOnly && record.mediaType !== "audio") {
+          if (!kinds && audioOnly && record.mediaType !== "audio") {
             throw new Error("音频节点只接受音频素材作为音色参考。");
           }
-          if ((imageOnly || frameMode) && record.mediaType !== "image") {
-            throw new Error(frameMode ? "首帧和尾帧必须使用图片素材。" : "图片节点只接受图片作为参考素材。");
+          if (!kinds && imageOnly && record.mediaType !== "image") {
+            throw new Error("图片节点只接受图片作为参考素材。");
           }
-          if (frameMode) {
-            frames.push(record);
-          } else {
-            if (!connectAssets([localAssetToItem(record)])) return false;
-            connected = true;
+          if (kinds && !kinds.some(kind => kind === record.mediaType)) throw new Error("请选择该输入所需的媒体类型。");
+          if (!connectAssets([localAssetToItem(record)])) {
+            if (kinds) throw new Error("素材无法连接，请检查当前槽位数量。");
+            return false;
           }
+          connected = true;
         }
-        // 两次选图和入库都完成后，一起建立首帧、尾帧连线，保持选择顺序。
-        if (!frameMode) return connected;
-        if (!frames.length || !mountedRef.current) return false;
-        const state = store.getState();
-        const live = state.nodesById[node.key];
-        const incoming = state.assetEdges.filter(edge => edge.toKey === node.key);
-        if (
-          live?.type !== "gen" || live.data.kind !== "video" ||
-          live.data.config.videoMode !== frameMode ||
-          incoming.length !== initialEdges.length ||
-          incoming.some((edge, index) => edge.id !== initialEdges[index]?.id || edge.fromKey !== initialEdges[index]?.fromKey)
-        ) {
-          throw new Error("节点模式或连线已变化，导入的帧图片仍可在素材库中使用。");
-        }
-        return connectAssets(frames.map(localAssetToItem));
+        return connected;
       } catch (failure) {
         if (mountedRef.current) setError(backendErrorMessage(failure));
         return false;
@@ -197,13 +182,10 @@ export const CanvasReferenceTools = forwardRef<
         if (mountedRef.current) setBusy(false);
       }
     },
-    [audioOnly, imageOnly, connectAssets, node.key, store, disabled],
+    [audioOnly, imageOnly, connectAssets, node.key, store, disabled, kinds],
   );
 
-  useImperativeHandle(ref, () => ({
-    addFiles,
-    addVideoFrames: mode => addFiles(undefined, mode),
-  }), [addFiles]);
+  useImperativeHandle(ref, () => ({ addFiles }), [addFiles]);
 
   if (headless) return error && !onError ? <ErrorAlert error={error} variant="inline" hint="素材导入没有发起生成，请检查后重新上传。" /> : null;
 
@@ -213,13 +195,44 @@ export const CanvasReferenceTools = forwardRef<
         active={active}
         disabled={disabled}
         busy={busy}
-        kinds={imageOnly ? IMAGE_REFERENCES : audioOnly ? AUDIO_REFERENCES : MEDIA_REFERENCES}
+        kinds={acceptedKinds}
         icon={(node.kind === "video" || imageOnly) ? <LibTVMediaIcon name="plus-s" size={12} /> : <CanvasChromeIcon name="plus" size={12} />}
         onOpen={() => {
           if (picking) referencePicking.setSession(null);
           setError(null);
         }}
         onLocalUpload={() => { void addFiles(); }}
+        onAttach={async (paths, assets) => {
+          if (busyRef.current || disabledRef.current) throw new Error("参考槽正在使用，请稍后再试。");
+          if (kinds?.length === 1 && kinds[0] === "video" && paths.length + assets.length > 1) {
+            throw new Error("请只选择一份参考视频。");
+          }
+          const accepts = (kind: string | null) => acceptedKinds.some(item => item === kind);
+          if (paths.some(path => !accepts(inferMediaKindFromName(path))) || assets.some(asset => !accepts(asset.mediaType))) {
+            throw new Error("此槽位仅接受：" + acceptedKinds.join("、"));
+          }
+          const before = store.getState();
+          busyRef.current = true;
+          setBusy(true);
+          setError(null);
+          try {
+            const records = [...assets];
+            for (const localPath of paths) {
+              records.push(await localBase64AssetClient.importAsset({ localPath }));
+            }
+            if (!mountedRef.current || disabledRef.current || store.getState().nodesById[node.key] !== before.nodesById[node.key]) {
+              throw new Error("导入期间节点已变化，请重新查看素材库和目标节点。");
+            }
+            if (records.some(record => !accepts(record.mediaType))) throw new Error("文件实际类型与槽位不符。");
+            if (!connectAssets(records.map(localAssetToItem))) throw new Error("参考素材未连接，请检查节点和输入限制。");
+            const edges = store.getState().assetEdges.filter(edge =>
+              edge.toKey === node.key && !Object.hasOwn(before.nodesById, edge.fromKey));
+            return { nodeKey: node.key, assetIds: records.map(record => record.id), edges };
+          } finally {
+            busyRef.current = false;
+            if (mountedRef.current) setBusy(false);
+          }
+        }}
         onChooseAsset={asset => {
           if (!connectAssets([asset])) throw new Error("当前节点无法连接素材，请关闭素材库后重试。");
         }}
@@ -235,6 +248,7 @@ export const CanvasReferenceTools = forwardRef<
           setError(null);
           referencePicking?.setSession(picking ? null : {
             targetKey: node.key,
+            ...(kinds ? { kinds } : {}),
             onError: setError,
             addAsset: asset => connectAssets([asset]),
             restoreFocus: () => {

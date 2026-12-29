@@ -6,8 +6,8 @@
  * 迟早漂移——旧版本就因为五处各写各的，其中一处把高度上限当成了实际
  * 高度，浮层直接飘到了视口中间。
  *
- * ── 锚定契约（对齐即梦实测，2026-10-22 二次实测修正）──────────────
- * 即梦的浮层用 `lv-trigger-position-bl` 挂在触发器上：面板**底边**贴住
+ * ── 锚定契约（对齐原站实测，2026-10-22 二次实测修正）──────────────
+ * 原站的浮层用 `lv-trigger-position-bl` 挂在触发器上：面板**底边**贴住
  * 触发器**顶边**，留 7～8px 缝隙。
  *
  * 左边缘不是对齐触发器，而是**左移 16px**。四处浮层实测一致：
@@ -25,7 +25,7 @@
  * 孤零零挂在视口中间。所以这里用 ResizeObserver 量面板自己的高度。
  */
 import { useCallback, useId, useLayoutEffect, useRef } from "react";
-import { placeFloatingLayer, type FloatingLayerOptions } from "../../components/floatingLayer";
+import { placeFloatingLayer, placeSideMenu, type FloatingLayerOptions } from "../../components/floatingLayer";
 import {
   isInsideFloatingLayerFamily,
   registerFloatingLayer,
@@ -34,7 +34,7 @@ import {
 } from "./floatingLayerFamily";
 
 /**
- * 即梦创作台浮层相对触发器左边缘的左移量（px）。
+ * 原站创作台浮层相对触发器左边缘的左移量（px）。
  *
  * 2026-10-22 逐个点开四块浮层实测，四处完全一致：创作类型下拉、技能
  * 下拉、主体选择器、生成偏好面板都是 −16。
@@ -54,8 +54,10 @@ export interface UseFloatingLayerAnchorOptions extends Omit<
    * 同一个 DOM 节点只该有一个 ref 源头。
    */
   readonly anchorRef: React.RefObject<HTMLElement | null>;
+  readonly anchorRect?: (() => DOMRect) | undefined;
   /** 画布通过 transform / 编辑层定位移动锚点时，低频跟随；仅在打开时启用。 */
   readonly followAnchor?: boolean;
+  readonly sideMenuParent?: string;
 }
 export interface FloatingLayerAnchor<T extends HTMLElement = HTMLElement> {
   /** 挂到浮层根节点上的 ref。 */
@@ -79,7 +81,7 @@ export interface FloatingLayerAnchor<T extends HTMLElement = HTMLElement> {
 export function useFloatingLayerAnchor<T extends HTMLElement = HTMLElement>(
   options: UseFloatingLayerAnchorOptions,
 ): FloatingLayerAnchor<T> {
-  const { open, anchorRef, minWidth, preferAbove, maxHeight, margin, leftOffset, gap, align, followAnchor } = options;
+  const { open, anchorRef, anchorRect, minWidth, maxWidth, preferAbove, maxHeight, margin, leftOffset, gap, align, followAnchor, fitContent, sideMenuParent, placement } = options;
   const layerRef = useRef<T | null>(null);
   const layerId = useId();
   /** 本浮层挂在谁下面（顶层为 null）。portal 不改 React 树，context 照样传得到。 */
@@ -105,21 +107,29 @@ export function useFloatingLayerAnchor<T extends HTMLElement = HTMLElement>(
       layer.style.visibility = available ? "" : "hidden";
       if (!available) return;
     }
-    const box = placeFloatingLayer(anchor, {
+    const box = placeFloatingLayer(anchorRect ? { getBoundingClientRect: anchorRect } : anchor, {
+      placement,
       ...(align === undefined ? {} : { align }),
       ...(minWidth === undefined ? {} : { minWidth }),
+      ...(maxWidth === undefined ? {} : { maxWidth }),
       ...(preferAbove === undefined ? {} : { preferAbove }),
+      ...(fitContent === undefined ? {} : { fitContent }),
       ...(maxHeight === undefined ? {} : { maxHeight }),
       ...(margin === undefined ? {} : { margin }),
       ...(leftOffset === undefined ? {} : { leftOffset }),
       ...(gap === undefined ? {} : { gap }),
       measuredHeight: measuredHeightRef.current,
     });
-    layer.style.top = `${box.top}px`;
-    layer.style.left = `${box.left}px`;
+    if (getComputedStyle(layer).position === "static") {
+      layer.style.position = "fixed";
+    }
     layer.style.width = `${box.width}px`;
-    layer.style.maxHeight = `${box.maxHeight}px`;
-  }, [anchorRef, gap, leftOffset, margin, maxHeight, minWidth, preferAbove, align, followAnchor]);
+    const parent = sideMenuParent ? anchor.closest<HTMLElement>(sideMenuParent) : null;
+    layer.style.maxHeight = `${parent ? Math.min(maxHeight ?? 320, window.innerHeight - 16) : box.maxHeight}px`;
+    const position = parent ? placeSideMenu(parent, anchor, layer) : box;
+    layer.style.top = `${position.top}px`;
+    layer.style.left = `${position.left}px`;
+  }, [anchorRef, anchorRect, gap, leftOffset, margin, maxHeight, minWidth, maxWidth, preferAbove, align, followAnchor, fitContent, sideMenuParent, placement]);
 
   useLayoutEffect(() => {
     if (!open) {
@@ -180,9 +190,9 @@ export function useFloatingLayerAnchor<T extends HTMLElement = HTMLElement>(
 }
 
 /**
- * 创作台浮层的锚定：即梦口径。
+ * 创作台浮层的锚定：原站口径。
  *
- * 与通用 `useFloatingLayerAnchor` 的唯一差别是**左移 16px**（即梦四块浮层
+ * 与通用 `useFloatingLayerAnchor` 的唯一差别是**左移 16px**（原站四块浮层
  * 的实测一致值，见文件头）。创作台的五块浮层——创作类型下拉、生成偏好
  * 面板、技能下拉、主体选择器、参数面板——一律走这里，避免五处各写各的
  * 又各漂一档。

@@ -48,9 +48,12 @@ interface VideoPreparationDialogProps {
 }
 
 const OPERATION_LABELS: Record<VideoPreparationOperation, string> = {
+  interpolate_video: "补帧",
+  erase_subtitle_region: "框选擦除字幕",
   extract_audio: "提取音轨",
   silent_video: "导出无声视频",
   clip_video: "准确裁切片段",
+  white_model_reference: "白模参考处理",
 };
 
 const STATUS_LABELS: Record<VideoPreparationJob["status"], string> = {

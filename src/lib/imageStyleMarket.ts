@@ -1,7 +1,10 @@
 import * as v from "valibot";
 import { invokeDesktop } from "./ipc";
 
-const styleSchema = v.object({ id: v.string(), name: v.string(), imageUrl: v.string(), author: v.string(), modelUrl: v.string() });
+const styleSchema = v.object({
+  id: v.string(), name: v.string(), imageUrl: v.string(), author: v.string(), modelUrl: v.string(),
+  localAssetId: v.optional(v.string()),
+});
 export type ImageStyleReference = v.InferOutput<typeof styleSchema>;
 const pageSchema = v.object({ items: v.array(styleSchema), hasMore: v.boolean() });
 const categorySchema = v.array(v.object({ name: v.string(), ids: v.array(v.number()) }));

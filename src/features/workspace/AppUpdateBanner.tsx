@@ -55,7 +55,7 @@ function bannerTitle(
   if (error || status === "error") return "更新失败";
   if (status === "preparing") return "正在校验并准备运行资源";
   if (status === "downloading") return "正在下载更新";
-  if (status === "ready") return "更新等待安装";
+  if (status === "ready") return "更新已就绪";
   if (status === "restarting") return "正在完成安装";
   return availableVersion ? `发现新版本 ${availableVersion}` : "发现新版本";
 }
@@ -70,7 +70,7 @@ function bannerDetail(snapshot: AppUpdateState): string {
   if (snapshot.status === "downloading") {
     return formatDownloadProgress(snapshot.downloadedBytes, snapshot.totalBytes);
   }
-  if (snapshot.status === "ready") return "更新已下载完成，正在安装并重启应用。";
+  if (snapshot.status === "ready") return "更新已下载完成，点击“重启并更新”完成安装。";
   if (snapshot.status === "restarting") return "安装程序会自动重启应用。";
   return "直接升级，不必卸载重装。";
 }
@@ -106,7 +106,11 @@ function bannerActions(snapshot: AppUpdateState) {
           void relaunchAfterAppUpdate();
         }}
       >
-        {snapshot.recoveryAction === "restart-only" ? "仅重启" : "重试安装并重启"}
+        {snapshot.recoveryAction === "restart-only"
+          ? "仅重启"
+          : snapshot.recoveryAction === "retry-install"
+            ? "重试安装并重启"
+            : "重启并更新"}
       </button>
     );
   }

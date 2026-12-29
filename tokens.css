@@ -153,11 +153,11 @@
   --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
 
   /*
-   * 即梦创作台的字体栈（2026-10-22 活体实测）。
+   * 原站创作台的字体栈（2026-10-22 活体实测）。
    *
-   * 即梦**不是**用通用无衬线：正文是 CapCut Sans（字节自研），中文回落到
+   * 原站**不是**用通用无衬线：正文是 CapCut Sans（字节自研），中文回落到
    * 苹方/雅黑；工具条按钮与下拉里的**数值**用 Montserrat 打头（拉丁数字
-   * 宽度更匀，和即梦截图里的数字观感一致）。
+   * 宽度更匀，和原站截图里的数字观感一致）。
    *
    * 创作台整页用这两条；画布工作台仍用 --font-body / --font-display。
    */
@@ -258,8 +258,8 @@
   --size-canvas-bottom-clearance: 12rem;
   --size-zoom-collapsed-offset: 4rem;
   /*
-   * ── 创作台浮坞：即梦式输入坞 ───────────────────────────────────────
-   * 这组值来自即梦创作页的实测计算样式（深色面上的一层「几乎看不见」的
+   * ── 创作台浮坞：原站式输入坞 ───────────────────────────────────────
+   * 这组值来自原站创作页的实测计算样式（深色面上的一层「几乎看不见」的
    * 内描边 + 上下微渐变）。它们是创作台自己的表面语言，不进全局表面阶梯：
    * 浮坞是浮在内容之上的独立表面，边界要更轻。
    */
@@ -271,16 +271,16 @@
   --color-dock-text-soft: rgb(255 255 255 / 0.6);
   /* 行内芯片（占位符里的可点片段）：比占位文案本体亮一倍。 */
   --color-dock-text-bright: rgb(255 255 255 / 0.7);
-  /* 创作类型是这一排里唯一带品牌色的项（对应即梦的 #009EFA）。 */
+  /* 创作类型是这一排里唯一带品牌色的项（对应原站的 #009EFA）。 */
   --color-brand-accent: #009efa;
 
   /*
-   * ── 创作台整页外壳（即梦式）──────────────────────────────────────────
-   * 这组值来自即梦 AI 创作页 2026-10-21 的实测计算样式（暗色主题）。
+   * ── 创作台整页外壳（原站式）──────────────────────────────────────────
+   * 这组值来自原站 AI 创作页 2026-10-21 的实测计算样式（暗色主题）。
    * 它和上面的浮坞令牌是同一套语言，但覆盖的是「整页外壳」：
    * 侧栏、内容列、记录卡、资产库抽屉。
    *
-   * 之所以单开一组而不是复用 --color-surface-*：即梦这页的表面阶梯是
+   * 之所以单开一组而不是复用 --color-surface-*：原站这页的表面阶梯是
    * 「#0f0f12 页面底 → #171717 侧栏 → #1a1a1a 抽屉 → #262626 浮层」，
    * 与画布工作台的阶梯不是同一条线，混用会让整页的层次塌掉。
    */
@@ -289,6 +289,23 @@
   --color-create-drawer: #1a1a1a;
   --color-create-popover: #262626;
   --color-create-media: #121212;
+  --color-create-tools-background: #121212;
+  --color-create-tools-card: #181818;
+  --color-create-tools-accent: #00cce5;
+  --color-create-tools-halo: rgb(12 51 78 / 0.47);
+  --color-create-tools-points: rgb(164 191 208 / 0.13);
+  --color-create-tools-overlay: rgb(10 10 10 / 0.82);
+  --color-create-tools-brush: rgb(36 169 255 / 0.62);
+  --size-create-tools-padding: 32px;
+  --size-create-tools-top: 80px;
+  --size-create-tools-media: 360px;
+  --size-create-tools-form: 600px;
+  --size-create-tools-upload: 165px;
+  --size-create-tools-min-card: 180px;
+  --size-create-landing: 72.375rem;
+  --size-create-landing-item: 13.5rem;
+  --size-create-tools-corner: 16px;
+  --size-create-tools-title: 30px;
   --color-create-text: #fff;
   --color-create-text-soft: rgb(255 255 255 / 0.7);
   --color-create-text-mute: rgb(255 255 255 / 0.6);
@@ -312,20 +329,39 @@
   --color-create-block-hover: rgb(255 255 255 / 0.12);
   --color-create-block-press: rgb(255 255 255 / 0.15);
   --color-create-divider: rgb(255 255 255 / 0.2);
-  /* 侧栏与抽屉之间的那道分隔线：即梦用 1px 的白 8%。 */
+  /* 侧栏与抽屉之间的那道分隔线：原站用 1px 的白 8%。 */
   --color-create-edge: rgb(255 255 255 / 0.08);
   --size-create-sidebar: 15rem;
+  --size-create-sidebar-nav-item: 2.25rem;
+  --size-create-sidebar-nav-item-tall: 2.5rem;
+  --size-create-sidebar-icon: 1.25rem;
+  --size-create-sidebar-action: 1.5rem;
+  --size-create-sidebar-section: 2.125rem;
+  --space-create-sidebar-divider: 0.625rem;
   --size-create-drawer: 20rem;
   --size-create-column: 63.25rem;
   --size-create-dock: 63.25rem;
+  --size-create-submit: 32px;
+  --size-create-audio-card: 505px;
+  --size-create-audio-cover: 156px;
+  --size-create-audio-play: 40px;
+  --size-create-audio-action: 28px;
+  --create-special-slot-size: 64px;
+  --create-special-content-height: 76px;
+  --create-special-caption-height: 24px;
+  --color-create-audio-card: rgb(120 93 33 / 0.16);
+  --color-create-music-card: rgb(97 82 213 / 0.16);
+  --color-create-audio-cover: linear-gradient(135deg, #3e3225, #76674b);
+  --color-create-music-cover: linear-gradient(135deg, #624491, #25224d);
+  --color-create-audio-disc: repeating-radial-gradient(circle, #252120 0 1px, #2c2928 2px 3px);
   --size-create-media: 15.75rem;
   --size-create-media-video-h: 17.75rem;
   --radius-create-dock: 1.5rem;
   --radius-create-control: 0.5rem;
   --radius-create-pill: 0.75rem;
   /*
-   * 即梦这一页的字号阶与产品全局的差一档：全局的 --text-sm 是 13px，
-   * 而即梦的正文、按钮文案都是 14px。为了「一模一样」，这里单开一档，
+   * 原站这一页的字号阶与产品全局的差一档：全局的 --text-sm 是 13px，
+   * 而原站的正文、按钮文案都是 14px。为了「一模一样」，这里单开一档，
    * 不去动全局的 --text-*（那会把画布与工作台一起改掉）。
    */
   --create-text-xs: 0.75rem;
@@ -334,13 +370,13 @@
   --create-text-lg: 1.5rem;
   --create-leading-tight: 1.4286;
   --create-leading-body: 1.714;
-  /* 即梦侧栏的纵向间距 32px，落在全局 --space-xl(40) 与 --space-lg(24) 之间。 */
+  /* 原站侧栏的纵向间距 32px，落在全局 --space-xl(40) 与 --space-lg(24) 之间。 */
   --create-space-wide: 2rem;
-  /* 即梦输入坞 hover 时的那层极淡投影（实测 4% / 3% 黑）。 */
+  /* 原站输入坞 hover 时的那层极淡投影（实测 4% / 3% 黑）。 */
   --shadow-create-input-hover: 0 4px 32px rgb(0 0 0 / 0.04), 0 6px 24px rgb(0 0 0 / 0.03);
 
   /*
-   * ── Agent 模式（即梦 `?type=agentic`）专属 ──────────────────────────
+   * ── Agent 模式（原站 `?type=agentic`）专属 ──────────────────────────
    *
    * Agent 模式与普通创作页共用页面外壳，但浮坞内部是另一套控件：
    * 技能列表、主体选择器、生成偏好面板。这三块浮层的尺寸、圆角、描边与
@@ -353,7 +389,11 @@
    */
   --size-create-agentic-popup-skill: 22.8125rem;
   --size-create-agentic-popup-subject: 15rem;
-  --size-create-agentic-popup-preferences: 30.375rem;
+  --size-create-agentic-popup-preferences: 42rem;
+  --size-create-agentic-settings-height: 25rem;
+  --size-create-agentic-settings-ratio: 3.5rem;
+  --size-create-agentic-settings-compact-list: 8.75rem;
+  --size-create-agentic-planner-trigger: 15rem;
   /* 参考上传砖：48×64，悬停放大到 56×70。 */
   --size-create-agentic-reference: 3rem;
   --size-create-agentic-reference-h: 4rem;
@@ -366,7 +406,7 @@
   --radius-create-popup: 0.75rem;
   /*
    * 生成偏好面板的圆角是 16（实测 `.lv-popover-content` 486×303），
-   * 与下拉浮层的 12 不同：即梦的 popover 与 select 用了两套圆角。
+   * 与下拉浮层的 12 不同：原站的 popover 与 select 用了两套圆角。
    */
   --radius-create-preferences: 1rem;
   /* 比例组外框圆角 10（实测 `.lv-radio-group`）、开关轨道圆角 12。 */
@@ -509,11 +549,13 @@
  */
 :root {
   /* 画布底与节点：原站画布不是纯黑，而是带一点暖灰的 #141414。 */
-  --canvas-bg: #141414;
+  --canvas-bg: #1a1a1a;
+  --font-canvas: -apple-system, BlinkMacSystemFont, "PingFang SC", Inter, "Noto Sans SC", "Microsoft YaHei", sans-serif;
   --canvas-node-bg: #191e26;
 
   /* 画布控件组（底左控件、浮坞、顶栏按钮的公共底色与描边）。 */
   --canvas-controls-bg: #262626;
+  --canvas-video-menu-bg: #1f1f1f;
   --canvas-controls-border: #363636;
   --canvas-controls-text: #ffffff;
   --canvas-controls-hover: #ffffff1a;
@@ -541,6 +583,7 @@
   --nt-text-tertiary: #ffffff66;
   --nt-icon-default: #ffffff;
   --nt-icon-secondary: #ffffff99;
+  --nt-icon-tertiary: #ffffff4d;
   --nt-text-brand: #13d5ff;
   --nt-icon-brand: #13d5ff;
   --nt-text-onbrand: #000000;
@@ -548,6 +591,11 @@
   /* 覆盖层 / 浮层底。 */
   --nt-bg-overlay: #ffffff0f;
   --nt-bg-float: #242424;
+  /* LibTV 深度动作捕捉面板：2026-11-08 登录态实测。 */
+  --canvas-depth-panel-bg: #1f1f1f;
+  --canvas-depth-preview-bg: #262626;
+  --canvas-depth-control-bg: #ffffff0d;
+  --canvas-depth-control-selected: #ffffffe5;
   --nt-bg-tooltip: #242424;
   --nt-bg-invert: #ffffff;
   --nt-modal-backdrop: #00000099;
@@ -597,7 +645,7 @@
   --minimap-node: #2b2b2b;
 
   /* 画布点阵：原站 --xy-background-pattern-dots-color-default 实测值。 */
-  --canvas-grid-dot: #555555;
+  --canvas-grid-dot: #474747;
 
   /*
    * 编辑层（生成节点的浮层面板）实测值，原站 liblib 画布 2026-10-22。
@@ -631,6 +679,9 @@
    * 媒体右上角动作按钮 24×24，底 black/40 + 背景模糊。
    */
   --canvas-node-media-bg: #171717;
+  --canvas-video-guide-border: rgb(255 255 255 / 8%);
+  --canvas-video-guide-foreground: #f7f7f7;
+  --canvas-video-guide-primary: #fff;
   --canvas-node-border: #363636;
   --canvas-node-border-selected: #a8a8a8;
   --canvas-brand-cyan: #09caf5;

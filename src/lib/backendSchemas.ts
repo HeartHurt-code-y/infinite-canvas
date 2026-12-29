@@ -70,6 +70,7 @@ export const providerConnectionSchema = v.looseObject({
   baseUrl: v.string(),
   apiKeyRef: v.string(),
   enabled: v.boolean(),
+  paused: v.optional(v.boolean(), false),
   createdAt: v.number(),
   updatedAt: v.number(),
 }) satisfies v.GenericSchema<ProviderConnection>;
@@ -93,6 +94,7 @@ export const providerModelBindingSchema = v.looseObject({
   enabledOperations: v.array(generationOperationSchema),
   remoteModelId: nullableStringSchema,
   enabled: v.boolean(),
+  paused: v.optional(v.boolean(), false),
   tokenGroup: nullableStringSchema,
   createdAt: v.number(),
   updatedAt: v.number(),
@@ -117,9 +119,8 @@ export const remoteModelOptionSchema = v.looseObject({
   modelDefinitionId: v.string(),
   displayName: v.string(),
   ownedBy: nullableStringSchema,
-  hasConfiguredBinding: v.boolean(),
-  configuredOperations: v.array(generationOperationSchema),
-  suggestedOperations: v.array(generationOperationSchema),
+  enabled: v.boolean(),
+  availableOperations: v.array(generationOperationSchema),
   operationSchema: jsonObjectSchema,
   tokenGroup: nullableStringSchema,
 }) satisfies v.GenericSchema<RemoteModelOption>;
@@ -452,11 +453,12 @@ const generationTaskSummarySchema = v.looseObject({
   /*
    * 新增字段一律 optional。
    *
-   * 开发环境下前端由 Vite 实时下发，后端二进制可能还是旧的：字段缺失会让
+   * 开发环境下前端实时更新，后端二进制可能还是旧的：字段缺失会让
    * `looseObject` 的必填键校验失败 → `invokeDesktop` 抛 BackendContractError
    * → 整页记录列表/历史面板都打不开。新增字段写成 optional，新旧后端都能用。
    */
   adapterIdSnapshot: v.optional(v.string()),
+  canCancelUpstream: v.optional(v.boolean()),
   remoteModelIdSnapshot: nullableStringSchema,
   remoteTaskId: nullableStringSchema,
   progress: nullableNumberSchema,
@@ -561,6 +563,7 @@ export const generationTaskProgressSchema = v.looseObject({
   ),
   textOutput: v.optional(v.nullable(textGenerationOutputRecordSchema)),
   finalError: v.unknown(),
+  submissionRejected: v.optional(v.boolean()),
 }) satisfies v.GenericSchema<GenerationTaskProgress>;
 
 export const canvasDocumentRecordSchema = v.looseObject({
@@ -760,6 +763,60 @@ export const videoFrameExtractionJobRecordSchema = v.looseObject({
   createdAt: v.number(),
   updatedAt: v.number(),
 }) satisfies v.GenericSchema<VideoFrameExtractionJobRecord>;
+
+export const agentCompletionNotificationSchema = v.picklist(["inApp", "system", "off"]);
+
+export const authorizedComputerAppSchema = v.looseObject({
+  id: v.string(),
+  name: v.string(),
+  target: v.string(),
+  authorizedAt: v.optional(v.string(), ""),
+});
+
+export const generalSettingsSchema = v.looseObject({
+  showInTray: v.boolean(),
+  launchAtLogin: v.boolean(),
+  keepAwake: v.boolean(),
+  autoDownloadUpdates: v.boolean(),
+  notifyGeneration: v.optional(v.boolean(), true),
+  notifyExport: v.optional(v.boolean(), true),
+  notifyDownload: v.optional(v.boolean(), true),
+  highPerformanceCanvas: v.optional(v.boolean(), true),
+  agentAutoGenerate: v.optional(v.boolean(), false),
+  agentCompletionNotification: v.optional(agentCompletionNotificationSchema, "inApp"),
+  computerUseEnabled: v.optional(v.boolean(), true),
+  computerAllowLocalFiles: v.optional(v.boolean(), true),
+  computerAllowShellCommand: v.optional(v.boolean(), true),
+  computerAllowOpenExternal: v.optional(v.boolean(), true),
+  computerConfirmBeforeRun: v.optional(v.boolean(), true),
+  computerAllowAnyApp: v.optional(v.boolean(), false),
+  computerBrowserEnabled: v.optional(v.boolean(), true),
+  computerBrowserAllowAllSites: v.optional(v.boolean(), false),
+  computerBrowserAllowedSites: v.optional(v.array(v.string()), []),
+  computerBrowserBlockedSites: v.optional(v.array(v.string()), []),
+  computerAuthorizedApps: v.optional(v.array(authorizedComputerAppSchema), []),
+  cacheLimitMb: v.number(),
+  cacheDirectory: v.optional(nullableStringSchema),
+});
+
+export const cacheStatusSchema = v.looseObject({
+  usedBytes: v.number(),
+  previewCacheBytes: v.number(),
+  thumbnailCacheBytes: v.number(),
+  fileCount: v.number(),
+  activeDirectory: v.string(),
+  defaultDirectory: v.string(),
+  customDirectory: v.optional(nullableStringSchema),
+  limitMb: v.number(),
+});
+
+export const diagnosticExportResultSchema = v.looseObject({
+  path: v.string(),
+  fileCount: v.number(),
+  totalBytes: v.number(),
+});
+
+export const mainWindowCloseActionSchema = v.picklist(["hidden", "quit", "close"]);
 
 export const stringSchema = v.string();
 export const numberSchema = v.number();

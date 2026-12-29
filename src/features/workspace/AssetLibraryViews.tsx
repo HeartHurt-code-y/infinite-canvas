@@ -1,6 +1,5 @@
 import { Icon } from "../../components/Icon";
 import { ErrorAlert } from "../../components/ErrorAlert";
-import { ErrorCopyButton } from "../../components/ErrorCopyButton";
 import { Check } from "lucide-react";
 import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
 import {
@@ -35,16 +34,16 @@ import {
   isUnresolvedLegacyAssetImport,
   measuredAspectRatio,
   stagingErrorFullText,
-  stagingErrorSummary,
+  stagingErrorPresentation,
   stagingImportReachedLibrary,
 } from "./workspaceModel";
-function startVideoPreview(video: HTMLVideoElement | null, fromStart = true) {
+export function startVideoPreview(video: HTMLVideoElement | null, fromStart = true) {
   if (video == null || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
   if (fromStart) video.currentTime = 0;
   void video.play().catch(() => undefined);
 }
 
-function resetVideoPreview(video: HTMLVideoElement | null, resetTo = 0) {
+export function resetVideoPreview(video: HTMLVideoElement | null, resetTo = 0) {
   if (video == null) return;
   video.pause();
   video.currentTime = resetTo;
@@ -81,14 +80,16 @@ function useAssetMediaBytes(
   return useMediaByteSource(identity?.assetId ?? "", kind, mediaUrl);
 }
 
-function AssetCardVideoVisual({
+export function AssetCardVideoVisual({
   asset,
   previewing,
   onPreviewUnavailable,
+  onDuration,
 }: {
   readonly asset: AssetItem;
   readonly previewing: boolean;
   readonly onPreviewUnavailable?: ((asset: AssetItem) => void) | undefined;
+  readonly onDuration?: ((seconds: number) => void) | undefined;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const wasPreviewingRef = useRef(false);
@@ -261,6 +262,7 @@ function AssetCardVideoVisual({
           }}
           onLoadedMetadata={(event) => {
             const video = event.currentTarget;
+            if (Number.isFinite(video.duration)) onDuration?.(video.duration);
             const ratio = measuredAspectRatio(video.videoWidth, video.videoHeight);
             if (ratio != null) setIntrinsicRatio(ratio);
             if (!useVideoCover) return;
@@ -280,7 +282,7 @@ function AssetCardVideoVisual({
 
 /** 素材库卡片的全屏源媒体浏览器：保留完整信息，不在窄卡片内截断。 */
 
-function AssetCard({
+export function AssetCard({
   asset,
   onPreview,
   onDropToCanvas,
@@ -289,6 +291,7 @@ function AssetCard({
   onTogglePick,
   referenceSelectable,
   onPreviewUnavailable,
+  onDuration,
 }: {
   readonly asset: AssetItem;
   readonly onPreview: () => void;
@@ -299,6 +302,7 @@ function AssetCard({
   readonly onTogglePick?: () => void;
   readonly referenceSelectable?: boolean | undefined;
   readonly onPreviewUnavailable?: ((asset: AssetItem) => void) | undefined;
+  readonly onDuration?: ((seconds: number) => void) | undefined;
 }) {
   const typeLabel = ASSET_KIND_LABELS[asset.kind];
   const awaitingCloudId = cloudAssetAwaitingId(asset);
@@ -458,6 +462,7 @@ function AssetCard({
             asset={asset}
             previewing={previewing}
             onPreviewUnavailable={onPreviewUnavailable}
+            onDuration={onDuration}
           />
         ) : (
           <span
@@ -656,16 +661,17 @@ export function AssetUploadRow({
   const hasFailed = status === "failed" || status === "interrupted";
   const timedOut = isTimedOutAssetImport(entry);
   const unresolvedLegacyImport = isUnresolvedLegacyAssetImport(entry);
-  const objectStorageValue = timedOut
-    ? "已完成"
-    : hasFailed
-      ? "失败"
-      : status === "preparing"
-        ? "准备中…"
-        : isObjectStoragePhase
-          ? `${STAGING_STATUS_LABELS[status]}${progressPercent != null ? ` ${progressPercent}%` : ""} · ${progressLabel}`
-          : "已完成";
+  const error = abandoned ? abandonedUploadError(entry.status) : entry.error;
+  const failure = hasFailed ? stagingErrorPresentation(error) : null;
   const showAssetImportPhase = entry.destination === "cloud";
+  const importFailed = showAssetImportPhase && (timedOut || failure?.importFailed === true);
+  const objectStorageValue = hasFailed
+    ? (importFailed ? "已完成" : "失败")
+    : status === "preparing"
+      ? "准备中…"
+      : isObjectStoragePhase
+        ? `${STAGING_STATUS_LABELS[status]}${progressPercent != null ? ` ${progressPercent}%` : ""} · ${progressLabel}`
+        : "已完成";
   const assetImportInProgress = status === "staged" || status === "importing";
   // 入库是否成功看素材身份而不是状态：后端给出素材身份后还会清理暂存对象
   // （active → cleaning → cleaned），清理没走完的记录同样是成功。
@@ -687,7 +693,11 @@ export function AssetUploadRow({
   const assetImportValue = hasFailed
     ? timedOut
       ? "上传超时"
-      : "失败"
+      : !importFailed
+        ? "未开始"
+        : failure?.reviewRejected
+          ? "审核未通过"
+          : "失败"
     : unresolvedLegacyImport
       ? "未返回素材 ID"
       : awaitingPlaceholderIdentity && !assetImportInProgress
@@ -707,13 +717,8 @@ export function AssetUploadRow({
     ? "上传超时，已清理"
     : unresolvedLegacyImport
       ? "平台只返回了审核任务号，本机上传记录已结束；请检查云端素材库。"
-      : hasFailed
-        ? stagingErrorSummary(abandoned ? abandonedUploadError(entry.status) : entry.error)
-        : null;
-  const errorDetail =
-    hasFailed && !timedOut
-      ? stagingErrorFullText(abandoned ? abandonedUploadError(entry.status) : entry.error)
-      : null;
+      : failure?.summary ?? null;
+  const errorDetail = hasFailed && !timedOut ? stagingErrorFullText(error) : null;
   const [errorExpanded, setErrorExpanded] = useState(false);
   // 完整原始错误过长才提供折叠/展开；摘要本身也可能被 -webkit-line-clamp 收成两行。
   const showErrorToggle = errorDetail != null && errorDetail.length > 80;
@@ -759,6 +764,9 @@ export function AssetUploadRow({
             {entry.adjustment}
           </span>
         ) : null}
+        {errorSummary != null ? (
+          <ErrorAlert error={error} summaryText={errorSummary} detailsText={errorDetail ?? undefined} variant="inline" />
+        ) : null}
         {errorExpanded && errorDetail != null ? (
           <span className="asset-upload__error-detail-wrapper">
             {/*
@@ -771,10 +779,7 @@ export function AssetUploadRow({
             <span className="asset-upload__error asset-upload__error-detail" role="status">
               {errorDetail}
             </span>
-            <ErrorCopyButton text={errorDetail} />
           </span>
-        ) : errorSummary != null ? (
-          <ErrorAlert error={errorSummary} variant="inline" />
         ) : null}
         {showErrorToggle ? (
           <button

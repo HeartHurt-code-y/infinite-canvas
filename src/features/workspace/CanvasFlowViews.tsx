@@ -1,7 +1,6 @@
 import { Handle, Position, getBezierPath, useStore, type EdgeProps, type NodeProps } from "@xyflow/react";
-import { memo, useCallback, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { CanvasFlowEdge, CanvasFlowNode } from "./workspaceModel";
-import { LibTVMediaIcon } from "./LibTVMediaIcon";
 import "./CanvasNodeCard.css";
 
 const CANVAS_NODE_INTERACTIVE_SELECTOR = [
@@ -34,10 +33,49 @@ function protectCanvasControlFromDrag(target: EventTarget | null, boundary: HTML
   if (control != null && boundary.contains(control)) control.classList.add("nodrag");
 }
 
+/** Keep zoom compensation inside React Flow; panning never rerenders the workspace. */
+export function CanvasFlowViewportScale() {
+  const zoom = useStore((state) => state.transform[2]);
+  const root = useStore((state) => state.domNode);
+  useLayoutEffect(() => {
+    root?.style.setProperty("--canvas-zoom", String(zoom));
+  }, [root, zoom]);
+  return null;
+}
+
 function CanvasHandleKnob() {
+  const visual = useRef<HTMLSpanElement>(null);
+  const zoom = useStore((state) => state.transform[2]);
+  const reset = () => {
+    if (!visual.current) return;
+    visual.current.style.transition = "transform 400ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 80ms ease";
+    visual.current.style.removeProperty("transform");
+  };
   return (
-    <span className="canvas-flow-handle__knob" aria-hidden="true">
-      <span className="canvas-flow-handle__circle"><LibTVMediaIcon name="plus-s" size={14} /></span>
+    <span className="canvas-flow-handle__knob" aria-hidden="true"
+      onPointerMove={(event) => {
+        if (event.pointerType === "touch" || event.buttons !== 0 || !visual.current) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        const diameter = Math.min(24, Math.max(16, 16 + 8 * (zoom - 0.25) / 0.75));
+        const scale = diameter / (24 * zoom);
+        const x = (event.clientX - rect.left - rect.width / 2) / zoom;
+        const y = (event.clientY - rect.top - rect.height / 2) / zoom;
+        const distance = Math.hypot(x, y);
+        const radius = (80 * diameter / 24 - diameter) / (2 * zoom);
+        const factor = distance > radius ? radius / distance : 1;
+        visual.current.style.transition = "transform 80ms ease-out";
+        visual.current.style.transform = `translate(${x * factor}px, ${y * factor}px) scale(${1.1 * scale})`;
+      }}
+      onPointerLeave={reset}
+      onPointerCancel={reset}
+    >
+      <span ref={visual} className="canvas-flow-handle__visual">
+        <span className="canvas-flow-handle__circle">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <path d="M8 3.25v9.5M3.25 8h9.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+        </span>
+      </span>
     </span>
   );
 }
@@ -48,13 +86,24 @@ function CanvasHandleKnob() {
  * 选中高亮由 React Flow 加在包装层的 `selected` 类驱动，不经过 data。
  */
 export const CanvasFlowNodeView = memo(function CanvasFlowNodeView({
+  id,
   data,
   selected,
   isConnectable,
 }: NodeProps<CanvasFlowNode>) {
+  const connectedSelected = useStore(useCallback((state) => {
+    const connections = state.connectionLookup.get(id);
+    if (!connections) return false;
+    for (const connection of connections.values()) {
+      const other = connection.source === id ? connection.target : connection.source;
+      if (state.nodeLookup.get(other)?.selected) return true;
+    }
+    return false;
+  }, [id]));
   return (
     <div
       className="canvas-flow-node"
+      data-connected-selected={connectedSelected || undefined}
       onMouseDownCapture={(event) =>
         protectCanvasControlFromDrag(event.target, event.currentTarget)
       }

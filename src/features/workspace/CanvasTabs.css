@@ -1,202 +1,70 @@
-.canvas-tabs {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: var(--space-xs);
-  min-width: 0;
-  padding: 0;
-  background: var(--color-chrome);
-  color: var(--color-chrome-ink);
+.canvas-tabs { display: flex; flex: 0 1 auto; align-items: center; gap: 4px; min-width: 0; height: 100%; color: #fff; }
+.canvas-tabs__project-name {
+  flex: none; field-sizing: content; min-width: 40px; max-width: min(32vw, 240px); padding: 4px 8px;
+  border: 0; border-radius: 4px; background: transparent; color: #fff9; font-size: 13px; line-height: 20.15px;
 }
-
-.canvas-tabs__list {
-  display: flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: var(--space-2xs);
-  min-width: 0;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  padding: var(--space-2xs);
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-chrome-rule-2) var(--color-transparent);
-}
-
-.canvas-tabs__item {
-  position: relative;
-  display: flex;
-  flex: 0 0 auto;
-  min-width: 7rem;
-  max-width: 14rem;
-  border: var(--rule-thin) solid var(--color-transparent);
-  border-radius: var(--radius-control);
-  background: var(--color-chrome-2);
-}
-
-.canvas-tabs__item--active {
-  border-color: var(--color-chrome-rule-2);
-  background: var(--color-chrome-3);
-  box-shadow: inset 0 calc(-1 * var(--rule-active)) 0 var(--color-accent);
-}
-
-.canvas-tabs__tab,
-.canvas-tabs__create {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--size-control);
-  padding: var(--space-xs) var(--space-sm);
-  border: 0;
-  border-radius: var(--radius-control);
-  background: var(--color-transparent);
-  color: var(--color-chrome-muted);
-  font-size: var(--text-sm);
-}
-
+.canvas-tabs__project-name:is(:hover, :focus) { background: #ffffff0c; color: #fff; }
+.canvas-tabs__project-divider { flex: none; width: 1px; height: 12px; margin: 0 2px; background: #ffffff1f; }
+.canvas-tabs__list { display: flex; align-items: center; min-width: 0; gap: 4px; overflow: auto hidden; scrollbar-width: none; }
+.canvas-tabs__item { position: relative; flex: 0 0 min(140px, 24vw); width: 140px; min-width: 0; height: 28px; border-radius: 8px; }
+.canvas-tabs__item:is(.is-active, :hover, :focus-within) { background: #ffffff17; }
 .canvas-tabs__tab {
-  flex: 1 1 auto;
-  min-width: 0;
+  display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; height: 28px;
+  padding: 0 24px 0 6px; background: transparent; border: 0; border-radius: 8px;
+  color: #fff9; text-align: left; font-size: 13px; line-height: 20px; font-weight: 400;
 }
-
-/* 画布切换（原站顶栏的「画布 1 ⌄」）：下拉里放画布列表 + 重命名 / 删除。 */
-.canvas-tabs__switcher {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--size-control-small);
-  min-width: var(--size-control-small);
-  height: var(--size-control-small);
-  padding: 0;
-  color: var(--color-chrome-muted);
-  background: var(--color-transparent);
-  border: 0;
-  border-radius: var(--radius-control);
+.canvas-tabs__tab[aria-selected="true"] { color: #fff; }
+.canvas-tabs__item .canvas-tabs__tab-more {
+  position: absolute; top: 2px; right: 2px; width: 24px; height: 24px; opacity: 0; pointer-events: none;
 }
-
+.canvas-tabs__item:is(:hover, :focus-within) .canvas-tabs__tab-more,
+.canvas-tabs__tab-more[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
+.canvas-tabs__top-action, .canvas-tabs__tab-more {
+  display: grid; flex: none; width: 28px; height: 28px; place-items: center;
+  padding: 0; border: 0; border-radius: 8px; background: transparent; color: #fff9;
+}
+.canvas-tabs__top-action:is(:hover, [aria-expanded="true"]), .canvas-tabs__tab-more:hover { background: #ffffff14; color: #fff; }
+.canvas-tabs__name, .canvas-tabs__switcher-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-tabs__name-input { position: absolute; inset: 0; width: 100%; min-width: 0; height: 28px; padding: 0 8px;
+  border: 1px solid var(--canvas-controls-border); border-radius: 8px; background: var(--panel-background); color: inherit; font-size: 13px; }
 .canvas-tabs__switcher-menu {
-  position: fixed;
-  z-index: var(--z-modal);
-  display: flex;
-  min-width: 12.5rem;
-  max-height: 20rem;
-  flex-direction: column;
-  gap: 2px;
-  padding: var(--space-3xs);
-  overflow: auto;
-  color: var(--color-text);
-  background: var(--nt-bg-float);
-  border: var(--rule-thin) solid var(--canvas-controls-border);
-  border-radius: var(--radius-ll-float);
-  box-shadow: var(--shadow-ll-menu);
+  position: fixed; z-index: var(--z-modal); display: flex; flex-direction: column; gap: 8px;
+  width: 214px; max-height: min(320px, calc(100dvh - 16px)); padding: 8px 0;
+  color: var(--canvas-controls-text); background: var(--canvas-controls-bg);
+  border: 0.5px solid var(--canvas-controls-border); border-radius: 12px;
+  box-shadow: var(--shadow-ll-menu); backdrop-filter: blur(16px);
 }
-
-.canvas-tabs__switcher-row {
-  display: flex;
-  align-items: center;
-  gap: 2px;
+.canvas-tabs__menu-heading { display: flex; flex: none; align-items: center; justify-content: space-between; height: 28px;
+  padding: 0 8px 0 16px; color: var(--nt-text-secondary); font-size: 13px; font-weight: 500; }
+.canvas-tabs__menu-actions, .canvas-tabs__batch-actions { display: flex; align-items: center; gap: 4px; }
+.canvas-tabs__menu-action-text { min-height: 24px; padding: 0 7px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--nt-text-secondary); font: inherit; white-space: nowrap; }
+.canvas-tabs__menu-action-text:hover:not(:disabled) { background: var(--canvas-controls-hover); color: var(--canvas-controls-text); }
+.canvas-tabs__batch-actions { flex: none; justify-content: space-between; padding: 6px 8px 0 16px;
+  border-top: 1px solid var(--canvas-controls-border); color: var(--nt-text-secondary); font-size: 12px; }
+.canvas-tabs__batch-trash:not(:disabled), .canvas-tabs__batch-trash:hover:not(:disabled) { color: var(--color-error); }
+.canvas-tabs__batch-trash:disabled { opacity: .5; }
+.canvas-tabs__batch-current { position: absolute; inset-inline-end: 6px; color: var(--nt-text-secondary);
+  font-size: 11px; pointer-events: none; }
+.canvas-tabs__switcher-item[role="menuitemcheckbox"] { gap: 8px; }
+.canvas-tabs__switcher-item[role="menuitemcheckbox"] svg { flex: none; }
+.canvas-tabs__menu-list { display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 0 8px; overflow: auto; }
+.canvas-tabs__switcher-row { position: relative; display: flex; flex: none; align-items: center; height: 28px; border-radius: 8px; }
+.canvas-tabs__switcher-row:hover { background: var(--canvas-controls-hover); }
+.canvas-tabs__switcher-item { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; height: 28px; padding: 0 32px 0 8px;
+  color: var(--nt-text-secondary); background: transparent; border: 0; text-align: left; font-size: 14px; }
+.canvas-tabs__switcher-item[aria-checked="true"] { color: var(--canvas-controls-text); }
+.canvas-tabs__switcher-action { display: inline-grid; flex: none; width: 24px; height: 24px; padding: 0; place-items: center;
+  color: var(--canvas-controls-text); background: transparent; border: 0; border-radius: 8px; }
+.canvas-tabs__switcher-action:hover { background: var(--canvas-controls-hover); }
+.canvas-tabs__current { position: absolute; right: 7px; pointer-events: none; }
+.canvas-tabs__more { position: absolute; right: 2px; opacity: 0; }
+.canvas-tabs__switcher-row:is(:hover, :focus-within) .canvas-tabs__more { opacity: 1; }
+.canvas-tabs__switcher-row:is(:hover, :focus-within) .canvas-tabs__current { opacity: 0; }
+.canvas-tabs__studio { display: flex; flex: none; align-items: center; gap: 8px; height: 28px; margin: 0 8px; padding: 0 8px;
+  border: 0; border-radius: 8px; color: var(--nt-text-secondary); background: transparent; text-align: left; font-size: 13px; }
+.canvas-tabs__studio:hover { color: var(--canvas-controls-text); background: var(--canvas-controls-hover); }
+.canvas-tabs button:focus-visible, .canvas-tabs__switcher-menu button:focus-visible, .canvas-tabs__name-input:focus-visible {
+  outline: 1px solid var(--nt-icon-secondary); outline-offset: -1px;
 }
-
-.canvas-tabs__switcher-item {
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-  align-items: center;
-  height: var(--size-control-small);
-  padding: 0 var(--space-xs);
-  color: var(--color-text);
-  font-size: var(--text-sm);
-  text-align: start;
-  background: var(--color-transparent);
-  border: 0;
-  border-radius: var(--radius-control);
-}
-
-.canvas-tabs__switcher-item.is-current {
-  color: var(--nt-text-brand);
-}
-
-.canvas-tabs__switcher-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.canvas-tabs__switcher-action {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  width: var(--size-control-small);
-  min-width: var(--size-control-small);
-  height: var(--size-control-small);
-  padding: 0;
-  color: var(--color-chrome-muted);
-  background: var(--color-transparent);
-  border: 0;
-  border-radius: var(--radius-control);
-}
-
-.canvas-tabs__name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.canvas-tabs__tab[aria-selected="true"] {
-  color: var(--color-chrome-ink);
-  font-weight: 600;
-}
-
-.canvas-tabs__create {
-  flex: 0 0 auto;
-  gap: var(--space-xs);
-  border: var(--rule-thin) solid var(--color-chrome-rule-2);
-  color: var(--color-chrome-ink);
-}
-
-.canvas-tabs__name-input {
-  position: absolute;
-  inset: var(--space-2xs);
-  width: calc(100% - var(--space-xs));
-  min-width: 0;
-  padding: var(--space-2xs) var(--space-xs);
-  border: var(--rule-thin) solid var(--color-chrome-rule-2);
-  border-radius: var(--radius-control);
-  background: var(--color-chrome-field);
-  color: var(--color-chrome-ink);
-  font-size: var(--text-sm);
-}
-
-.canvas-tabs button:focus-visible,
-.canvas-tabs__name-input:focus-visible {
-  outline: var(--rule-active) solid var(--color-focus);
-  outline-offset: var(--rule-active);
-}
-
-@media (hover: hover) {
-  .canvas-tabs__tab:hover:not([aria-disabled="true"]),
-  .canvas-tabs__switcher:hover:not(:disabled),
-  .canvas-tabs__switcher-item:hover:not(:disabled),
-  .canvas-tabs__switcher-action:hover:not(:disabled),
-  .canvas-tabs__create:hover:not(:disabled) {
-    background: var(--color-chrome-3);
-    color: var(--color-chrome-ink);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .canvas-tabs button {
-    transition: none;
-  }
-}
-
-@media (max-width: 40rem) {
-  .canvas-tabs__create {
-    width: var(--size-control);
-    padding: 0;
-  }
-
-  .canvas-tabs__create > span {
-    display: none;
-  }
-}
+@media (hover: none) { .canvas-tabs__more { opacity: 1; } .canvas-tabs__current { display: none; } }

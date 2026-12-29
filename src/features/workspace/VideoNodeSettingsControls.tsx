@@ -1,14 +1,18 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
+  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { Icon } from "../../components/Icon";
 import { LibTVMediaIcon, mediaAspectRatioIcon } from "./LibTVMediaIcon";
+import { CanvasModelManagementContext } from "./canvasModelManagement";
 
 type SettingsSection = "model" | "parameters";
 
@@ -33,6 +37,7 @@ const POPUP_GAP = 8;
 export function VideoNodeSettingsControls({
   kind = "video",
   modelLabel,
+  modelProviderId,
   parameterLabel,
   parameterAccessory,
   active,
@@ -42,6 +47,7 @@ export function VideoNodeSettingsControls({
 }: {
   readonly kind?: "image" | "video";
   readonly modelLabel: string;
+  readonly modelProviderId: string;
   readonly parameterLabel: string;
   readonly parameterAccessory?: ReactNode;
   readonly active: boolean;
@@ -58,6 +64,7 @@ export function VideoNodeSettingsControls({
   const [section, setSection] = useState<SettingsSection | null>(null);
   const [host, setHost] = useState<HTMLElement | null>(null);
   const labelPrefix = kind === "image" ? "图片" : "视频";
+  const manageModels = useContext(CanvasModelManagementContext);
 
   // 浮层挂在编辑层本体上：它不在滚动容器里，因此不会被编辑层的 overflow 裁掉。
   useLayoutEffect(() => {
@@ -76,9 +83,11 @@ export function VideoNodeSettingsControls({
       const stageBox = stage?.getBoundingClientRect();
       // 窄视口里浮层不能超出画布视口（视口 overflow: hidden 会把超出部分裁掉）。
       const stageWidth = stageBox ? stageBox.width : Number.POSITIVE_INFINITY;
+      const imagePanel = kind === "image";
+      const preferredWidth = imagePanel ? layer === modelLayerRef.current ? 435 : 342 : POPUP_WIDTH;
       const width = Math.min(
-        Math.max(triggerBox.width, kind === "video" && layer.dataset["videoSettingsPanel"] === "parameters" ? 340 : POPUP_WIDTH),
-        Math.max(220, stageWidth - 16),
+        Math.max(triggerBox.width, preferredWidth),
+        Math.max(imagePanel ? 0 : 220, stageWidth - 16),
       );
       // 上方可用高度：浮层不能高到超出画布视口上沿。
       const room = stageBox ? triggerBox.top - stageBox.top : triggerBox.top;
@@ -88,9 +97,14 @@ export function VideoNodeSettingsControls({
         : Number.POSITIVE_INFINITY;
       const left = Math.min(Math.max(triggerBox.left - hostBox.left, minLeft), maxLeft);
       layer.style.left = `${left}px`;
-      layer.style.bottom = `${hostBox.bottom - triggerBox.top + POPUP_GAP}px`;
       layer.style.width = `${width}px`;
-      layer.style.maxHeight = `${Math.max(80, room - POPUP_GAP - 8)}px`;
+      const gap = imagePanel ? layer === modelLayerRef.current ? 0 : 4 : POPUP_GAP;
+      const below = (stageBox?.bottom ?? window.innerHeight) - triggerBox.bottom;
+      const modelHeight = imagePanel && layer === modelLayerRef.current ? 410 : Number.POSITIVE_INFINITY;
+      const above = !imagePanel || room >= Math.min(modelHeight, layer.scrollHeight) + gap + 8 || room >= below;
+      layer.style.top = above ? "auto" : `${triggerBox.bottom - hostBox.top + gap}px`;
+      layer.style.bottom = above ? `${hostBox.bottom - triggerBox.top + gap}px` : "auto";
+      layer.style.maxHeight = `${Math.min(modelHeight, Math.max(imagePanel ? 0 : 80, (above ? room : below) - gap - 8))}px`;
     },
     [host, kind],
   );
@@ -101,15 +115,31 @@ export function VideoNodeSettingsControls({
     const trigger = section === "model" ? modelTriggerRef.current : parameterTriggerRef.current;
     const reposition = () => place(layer, trigger);
     reposition();
-    const observer = new ResizeObserver(reposition);
+    if (kind === "image" && layer) {
+      const selected = layer.querySelector<HTMLButtonElement>("[data-image-model-option][aria-pressed='true']");
+      if (selected) {
+        layer.scrollTop = selected.offsetTop - (layer.clientHeight - selected.offsetHeight) / 2;
+      }
+      (selected ?? layer.querySelector<HTMLButtonElement>("[data-image-model-option]") ?? layer).focus({ preventScroll: true });
+    }
+    let frame = 0;
+    const schedulePosition = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => { frame = 0; reposition(); });
+    };
+    const observer = new ResizeObserver(kind === "image" ? schedulePosition : reposition);
+    const moveObserver = kind === "image" ? new MutationObserver(schedulePosition) : null;
     if (layer) observer.observe(layer);
     observer.observe(host);
+    moveObserver?.observe(host, { attributes: true, attributeFilter: ["style"] });
     window.addEventListener("resize", reposition);
     return () => {
       observer.disconnect();
+      moveObserver?.disconnect();
+      cancelAnimationFrame(frame);
       window.removeEventListener("resize", reposition);
     };
-  }, [host, section, place]);
+  }, [host, section, place, kind]);
 
   const close = useCallback((key: SettingsSection) => {
     setSection(null);
@@ -121,7 +151,8 @@ export function VideoNodeSettingsControls({
     if (!active || section == null) return;
     const dismiss = (event: PointerEvent | FocusEvent) => {
       if (!(event.target instanceof Node)) return;
-      if (rootRef.current?.contains(event.target)) return;
+      // The mode selector is a sibling popup; activating it dismisses the model/parameter panel.
+      if (modelTriggerRef.current?.contains(event.target) || parameterTriggerRef.current?.contains(event.target)) return;
       const layer = section === "model" ? modelLayerRef.current : parameterLayerRef.current;
       if (layer?.contains(event.target)) return;
       // 画布节点里的下拉菜单挂在 body 上（portal），点菜单不等于点面板外部：
@@ -149,6 +180,16 @@ export function VideoNodeSettingsControls({
     setSection((current) => (current === key ? null : key));
   };
 
+  const closeOnEscape = (event: KeyboardEvent<HTMLElement>, key: SettingsSection) => {
+    if (
+      !active || section !== key || event.key !== "Escape" || event.defaultPrevented ||
+      event.nativeEvent.isComposing || event.keyCode === 229
+    ) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close(key);
+  };
+
   const trigger = (
     key: SettingsSection,
     label: string,
@@ -171,6 +212,7 @@ export function VideoNodeSettingsControls({
           data-video-settings-trigger={key}
           data-tooltip={label}
           onClick={() => openSection(key)}
+          onKeyDown={(event) => closeOnEscape(event, key)}
         >
           {icon}
           <span id={`${id}-${key}-summary`}>{label}</span>
@@ -192,31 +234,33 @@ export function VideoNodeSettingsControls({
                 ref={layerRef}
                 hidden={!active || section !== key}
                 onClick={(event) => {
-                  if (key === "model" && event.target instanceof Element && event.target.closest("[data-video-model-option]")) close(key);
+                  if (key === "model" && event.target instanceof Element &&
+                    event.target.closest("[data-video-model-option], [data-image-model-option]")) close(key);
                 }}
                 onKeyDown={(event) => {
-                  if (
-                    event.key !== "Escape" ||
-                    event.defaultPrevented ||
-                    event.nativeEvent.isComposing
-                  )
-                    return;
+                  closeOnEscape(event, key);
+                  if (kind !== "image" || key !== "model" || event.defaultPrevented || event.nativeEvent.isComposing ||
+                    event.keyCode === 229 || !["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+                  const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-image-model-option]"));
+                  const current = rows.indexOf(document.activeElement as HTMLButtonElement);
+                  const index = event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1 :
+                    Math.max(0, Math.min(rows.length - 1, current + (event.key === "ArrowUp" ? -1 : 1)));
                   event.preventDefault();
                   event.stopPropagation();
-                  close(key);
+                  rows[index]?.focus();
                 }}
               >
-                {kind !== "video" ? <div className="video-settings-panel__heading">
-                  <strong>{panel.title}</strong>
-                  <button
-                    type="button"
-                    aria-label={`收起${panel.title}`}
-                    onClick={() => close(key)}
-                  >
-                    <LibTVMediaIcon name="close" size={16} />
-                  </button>
-                </div> : null}
                 <div className="canvas-gen-node__settings">{panel.content}</div>
+                {key === "model" && manageModels ? (
+                  <button type="button" className="video-settings-panel__manage" aria-haspopup="dialog"
+                    onClick={() => {
+                      close("model");
+                      manageModels(modelProviderId, modelTriggerRef.current);
+                    }}>
+                    <Icon name="gear-six" aria-hidden="true" size="sm" />
+                    管理模型
+                  </button>
+                ) : null}
               </div>,
               host,
             )}

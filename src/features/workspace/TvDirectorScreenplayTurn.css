@@ -1,0 +1,105 @@
+.tv-screenplay__turn {
+  display: grid;
+  gap: 12px;
+  margin: 0 4px 20px;
+  color: #f7f7f7;
+  font-size: 14px;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+}
+
+.tv-screenplay__message {
+  display: grid;
+  justify-self: end;
+  gap: 4px;
+  max-width: 90%;
+  padding: 10px 12px;
+  border-radius: 16px 16px 4px 16px;
+  background: #303030;
+  white-space: pre-wrap;
+}
+
+.tv-screenplay__message-mode, .tv-screenplay__message small { color: #c5c5c5; font-size: 12px; line-height: 18px; }
+.tv-screenplay__message p, .tv-screenplay__prose > :first-child, .tv-screenplay__progress { margin: 0; }
+.tv-screenplay__prose > :last-child { margin-bottom: 0; }
+.tv-screenplay__prose ol, .tv-screenplay__prose ul { padding-inline-start: 20px; }
+.tv-screenplay__prose code { white-space: pre-wrap; }
+.tv-screenplay__prose img { max-width: 100%; }
+.tv-screenplay__prose table { display: block; max-width: 100%; overflow: auto; border-collapse: collapse; }
+.tv-screenplay__prose :is(th, td) { padding: 4px 8px; border: 1px solid #ffffff1a; }
+
+.tv-screenplay__progress, .tv-screenplay__saved > span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #a3a3a3;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.tv-screenplay__turn button { font: inherit; color: inherit; cursor: pointer; }
+.tv-screenplay__turn button:disabled { cursor: default; opacity: .45; }
+.tv-screenplay__progress button { margin-inline-start: auto; padding: 0; border: 0; color: #adadad; background: transparent; }
+.tv-screenplay__progress i { width: 12px; height: 12px; border: 1px solid #ffffff38; border-top-color: #eee; border-radius: 50%; animation: tv-screenplay-spin .8s linear infinite; }
+@keyframes tv-screenplay-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .tv-screenplay__progress i { animation: none; } }
+
+.tv-screenplay__saved { display: grid; gap: 8px; margin-block: 2px; }
+.tv-screenplay__saved button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 68px;
+  padding: 12px 12px 16px;
+  border: .5px solid #ffffff14;
+  border-radius: 16px;
+  background: transparent;
+  text-align: left;
+}
+.tv-screenplay__saved button:hover:enabled { border-color: #ffffff33; }
+.tv-screenplay__saved svg { flex: none; color: #aaa; }
+.tv-screenplay__saved button > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.tv-screenplay__questions {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: .5px solid #ffffff1a;
+  border-radius: 16px;
+  background: #262626;
+}
+.tv-screenplay__questions :is(header, footer) { display: flex; align-items: center; gap: 7px; }
+.tv-screenplay__questions header { color: #b9b9b9; font-size: 12px; }
+.tv-screenplay__questions header small { margin-inline-start: auto; }
+.tv-screenplay__questions footer { justify-content: flex-end; }
+.tv-screenplay__questions h3 { margin: 0; font-size: 14px; font-weight: 600; }
+
+.tv-screenplay__answers { display: grid; gap: 6px; }
+.tv-screenplay__answers button,
+.tv-screenplay__answers input,
+.tv-screenplay__questions footer button,
+.tv-screenplay__quiet {
+  min-width: 0;
+  padding: 6px 10px;
+  border: .5px solid #ffffff14;
+  border-radius: 10px;
+  background: #ffffff09;
+  color: inherit;
+  text-align: start;
+}
+.tv-screenplay__answers button { display: grid; gap: 2px; }
+.tv-screenplay__answers button > span { color: #b9b9b9; font-size: 12px; line-height: 18px; }
+.tv-screenplay__answers button:is(:hover, [aria-pressed="true"]),
+.tv-screenplay__questions footer button:hover:enabled,
+.tv-screenplay__quiet:hover:enabled { background: #ffffff1a; }
+.tv-screenplay__questions footer button { display: grid; min-width: 32px; min-height: 32px; place-items: center; padding-block: 0; }
+.tv-screenplay__questions footer .tv-screenplay__primary { background: #f7f7f7; color: #212121; }
+.tv-screenplay__questions footer .tv-screenplay__primary:hover:enabled { background: #e2e2e2; }
+.tv-screenplay__quiet { justify-self: start; }
+.tv-screenplay__asked { color: #a3a3a3; font-size: 13px; }
+.tv-screenplay__asked p { margin: 4px 0; white-space: pre-wrap; }
+.tv-screenplay__asked summary { cursor: pointer; }
+.tv-screenplay__copy { display: grid; width: 28px; height: 28px; place-items: center; padding: 0; border: 0; border-radius: 8px; background: transparent; }
+.tv-screenplay__copy svg { color: #909090; }
+.tv-screenplay__copy:hover { background: #ffffff14; }

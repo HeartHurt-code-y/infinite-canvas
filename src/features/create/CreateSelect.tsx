@@ -18,7 +18,7 @@ export interface CreateSelectOption {
   /**
    * 次要说明行。
    *
-   * 即梦的模型下拉每一项都是「名称 + 卖点」两行（实测：封面图 + 模式角标 +
+   * 原站的模型下拉每一项都是「名称 + 卖点」两行（实测：封面图 + 模式角标 +
    * 名称 + 一句能力描述）。这里保留同样的信息层级：名称决定「选哪个」，
    * 说明行决定「为什么选它」。
    *
@@ -29,7 +29,7 @@ export interface CreateSelectOption {
   /**
    * 选项的 tooltip 文本。
    *
-   * 即梦对「本地区不可用」的选项就是挂 tooltip（源码
+   * 原站对「本地区不可用」的选项就是挂 tooltip（源码
    * `extra.tooltipProps.content`，zh-Hans 实际值「此功能在您所在的地区不可用」）。
    * 本项目用它放放不下的那句具体原因。
    */
@@ -37,16 +37,16 @@ export interface CreateSelectOption {
   /**
    * 名称右侧的小角标。
    *
-   * 即梦在技能下拉里给官方技能挂了一枚「官方」角标（实测 26×16、圆角 4、
+   * 原站在技能下拉里给官方技能挂了一枚「官方」角标（实测 26×16、圆角 4、
    * 底 `rgba(255,255,255,.08)`、字 9/12 字重 500）。本项目用它标注
    * 「后端暂未接入」的创作类型——角标在**同一行**里，不额外占高度，
-   * 所以选项行高仍是即梦那套 36px。
+   * 所以选项行高仍是原站那套 36px。
    */
   readonly badge?: string;
   /**
    * 选项左侧的图标。
    *
-   * 即梦的「创作类型」下拉每一项都带一枚 16×16 的图标（Agent 模式是双斜杠、
+   * 原站的「创作类型」下拉每一项都带一枚 16×16 的图标（Agent 模式是双斜杠、
    * 图片生成是图片、视频生成是镜头……），实测类名 `select-option-icon-*`。
    */
   readonly icon?: ReactNode;
@@ -61,10 +61,11 @@ export interface CreateSelectProps {
   readonly primary?: boolean;
   readonly icon?: ReactNode;
   readonly className?: string;
+  readonly popoverClassName?: string;
   /**
    * 浮层顶部的小标题。
    *
-   * 即梦的下拉分两种：带标题的（创作类型 → 标题「创作类型」）与不带标题的
+   * 原站的下拉分两种：带标题的（创作类型 → 标题「创作类型」）与不带标题的
    * （模型、参数）。实测标题为 12/12、色 rgba(255,255,255,.35)、
    * 内边距 12px 12px 8px。
    *
@@ -72,12 +73,13 @@ export interface CreateSelectProps {
    * 并排放在工具条上，不加标题分不清谁是谁，所以两枚都带标题。
    */
   readonly title?: string;
-  /** 选中项右侧打勾。实测即梦的创作类型下拉有，模型下拉没有。 */
+  /** 选中项右侧打勾。实测原站的创作类型下拉有，模型下拉没有。 */
   readonly showCheck?: boolean;
-  /** 浮层最小宽度；默认 200（实测即梦创作类型浮层就是 200）。 */
+  /** 浮层最小宽度；默认 200（实测原站创作类型浮层就是 200）。 */
   readonly popoverWidth?: number;
+  readonly preferAbove?: boolean;
   /**
-   * 宽版浮层（即梦的**模型**下拉）。
+   * 宽版浮层（原站的**模型**下拉）。
    *
    * 源码口径（chunk `content-generator-feature-loader-7`）：
    *   `.trigger-wc2vGe.lv-trigger .lv-select-popup{ border-radius:16px }`
@@ -85,7 +87,7 @@ export interface CreateSelectProps {
    * 且模型下拉的触发器宽 440px → 浮层也是 440。
    * 创作类型下拉保持 200 / 圆角 12。
    *
-   * 宽度仍由调用方给 `popoverWidth`：即梦那 440 是「一屏塞下所有模型」的宽度，
+   * 宽度仍由调用方给 `popoverWidth`：原站那 440 是「一屏塞下所有模型」的宽度，
    * 本项目的模型下拉只列当前平台下的模型（见 `CreateModelSelect`），320 就够，
    * 浮层不用空着一大片。
    */
@@ -123,9 +125,11 @@ export function CreateSelect({
   primary = false,
   icon,
   className,
+  popoverClassName,
   title,
   showCheck = false,
   popoverWidth = 200,
+  preferAbove = true,
   wide = false,
   fallbackLabel = "默认模型",
 }: CreateSelectProps) {
@@ -137,7 +141,7 @@ export function CreateSelect({
    * 选中项。
    *
    * 找不到匹配项时**不能**回落到第一项：下拉项的 id 体系与选中态不是同一套时
-   * （创作类型就是这种情况：即梦的 option value 与本项目的 mode id 只重合一半），
+   * （创作类型就是这种情况：原站的 option value 与本项目的 mode id 只重合一半），
    * 回落会把「音频生成」显示成「Agent 模式」——图标是音频波形、文案却是另一个
    * 类型，语义完全错位，而且用户一点就误切到 Agent 浮坞。
    *
@@ -177,6 +181,7 @@ export function CreateSelect({
     anchorRef: triggerRef,
     minWidth: popoverWidth,
     maxHeight: 320,
+    preferAbove,
   });
   useDismissOnOutside(open, listRef, triggerRef, () => setOpen(false), layerId);
 
@@ -300,7 +305,7 @@ export function CreateSelect({
           {hasOptions ? (selected?.label ?? fallbackText ?? "") : emptyText}
         </span>
         {/*
-         * 下拉箭头用即梦原生的那枚（`.lv-select-arrow-icon`，1.2 半径的描边
+         * 下拉箭头用原站原生的那枚（`.lv-select-arrow-icon`，1.2 半径的描边
          * 雪佛龙），不用项目通用图标库的 caret——形状不同一眼看得出来。
          */}
         <JimengIcon name="selectArrow" className="create-select__icon" />
@@ -314,7 +319,7 @@ export function CreateSelect({
               aria-label={ariaLabel}
               aria-activedescendant={optionId(active)}
               tabIndex={-1}
-              className={`create-select__popover${wide ? " create-select__popover--wide" : ""}`}
+              className={["create-select__popover", wide ? "create-select__popover--wide" : "", popoverClassName].filter(Boolean).join(" ")}
               onKeyDown={handleListKeyDown}
             >
               {title ? <div className="create-select__title">{title}</div> : null}
@@ -363,7 +368,7 @@ export function CreateSelect({
                 </div>
               ))}
             </div>,
-            document.body,
+            triggerRef.current?.closest("dialog") ?? document.body,
           )
         : null}
     </>

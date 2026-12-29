@@ -1,0 +1,4 @@
+.canvas-group-preset-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.canvas-group-preset-cover { width: 78px; height: 53px; object-fit: cover; border-radius: 6px; }
+.canvas-group-preset-meta { display: grid; flex: 1 1 160px; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.canvas-group-preset-meta p { font-size: 13px; white-space: pre-wrap; }

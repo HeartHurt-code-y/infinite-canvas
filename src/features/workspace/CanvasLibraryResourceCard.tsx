@@ -1,15 +1,16 @@
 import { LibTVMediaIcon } from "./LibTVMediaIcon";
-import { canvasLibraryResourcePreview, type CanvasLibraryResource, type ConnectedLibraryResource } from "./canvasLibraryResources";
+import { canvasLibraryResourceLabel, canvasLibraryResourcePreview, type CanvasLibraryResource, type ConnectedLibraryResource } from "./canvasLibraryResources";
+import "./CanvasDockLibrary.css";
 
-const RESOURCE_ICON = { style: "style-cube", effect: "lens-aperture" } as const;
+const RESOURCE_ICON = { style: "style-cube", effect: "lens-aperture", guidance: "style-cube" } as const;
 
 export function CanvasLibraryResourceCard({ resource, name, onReplace }: {
   readonly resource: CanvasLibraryResource;
   readonly name: string;
   readonly onReplace: () => void;
 }) {
-  const { src } = canvasLibraryResourcePreview(resource);
-  const kindLabel = resource.kind === "style" ? "风格" : "特效";
+  const { src, colors } = canvasLibraryResourcePreview(resource);
+  const kindLabel = canvasLibraryResourceLabel(resource);
   return (
     <div className="canvas-library-card" aria-label={kindLabel + "素材节点"}>
       <div className="canvas-library-card__title">
@@ -18,7 +19,11 @@ export function CanvasLibraryResourceCard({ resource, name, onReplace }: {
       </div>
       <div className="canvas-library-card__cover">
         {src ? <img src={src} alt="" loading="lazy" draggable={false} referrerPolicy="no-referrer" /> :
-          <LibTVMediaIcon name={RESOURCE_ICON[resource.kind]} size={40} />}
+          !colors?.length ? <LibTVMediaIcon name={RESOURCE_ICON[resource.kind]} size={40} /> : null}
+        {colors?.length ? <div className="canvas-library-card__swatches" data-no-cover={!src}
+          aria-label={colors.map(color => color.toUpperCase()).join(" ")}>
+          {colors.map((color, index) => <span key={index} style={{ backgroundColor: color }} />)}
+        </div> : null}
       </div>
       <button type="button" className="canvas-library-card__replace nodrag nopan" onClick={(event) => {
         event.stopPropagation();

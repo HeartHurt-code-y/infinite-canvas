@@ -1,5 +1,6 @@
-.long-video-status { color: var(--nt-text-secondary); font-size: var(--text-sm); }
-.long-video-status > button { padding: var(--space-xs) var(--space-sm); color: var(--nt-text-default); background: var(--canvas-chip-bg); border: 0; border-radius: var(--radius-sm); }
+.long-video-status { position: absolute; z-index: 4; inset-block-start: var(--space-sm); inset-inline-end: var(--space-sm); display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-xs); color: var(--nt-text-default); font-size: var(--text-sm); }
+.long-video-status > :is(button, span) { padding: var(--space-xs) var(--space-sm); color: inherit; background: var(--canvas-controls-bg); border: 0; border-radius: var(--radius-sm); }
+.long-video-status > button:hover { background: var(--canvas-chip-bg); }
 .long-video-process { display: grid; width: min(var(--canvas-long-video-process-width), 100%); max-height: calc(100dvh - var(--space-xl)); gap: var(--space-sm); padding: var(--space-md); overflow: auto; color: var(--nt-text-default); font-size: var(--text-sm); background: var(--panel-background); border: var(--rule-thin) solid var(--canvas-controls-border); border-radius: var(--radius-ll-float); }
 .long-video-process > header, .long-video-process__shots header { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: var(--space-sm); }
 .long-video-process > header > div { display: grid; min-width: 0; gap: var(--space-xs); }

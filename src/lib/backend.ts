@@ -1,7 +1,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import * as v from "valibot";
 import type { SeedanceTaskMode } from "./seedanceTasks";
-// 跨语言契约类型：由 ts-rs 从 src-tauri 的 Rust 类型生成（pnpm codegen），
+// 跨语言契约类型由 bun run codegen 使用 ts-rs 从 src-tauri 的 Rust 类型生成。
 // 手写 union 一律不再维护；需要前端独有变体时在本地联合里显式扩展（见 StagingStatus）。
 import type { GenerationOperation } from "./bindings/GenerationOperation";
 import type { GenerationTaskStatus } from "./bindings/GenerationTaskStatus";
@@ -24,11 +24,18 @@ import {
   invokeDesktop,
   invokeDesktopVoid,
   isDesktopRuntime,
+  notifyDesktop,
   subscribeBackendEvent,
 } from "./ipc";
 // 错误文本的还原规则收敛在 errorFormat：后端摘要与素材库摘要共用同一套判断，
 // 免得同一段 JSON 在两个地方被解读成两种样子。
-import { errorPayloadFromText, looksLikeSerializedError } from "./errorFormat";
+import {
+  errorPayloadFromText,
+  looksLikeSerializedError,
+  providerResponseErrorMessage,
+  textModelResponseErrorMessage,
+  seedanceReferenceVideoDurationMessage,
+} from "./errorFormat";
 
 // IPC 收口在 ./ipc：invoke/listen 只在那里出现。这里 re-export 公共守卫与
 // 错误类型，保持既有 `from "./backend"` 导入路径稳定。
@@ -71,6 +78,7 @@ import {
   optimizedPromptResultSchema,
   providerConnectionSchema,
   providerConnectionsSchema,
+  providerModelBindingSchema,
   providerModelBindingsSchema,
   providerTokenGroupSchema,
   providerTokenGroupsSchema,
@@ -83,6 +91,10 @@ import {
   nullableImportedAssetSourceSchema,
   stagingJobRecordSchema,
   stagingStateChangedEventSchema,
+  cacheStatusSchema,
+  diagnosticExportResultSchema,
+  generalSettingsSchema,
+  mainWindowCloseActionSchema,
   stringSchema,
   translateCanvasTextResultSchema,
   tosBucketPullSummarySchema,
@@ -108,6 +120,7 @@ export interface ProviderConnection {
   readonly baseUrl: string;
   readonly apiKeyRef: string;
   readonly enabled: boolean;
+  readonly paused?: boolean | undefined;
   readonly createdAt: number;
   readonly updatedAt: number;
 }
@@ -127,6 +140,7 @@ export interface ProviderModelBinding {
   readonly enabledOperations: readonly GenerationOperation[];
   readonly remoteModelId: string | null;
   readonly enabled: boolean;
+  readonly paused?: boolean | undefined;
   /** 调用该模型使用的令牌分组；null = 供应商默认令牌（主 API Key）。 */
   readonly tokenGroup: string | null;
   readonly createdAt: number;
@@ -149,10 +163,8 @@ export interface RemoteModelOption {
   readonly modelDefinitionId: string;
   readonly displayName: string;
   readonly ownedBy: string | null;
-  /** Distinguishes a never-configured model from a model the user explicitly disabled. */
-  readonly hasConfiguredBinding: boolean;
-  readonly configuredOperations: readonly GenerationOperation[];
-  readonly suggestedOperations: readonly GenerationOperation[];
+  readonly enabled: boolean;
+  readonly availableOperations: readonly GenerationOperation[];
   readonly operationSchema: ModelOperationSchema;
   /** 该模型应使用的令牌分组；null = 供应商默认令牌。 */
   readonly tokenGroup: string | null;
@@ -184,22 +196,10 @@ export async function loadGenerationModelCatalog(): Promise<GenerationModelCatal
   return invokeDesktop("list_generation_models", generationModelCatalogSchema);
 }
 
-export interface ProviderModelSelection {
-  readonly modelDefinitionId: string;
-  readonly displayName: string;
-  readonly remoteModelId: string;
-  readonly enabled: boolean;
-  readonly enabledOperations: readonly GenerationOperation[];
-  readonly operationSchema: ModelOperationSchema;
-  /** 调用该模型使用的令牌分组；null = 供应商默认令牌。 */
-  readonly tokenGroup: string | null;
-}
-
 /**
  * 模型定义 ID 的规范作用域格式，与后端 provider_scoped_model_definition_id 保持一致：
  * `remote::{provider_connection_id}::{remote_model_id}`。
- * 保存模型时必须使用本格式；历史数据可能把裸远程模型 ID 存为模型定义 ID，
- * 透传会触发后端「must be scoped to its provider connection」校验失败。
+ * 画布内置工具与保存的模型配置共用此格式。
  */
 export function providerScopedModelDefinitionId(
   providerConnectionId: string,
@@ -228,7 +228,7 @@ export function describeConnectivityTest(result: ConnectivityTestResult, subject
     return `${subject}连通性测试通过${elapsed}。`;
   }
   if (result.reason === "generation-only-api") {
-    return `${subject}连接已保存；语音接口没有免计费探测，首次真实配音时验证凭据与权限。${result.detail ?? ""}`;
+    return `${subject}连接已保存。${result.detail ?? "首次真实生成时验证凭据与权限。"}`;
   }
   const status = result.httpStatus != null ? `（HTTP ${result.httpStatus}）` : "";
   const reason = (() => {
@@ -268,6 +268,7 @@ export interface ConfiguredModel {
 export interface ProviderCatalogEntry {
   readonly provider: ProviderConnection;
   readonly models: readonly ConfiguredModel[];
+  readonly pausedModels?: readonly Pick<ConfiguredModel, "definitionId" | "displayName">[];
 }
 
 export interface ProviderSettingsClient {
@@ -297,17 +298,29 @@ export interface ProviderSettingsClient {
     providerConnectionId: string,
     tokenGroup?: string | null,
   ): Promise<RemoteModelOption[]>;
-  listSavedProviderModels(this: void, providerConnectionId: string): Promise<RemoteModelOption[]>;
+  listSavedProviderModels(
+    this: void,
+    providerConnectionId: string,
+    catalogTokenGroup?: string | null,
+  ): Promise<RemoteModelOption[]>;
+  setGenerationPaused(
+    this: void,
+    providerConnectionId: string,
+    modelDefinitionId: string | null,
+    paused: boolean,
+  ): Promise<void>;
   testConnection(
     this: void,
     providerConnectionId: string,
     tokenGroup?: string | null,
   ): Promise<ConnectivityTestResult>;
-  replaceProviderModelBindings(
+  setProviderModelEnabled(
     this: void,
     providerConnectionId: string,
-    selections: readonly ProviderModelSelection[],
-  ): Promise<ProviderModelBinding[]>;
+    model: RemoteModelOption,
+    enabled: boolean,
+    tokenGroup?: string | null,
+  ): Promise<ProviderModelBinding>;
   listProviderTokenGroups(this: void, providerConnectionId: string): Promise<ProviderTokenGroup[]>;
   upsertProviderTokenGroup(
     this: void,
@@ -325,11 +338,16 @@ export interface ProviderSettingsClient {
   ): Promise<void>;
 }
 
+const providerCatalogChanged = "provider-catalog:changed";
+
 export const providerSettingsClient: ProviderSettingsClient = {
   listProviderConnections: () =>
     invokeDesktop("list_provider_connections", providerConnectionsSchema),
-  upsertProviderConnection: (command) =>
-    invokeDesktop("upsert_provider_connection", providerConnectionSchema, { command }),
+  upsertProviderConnection: async (command) => {
+    const provider = await invokeDesktop("upsert_provider_connection", providerConnectionSchema, { command });
+    await notifyDesktop(providerCatalogChanged, provider.id);
+    return provider;
+  },
   setCredential: (command) => invokeDesktopVoid("set_credential", { command }),
   getCredential: (credentialRef) =>
     invokeDesktop("get_credential", stringSchema, { credentialRef }),
@@ -338,16 +356,34 @@ export const providerSettingsClient: ProviderSettingsClient = {
       providerConnectionId,
       tokenGroup,
     }),
-  listSavedProviderModels: (providerConnectionId) => loadSavedProviderModels(providerConnectionId),
+  listSavedProviderModels: (providerConnectionId, catalogTokenGroup = null) =>
+    invokeDesktop("list_saved_provider_models", remoteModelOptionsSchema, {
+      providerConnectionId,
+      catalogTokenGroup,
+    }),
+  setGenerationPaused: async (providerConnectionId, modelDefinitionId, paused) => {
+    await invokeDesktopVoid("set_generation_paused", { providerConnectionId, modelDefinitionId, paused });
+    await notifyDesktop(providerCatalogChanged, providerConnectionId);
+  },
   testConnection: (providerConnectionId, tokenGroup = null) =>
     invokeDesktop("test_provider_connection", connectivityTestResultSchema, {
       providerConnectionId,
       tokenGroup,
     }),
-  replaceProviderModelBindings: (providerConnectionId, selections) =>
-    invokeDesktop("replace_provider_model_bindings", providerModelBindingsSchema, {
-      command: { providerConnectionId, selections },
-    }),
+  setProviderModelEnabled: async (providerConnectionId, model, enabled, tokenGroup = model.tokenGroup) => {
+    const binding = await invokeDesktop("set_provider_model_enabled", providerModelBindingSchema, {
+      command: {
+        providerConnectionId,
+        remoteModelId: model.id,
+        displayName: model.displayName,
+        operationSchema: model.operationSchema,
+        enabled,
+        tokenGroup,
+      },
+    });
+    await notifyDesktop(providerCatalogChanged, providerConnectionId);
+    return binding;
+  },
   listProviderTokenGroups: (providerConnectionId) =>
     invokeDesktop("list_provider_token_groups", providerTokenGroupsSchema, {
       providerConnectionId,
@@ -360,73 +396,40 @@ export const providerSettingsClient: ProviderSettingsClient = {
     }),
 };
 
-/**
- * Restores the models a provider connection saved previously, without any network
- * access: bindings are read from the local database, joined with their definitions,
- * and mapped back into the remote-model shape the settings dialog renders.
- * Models the user explicitly disabled keep a binding row (enabled = false), so they
- * resurface as "not enabled" instead of disappearing on the next launch.
- */
-async function loadSavedProviderModels(providerConnectionId: string): Promise<RemoteModelOption[]> {
-  const [definitions, bindings] = await Promise.all([
-    invokeDesktop("list_model_definitions", modelDefinitionsSchema),
-    invokeDesktop("list_provider_model_bindings", providerModelBindingsSchema, {
-      providerConnectionId,
-    }),
-  ]);
-  const definitionById = new Map(definitions.map((definition) => [definition.id, definition]));
-
-  return bindings.flatMap((binding) => {
-    const definition = definitionById.get(binding.modelDefinitionId);
-    const remoteModelId = binding.remoteModelId ?? definition?.remoteModelId;
-    if (!definition || !remoteModelId) return [];
-    // 不信任历史 definition.id：历史版本可能把裸远程模型 ID 直接存为模型定义 ID，
-    // 一律按规范作用域构造，保证保存模型时与后端校验一致。
-    const modelDefinitionId = providerScopedModelDefinitionId(providerConnectionId, remoteModelId);
-    return [
-      {
-        id: remoteModelId,
-        modelDefinitionId,
-        displayName: definition.displayName,
-        ownedBy: null,
-        hasConfiguredBinding: true,
-        configuredOperations: binding.enabled ? binding.enabledOperations : [],
-        suggestedOperations: [],
-        operationSchema: definition.operations,
-        tokenGroup: binding.tokenGroup ?? null,
-      },
-    ];
-  });
+export function subscribeProviderCatalogChanged(onChange: () => void): () => void {
+  return subscribeBackendEvent(providerCatalogChanged, stringSchema, onChange);
 }
 
 export async function loadProviderCatalog(): Promise<ProviderCatalogEntry[]> {
-  const [providers, definitions, bindings] = await Promise.all([
+  const [providers, available, bindings] = await Promise.all([
     providerSettingsClient.listProviderConnections(),
-    invokeDesktop("list_model_definitions", modelDefinitionsSchema),
+    loadGenerationModelCatalog(),
     invokeDesktop("list_provider_model_bindings", providerModelBindingsSchema, {
       providerConnectionId: null,
     }),
   ]);
+  const pausedProviders = new Set(providers.filter(provider => provider.paused).map(provider => provider.id));
+  const paused = bindings.filter(binding => binding.paused ||
+    binding.enabled && pausedProviders.has(binding.providerConnectionId));
+  // Only suspended selections need definitions that are absent from the generation catalog.
+  const definitions = paused.length ? await invokeDesktop("list_model_definitions", modelDefinitionsSchema) : [];
   const definitionById = new Map(definitions.map((definition) => [definition.id, definition]));
 
   return providers.map((provider) => ({
     provider,
-    models: bindings
-      .filter((binding) => binding.providerConnectionId === provider.id && binding.enabled)
-      .flatMap((binding) => {
-        const definition = definitionById.get(binding.modelDefinitionId);
-        const remoteModelId = binding.remoteModelId ?? definition?.remoteModelId;
-        if (!definition || !remoteModelId) return [];
-        return [
-          {
-            definitionId: definition.id,
-            remoteModelId,
-            displayName: definition.displayName,
-            operations: binding.enabledOperations,
-            operationSchema: definition.operations,
-          },
-        ];
-      }),
+    pausedModels: paused.flatMap((binding) => {
+      if (binding.providerConnectionId !== provider.id) return [];
+      const definition = definitionById.get(binding.modelDefinitionId);
+      return definition ? [{ definitionId: definition.id, displayName: definition.displayName }] : [];
+    }),
+    models: provider.enabled && !provider.paused ? available.flatMap(model =>
+      model.providerConnectionId === provider.id ? [{
+        definitionId: model.modelDefinitionId,
+        remoteModelId: model.remoteModelId,
+        displayName: model.displayName,
+        operations: model.operations,
+        operationSchema: model.operationSchema,
+      }] : []) : [],
   }));
 }
 
@@ -440,6 +443,10 @@ export async function resumeGenerationResult(command: {
   readonly resultIndex: number;
 }): Promise<GenerationResultRecord> {
   return invokeDesktop("resume_generation_result", generationResultRecordSchema, { command });
+}
+
+export function verifyLocalGenerationResult(result: { readonly taskId: string; readonly resultIndex: number }) {
+  return invokeDesktop("verify_local_result", generationResultRecordSchema, result);
 }
 
 export interface TosStagingConfig {
@@ -572,11 +579,16 @@ export type LocalAssetKindTotals = Record<MediaLibraryKind, number>;
 export interface LocalAssetListQuery {
   readonly mediaType?: MediaType | null;
   readonly name?: string | null;
+  readonly oldestFirst?: boolean;
   /**
    * 分组过滤：null/省略 = 全部素材；`ungrouped` 哨兵 = 未分组；其余为分组 ID。
    * 仅本机 Base64 素材库生效，旧对象存储列表忽略该字段。
    */
   readonly groupId?: string | null;
+  /** 本机库在指定画布导入或已放上该画布的素材。 */
+  readonly canvasId?: string;
+  readonly uploadedOnly?: boolean;
+  readonly tag?: string | null;
   /** 1-based 页码，缺省 1。 */
   readonly page?: number | null;
   readonly pageSize?: number | null;
@@ -653,8 +665,8 @@ export interface DeleteLocalBase64AssetCommand {
 export const LOCAL_ASSET_UNGROUPED_GROUP_ID = "ungrouped";
 
 export const localBase64AssetClient = {
-  importAsset: (command: ImportLocalBase64AssetCommand): Promise<LocalBase64AssetRecord> =>
-    invokeDesktop("import_local_base64_asset", localBase64AssetRecordSchema, { command }),
+  importAsset: (command: ImportLocalBase64AssetCommand, canvasId?: string): Promise<LocalBase64AssetRecord> =>
+    invokeDesktop("import_local_base64_asset", localBase64AssetRecordSchema, { command, canvasId }),
   listAssets: (query?: LocalAssetListQuery): Promise<LocalBase64AssetPage> =>
     invokeDesktop("list_local_base64_assets", localBase64AssetPageSchema, { query: query ?? null }),
   refreshMedia: (command: {
@@ -663,6 +675,11 @@ export const localBase64AssetClient = {
   }): Promise<string> => invokeDesktop("refresh_local_base64_asset_media", stringSchema, command),
   listGroups: (): Promise<LocalBase64AssetGroupRecord[]> =>
     invokeDesktop("list_local_base64_asset_groups", localBase64AssetGroupsSchema),
+  listTags: (assetId?: string) => invokeDesktop("list_local_asset_tags", v.array(v.string()), { assetId }),
+  removeUpload: (assetId: string, canvasId: string | null) => invokeDesktopVoid("remove_canvas_uploaded_media", { assetId, canvasId }),
+  createTag: (name: string) => invokeDesktopVoid("create_local_asset_tag", { name }),
+  updateMetadata: (assetId: string, name: string, groupId: string | null, tags: readonly string[]) =>
+    invokeDesktopVoid("update_local_asset_metadata", { assetId, name, groupId, tags }),
   createGroup: (
     command: CreateLocalBase64AssetGroupCommand,
   ): Promise<LocalBase64AssetGroupRecord> =>
@@ -739,7 +756,7 @@ export interface TosStagingClient {
    * 按云端素材身份找回导入时的本机原件。
    * 没有导入记录，或原件已经不在磁盘上时返回 null。调用方不得据此删除云端素材。
    */
-  resolveImportedAssetSource(this: void, assetId: string): Promise<ImportedAssetSource | null>;
+  resolveImportedAssetSource(this: void, assetId: string, providerConnectionId?: string): Promise<ImportedAssetSource | null>;
   /**
    * 分页查询本地素材索引：按类型与文件名子串过滤后返回单页（仅页内条目签发预签名 URL）。
    * 不传查询时返回全量。
@@ -778,9 +795,10 @@ export const tosStagingClient: TosStagingClient = {
   getJob: (jobId) => invokeDesktop("get_staging_job", stagingJobRecordSchema, { jobId }),
   listAssetImportOutputs: () =>
     invokeDesktop("list_asset_import_outputs", assetImportOutputRecordsSchema),
-  resolveImportedAssetSource: (assetId) =>
+  resolveImportedAssetSource: (assetId, providerConnectionId) =>
     invokeDesktop("resolve_imported_asset_source", nullableImportedAssetSourceSchema, {
       assetId,
+      providerConnectionId,
     }),
   listLocalAssets: (query) =>
     invokeDesktop("list_local_assets", localAssetPageSchema, { query: query ?? null }),
@@ -978,8 +996,48 @@ const BACKEND_ERROR_KIND_PREFIX =
 
 function backendErrorMessageOf(error: unknown): string | null {
   if (error != null && typeof error === "object" && !(error instanceof Error)) {
-    const message = (error as Record<string, unknown>)["message"];
-    if (typeof message === "string") return message;
+    const payload = error as Record<string, unknown>;
+    const message = payload["message"];
+    const details = payload["details"] as Record<string, unknown> | null | undefined;
+    // 旧任务只把通用包装消息放在顶层；仍要读出原始素材错误，不能要求用户
+    // 展开整段诊断才能知道哪份参考已失效。
+    if (typeof message === "string" && message.replace(BACKEND_ERROR_KIND_PREFIX, "").trim() === "media reference resolution failed") {
+      const source = details?.["sourceError"] as Record<string, unknown> | null | undefined;
+      if (typeof source?.["message"] === "string") {
+        const sourceDetails = source["details"] as Record<string, unknown> | null | undefined;
+        let raw: unknown = sourceDetails?.["rawResponse"];
+        if (typeof raw === "string") {
+          try { raw = JSON.parse(raw) as unknown; } catch { raw = null; }
+        }
+        const body = raw != null && typeof raw === "object" ? raw as Record<string, unknown> : null;
+        const data = body?.["data"] ?? body;
+        const asset = data != null && typeof data === "object" ? data as Record<string, unknown> : null;
+        const missing = asset?.["exists"] === false;
+        const sourceMessage = source["message"].replace(BACKEND_ERROR_KIND_PREFIX, "");
+        const reason = missing
+          ? "云端素材不存在，或当前素材库令牌无权访问；请重新上传该素材，或恢复上传时使用的素材库令牌。"
+          : sourceMessage === "ready asset has no remote-readable reference"
+            ? "素材已就绪，但当前生成连接或令牌无法直接使用其 asset:// 引用，平台也未提供下载地址；请从本地上传原图，或使用与素材库一致的生成令牌。"
+            : sourceMessage;
+        const kind = details?.["mediaType"];
+        const label = kind === "image" ? "图片" : kind === "video" ? "视频" : kind === "audio" ? "音频" : "素材";
+        const position = typeof details?.["typePosition"] === "number" ? details["typePosition"] : "";
+        const displayName = details?.["displayName"] ?? asset?.["name"];
+        const name = typeof displayName === "string" ? `「${displayName}」` : "";
+        return `参考${label}${position}${name}解析失败：${reason}`;
+      }
+    }
+    if (typeof details?.["assetImportFailure"] === "string" && typeof message === "string") {
+      return message;
+    }
+    const providerMessage = providerResponseErrorMessage(details?.["rawResponse"], details?.["httpStatus"]);
+    if (providerMessage) return providerMessage;
+    if (details?.["errorOrigin"] === "model" || (details && typeof message === "string" &&
+        message.replace(BACKEND_ERROR_KIND_PREFIX, "").trim() === "prompt model chat completion failed")) {
+      const reason = textModelResponseErrorMessage(details);
+      if (reason) return reason;
+    }
+    if (typeof message === "string") return seedanceReferenceVideoDurationMessage(message) ?? message;
   }
   return null;
 }
@@ -1019,6 +1077,8 @@ function backendErrorTextMessage(value: string): string | null {
   }
   try {
     const payload: unknown = JSON.parse(body);
+    const providerMessage = providerResponseErrorMessage(payload, status);
+    if (providerMessage) return providerMessage;
     const upstream =
       payload != null && typeof payload === "object"
         ? (payload as Record<string, unknown>)["error"]
@@ -1066,6 +1126,8 @@ export function backendErrorMessage(error: unknown): string {
   const message = candidate == null ? "" : backendErrorTextMessage(candidate);
   const fallback = candidate == null || looksLikeSerializedError(candidate) ? "" : candidate;
   const summary = (message ?? fallback).replace(BACKEND_ERROR_KIND_PREFIX, "").trim();
+  if (summary === "TOS staging is not configured") return "尚未配置对象存储。请在全局设置中配置 TOS 后再提交。";
+  if (summary === "prompt model chat completion failed") return "文本模型请求失败，请在任务记录中查看供应商返回的原因。";
   return summary && !looksLikeSerializedError(summary) ? summary : "操作失败，请重试。";
 }
 
@@ -1300,6 +1362,21 @@ export interface AssetLibraryClient {
   deleteAssetGroup(this: void, command: DeleteAssetGroupCommand): Promise<string>;
 }
 
+const assetLibraryAccountsSchema = v.array(v.object({
+  id: stringSchema,
+  providerConnectionId: stringSchema,
+  providerDisplayName: stringSchema,
+  providerUpdatedAt: v.number(),
+  providerPaused: v.boolean(),
+  label: stringSchema,
+}));
+
+export type AssetLibraryAccount = Readonly<v.InferOutput<typeof assetLibraryAccountsSchema>[number]>;
+
+export function listAssetLibraryAccounts(): Promise<AssetLibraryAccount[]> {
+  return invokeDesktop("list_asset_library_accounts", assetLibraryAccountsSchema);
+}
+
 export interface RealPersonAssetLibraryClient {
   createRealPersonAuthLink(
     this: void,
@@ -1441,16 +1518,20 @@ const MEDIA_EXTENSION_KINDS: Record<string, MediaLibraryKind> = {
 };
 
 export function inferMediaKindFromName(fileName: string): MediaLibraryKind | null {
-  // URL 也兼容：先去掉查询串（?token=...）与片段（#...），再取路径末段的扩展名。
-  const pathOnly = fileName.split(/[?#]/, 1)[0] ?? "";
-  const extension = pathOnly.split(".").pop()?.toLowerCase();
-  if (!extension) return null;
-  return MEDIA_EXTENSION_KINDS[extension] ?? null;
+  // 只有带协议的 URL 才剥离查询与片段。原生路径里的 # 和 ? 可能是文件名或路径前缀的一部分。
+  const path = /^[a-z][a-z\d+.-]+:\/\//i.test(fileName)
+    ? (fileName.split(/[?#]/, 1)[0] ?? "")
+    : fileName;
+  const name = path.split(/[\\/]/).at(-1) ?? "";
+  const dot = name.lastIndexOf(".");
+  if (dot < 0) return null;
+  const extension = name.slice(dot + 1).toLowerCase();
+  return Object.hasOwn(MEDIA_EXTENSION_KINDS, extension) ? MEDIA_EXTENSION_KINDS[extension] ?? null : null;
 }
 
 export async function pickLocalMediaFiles(
   accept?: readonly MediaLibraryKind[],
-  options?: { readonly multiple?: boolean; readonly title?: string },
+  options?: { readonly multiple?: boolean; readonly title?: string; readonly extraExtensions?: readonly string[] },
 ): Promise<readonly string[]> {
   if (!isDesktopRuntime()) return [];
   const { open } = await import("@tauri-apps/plugin-dialog");
@@ -1465,7 +1546,7 @@ export async function pickLocalMediaFiles(
     filters: [
       {
         name:
-          kinds == null
+          options?.extraExtensions?.length ? "图片 / 视频 / 音频 / 文本" : kinds == null
             ? "图片 / 视频 / 音频"
             : kinds.size === 1
               ? kinds.has("audio")
@@ -1474,7 +1555,7 @@ export async function pickLocalMediaFiles(
                   ? "视频"
                   : "图片"
               : "图片 / 视频 / 音频",
-        extensions,
+        extensions: [...extensions, ...(options?.extraExtensions ?? [])],
       },
     ],
   });
@@ -1534,10 +1615,7 @@ export async function pickPromptMultimodalFiles(options?: {
   readonly kinds?: readonly PromptMaterialKind[];
 }): Promise<readonly PickedPromptMaterial[]> {
   if (!isDesktopRuntime()) return [];
-  const [{ open }, { stat }] = await Promise.all([
-    import("@tauri-apps/plugin-dialog"),
-    import("@tauri-apps/plugin-fs"),
-  ]);
+  const { open } = await import("@tauri-apps/plugin-dialog");
   const selection = await open({
     multiple: true,
     title: options?.title ?? "为剧本添加参考素材",
@@ -1546,6 +1624,8 @@ export async function pickPromptMultimodalFiles(options?: {
         name:
           options?.kinds?.length === 1 && options.kinds[0] === "image"
             ? "图片"
+            : options?.kinds?.length === 1 && options.kinds[0] === "document"
+              ? "故事文档"
             : options?.kinds
               ? "商品图片 / PDF / 文本"
               : "图片 / 音频 / 视频 / PDF / 文本",
@@ -1557,6 +1637,11 @@ export async function pickPromptMultimodalFiles(options?: {
   });
   if (selection == null) return [];
   const paths = Array.isArray(selection) ? selection : [selection];
+  return readPromptMultimodalFiles(paths);
+}
+
+export async function readPromptMultimodalFiles(paths: readonly string[]): Promise<readonly PickedPromptMaterial[]> {
+  const { stat } = await import("@tauri-apps/plugin-fs");
   const materials = await Promise.all(
     paths.map(async (localPath): Promise<PickedPromptMaterial | null> => {
       const extension = localPath.split(".").pop()?.toLowerCase() ?? "";
@@ -1614,6 +1699,7 @@ export interface GenerationTaskSummary {
   /** 供应商适配器快照：任务详情里的请求体会被截断，适配器身份由这里给。 */
   /** 供应商适配器快照。旧后端没有这个字段（前端字段一律 optional）。 */
   readonly adapterIdSnapshot?: string | undefined;
+  readonly canCancelUpstream?: boolean | undefined;
   readonly remoteModelIdSnapshot: string | null;
   readonly remoteTaskId: string | null;
   readonly progress: number | null;
@@ -1634,6 +1720,8 @@ export interface GenerationTaskListQuery {
   readonly canvasId?: string | null;
   readonly sourceNodeId?: string | null;
   readonly statuses?: readonly GenerationTaskStatus[] | null;
+  readonly savedMediaType?: MediaType;
+  readonly oldestFirst?: boolean;
   readonly createdFrom?: number;
   readonly createdTo?: number;
   readonly cursor?: GenerationTaskCursor | null;
@@ -1655,6 +1743,92 @@ export type { MediaType };
  * text 记录。所以「发出去的请求」与「读回来的记录」都用本类型。
  */
 export type MediaLibraryKind = Exclude<MediaType, "text">;
+
+const canvasHistoryMediaItem = {
+  taskId: v.string(),
+  resultIndex: v.number(),
+  finalPath: v.string(),
+  displayName: v.nullable(v.string()),
+  createdAt: v.optional(v.number(), 0),
+  mediaType: v.picklist(["image", "video", "audio"]),
+  canvasId: v.string(),
+  sourceNodeId: v.string(),
+} as const;
+
+const canvasHistoryMediaPageSchema = v.object({
+  items: v.array(v.object(canvasHistoryMediaItem)),
+  total: v.number(),
+  kindTotals: v.object({ image: v.number(), video: v.number(), audio: v.number() }),
+});
+
+export type CanvasHistoryMediaItem = v.InferOutput<typeof canvasHistoryMediaPageSchema>["items"][number];
+
+export function listCanvasHistoryMedia(mediaType: MediaLibraryKind | null, page: number, pageSize: number,
+  options?: { readonly canvasId?: string | null; readonly oldestFirst?: boolean }) {
+  return invokeDesktop("list_canvas_history_media", canvasHistoryMediaPageSchema, {
+    mediaType, page, pageSize, ...options,
+  });
+}
+
+const videoHistoryPageSchema = v.object({
+  items: v.array(v.object({
+    ...canvasHistoryMediaItem,
+    mediaType: v.literal("video"),
+    finalPath: v.nullable(v.string()),
+    saveStatus: v.string(),
+    error: v.nullable(v.string()),
+  })),
+  total: v.number(),
+});
+
+export type CreateVideoHistoryItem = v.InferOutput<typeof videoHistoryPageSchema>["items"][number];
+
+export function listCreateVideoHistory(page: number, pageSize: number, oldestFirst: boolean) {
+  return invokeDesktop("list_canvas_history_media", videoHistoryPageSchema, {
+    mediaType: "video", page, pageSize, oldestFirst, includeUnsavedVideo: true,
+  });
+}
+
+export type LiblibHistorySource = "lib-generator" | "webui" | "comfyui" | "ai-app";
+const liblibHistorySchema = v.object({
+  items: v.array(v.object({
+    id: v.string(),
+    name: v.string(),
+    mediaType: v.picklist(["image", "video", "audio"]),
+    url: v.string(),
+    thumbnailUrl: v.nullable(v.string()),
+  })),
+  total: v.number(),
+  requiresLogin: v.boolean(),
+});
+
+export type LiblibHistoryMediaItem = v.InferOutput<typeof liblibHistorySchema>["items"][number];
+
+const liblibToolboxRow = v.object({ uuid: v.string(), name: v.string(), coverUrl: v.nullish(v.string()), ownerId: v.nullish(v.number()) });
+const liblibToolboxDetail = v.object({ snapshotData: v.string() });
+
+export const liblibToolboxClient = {
+  materialize: (assetId: string, mediaType: "image" | "video") => invokeDesktop("materialize_liblib_toolbox_media", v.string(), { assetId, mediaType }),
+  list: (teamId: number) => invokeDesktop("read_liblib_toolbox", v.object({ workflowList: v.array(liblibToolboxRow) }),
+    { operation: "list", teamId, workflowUuid: null }),
+  detail: (workflowUuid: string) => invokeDesktop("read_liblib_toolbox", v.union([
+    liblibToolboxDetail, v.object({ workflowDetail: liblibToolboxDetail }),
+  ]), { operation: "detail", teamId: null, workflowUuid }),
+};
+
+export const liblibHistoryClient = {
+  list: (source: LiblibHistorySource, mediaType: MediaLibraryKind, page: number, pageSize: number) =>
+    invokeDesktop("list_liblib_history", liblibHistorySchema, { query: { source, mediaType, page, pageSize } }),
+  connect: (token: string | null) => invokeDesktopVoid("set_liblib_history_token", { token }),
+  import: (item: LiblibHistoryMediaItem, groupId: string | null) =>
+    invokeDesktop("import_liblib_history_media", localBase64AssetRecordSchema, {
+      url: item.url, mediaType: item.mediaType, name: item.name, groupId,
+    }),
+};
+
+export function removeCanvasHistoryMedia(taskId: string, resultIndex: number): Promise<void> {
+  return invokeDesktopVoid("remove_canvas_history_media", { taskId, resultIndex });
+}
 
 /**
  * 生成结果记录的类型。历史名字：Rust 的 MediaType 本就含 "text"
@@ -1736,6 +1910,7 @@ export interface GenerationTaskProgress {
    */
   readonly textOutput?: TextGenerationOutputRecord | null | undefined;
   readonly finalError: unknown;
+  readonly submissionRejected?: boolean | undefined;
 }
 
 export interface TextGenerationOutputRecord {
@@ -1764,19 +1939,21 @@ export interface ExplicitMediaInput {
   readonly target: ExplicitMediaTarget;
   readonly role: string;
   readonly displayNameSnapshot: string;
-  /** 前端按输入（连线）顺序分配的同类序号，即「图片N」中的 N。 */
+  /** 前端先按连线、再按附件顺序分配的同类序号，即「图片N」中的 N。 */
   readonly typePosition?: number;
-  /** 前端按输入（连线）顺序分配的全局序号，用于确定 content 数组顺序。 */
+  /** 与同类编号一起冻结的全局序号，用于确定 content 数组顺序。 */
   readonly contentIndex?: number;
 }
 
 export interface StartGenerationCommand {
-  /** 批量操作预先分配的稳定任务身份，用于防止重复提交。 */
+  /** 提交前分配的稳定任务身份，可用来查询本机回执。 */
   readonly clientTaskId?: string;
   /** 节点名称快照，仅用于本地历史和文件命名。 */
   readonly outputName?: string;
   /** 本地视频任务意图，仅用于参数校验及重试，不原样发送给供应商。 */
   readonly videoTaskType?: SeedanceTaskMode;
+  /** Freeze the user's choice of file delivery alongside the cloud reference. */
+  readonly useOriginalCloudMedia?: boolean;
   readonly canvasId: string;
   readonly sourceNodeId: string;
   readonly operation: GenerationOperation;
@@ -1794,18 +1971,27 @@ export interface GenerationTaskClient {
   get(this: void, taskId: string): Promise<GenerationTaskDetail>;
   getProgress(this: void, taskId: string): Promise<GenerationTaskProgress>;
   queryVideoTaskNow(this: void, taskId: string): Promise<void>;
-  /**
-   * 取消在途生成任务。
-   *
-   * 后端命令 `cancel_generation_task` 会置运行时取消位、唤醒轮询并把任务落成
-   * `cancelled` 终态；远端任务本身不会被取消（供应商侧无取消接口），但本机不再
-   * 轮询、不再落盘产物。
-   */
+  /** 仅请求供应商支持的撤销，供应商确认后返回已取消的记录。 */
   cancel(this: void, taskId: string): Promise<GenerationTaskDetail>;
 }
 
 export const generationClient: GenerationTaskClient = {
-  start: (command) => invokeDesktop("start_generation", stringSchema, { command }),
+  start: async (command) => {
+    if (command.clientTaskId) {
+      return invokeDesktop("start_generation", stringSchema, { command });
+    }
+    const taskId = crypto.randomUUID();
+    try {
+      return await invokeDesktop("start_generation", stringSchema, {
+        command: { ...command, clientTaskId: taskId },
+      });
+    } catch (error) {
+      // The desktop can persist the task before the WebView receives the reply.
+      const receipt = await generationClient.getProgress(taskId).catch(() => null);
+      if (receipt?.summary.id === taskId) return taskId;
+      throw error;
+    }
+  },
   list: (query) => invokeDesktop("list_generation_tasks", generationTaskPageSchema, { query }),
   get: (taskId) => invokeDesktop("get_generation_task", generationTaskDetailSchema, { taskId }),
   getProgress: (taskId) =>
@@ -1822,6 +2008,8 @@ export const generationClient: GenerationTaskClient = {
  * 后台跑，前端按任务轮询。走管线的话一次几十秒的模型调用会按住提交按钮。
  */
 export interface StartTextGenerationCommand {
+  readonly clientTaskId?: string;
+  readonly videoPromptReverse?: boolean;
   readonly canvasId: string;
   readonly sourceNodeId: string;
   readonly providerConnectionId: string;
@@ -1841,8 +2029,8 @@ export const textGenerationClient: TextGenerationClient = {
 };
 
 /** Create a separate final task from a reviewed draft using its frozen credential scope. */
-export function promoteSeedanceDraft(taskId: string): Promise<string> {
-  return invokeDesktop("promote_seedance_draft", stringSchema, { taskId });
+export function promoteSeedanceDraft(taskId: string, resolution: import("./seedanceDraft").SeedanceDraftFinalResolution): Promise<string> {
+  return invokeDesktop("promote_seedance_draft", stringSchema, { taskId, resolution });
 }
 
 /* ── 智能剪辑（video clip）合成请求 ───────────────────────────────────── */
@@ -1949,11 +2137,18 @@ export interface RemoteVideoTaskPage {
 
 export interface RemoteVideoTaskClient {
   list(this: void, query: RemoteVideoTaskQuery): Promise<RemoteVideoTaskPage>;
+  restore(this: void, command: {
+    readonly providerConnectionId: string;
+    readonly tokenGroup?: string | null | undefined;
+    readonly remoteTaskId: string;
+    readonly submitTime: number;
+  }): Promise<GenerationResultRecord>;
 }
 
 export const remoteVideoTaskClient: RemoteVideoTaskClient = {
   list: (command) =>
     invokeDesktop("list_remote_video_tasks", remoteVideoTaskPageSchema, { command }),
+  restore: (command) => invokeDesktop("restore_remote_video", generationResultRecordSchema, { command }),
 };
 
 /** 画布文档（本地 SQLite 持久化），document 为版本化的画布状态 JSON。 */
@@ -1992,6 +2187,26 @@ export const canvasDocumentClient: CanvasDocumentClient = {
   delete: (canvasId) => invokeDesktopVoid("delete_canvas_document", { canvasId }),
 };
 
+/** 应用内本地 MCP 服务的连接信息。URL 含本机访问令牌，只显示在当前桌面应用里。 */
+export interface CanvasMcpInfo {
+  readonly running: boolean;
+  readonly url: string | null;
+  readonly command: string | null;
+  readonly error: string | null;
+}
+
+export const canvasMcpInfoSchema = v.object({
+  running: v.boolean(),
+  url: v.nullable(v.string()),
+  command: v.nullable(v.string()),
+  error: v.nullable(v.string()),
+});
+
+export const canvasMcpClient = {
+  info: (): Promise<CanvasMcpInfo> => invokeDesktop("canvas_mcp_info", canvasMcpInfoSchema),
+  installCodexPlugin: (): Promise<void> => invokeDesktopVoid("install_canvas_codex_plugin"),
+};
+
 /**
  * 窗口关闭兜底。
  *
@@ -2003,23 +2218,349 @@ export const canvasDocumentClient: CanvasDocumentClient = {
  * 这时窗口的去留由前端决定，不能再被兜底强杀（否则与「窗口保持打开」的提示
  * 自相矛盾）。
  */
-export const windowCloseClient = {
-  cancelForcedClose: (): Promise<void> => invokeDesktopVoid("cancel_forced_window_close"),
+export type NotificationTaskKind = "generation" | "export" | "download" | "agent";
+export type AgentCompletionNotification = "inApp" | "system" | "off";
+
+export interface AuthorizedComputerApp {
+  readonly id: string;
+  readonly name: string;
+  readonly target: string;
+  readonly authorizedAt: string;
+}
+
+export interface GeneralSettings {
+  readonly showInTray: boolean;
+  readonly launchAtLogin: boolean;
+  readonly keepAwake: boolean;
+  readonly autoDownloadUpdates: boolean;
+  readonly notifyGeneration: boolean;
+  readonly notifyExport: boolean;
+  readonly notifyDownload: boolean;
+  readonly highPerformanceCanvas: boolean;
+  readonly agentAutoGenerate: boolean;
+  readonly agentCompletionNotification: AgentCompletionNotification;
+  readonly computerUseEnabled: boolean;
+  readonly computerAllowLocalFiles: boolean;
+  readonly computerAllowShellCommand: boolean;
+  readonly computerAllowOpenExternal: boolean;
+  readonly computerConfirmBeforeRun: boolean;
+  readonly computerAllowAnyApp: boolean;
+  readonly computerBrowserEnabled: boolean;
+  readonly computerBrowserAllowAllSites: boolean;
+  readonly computerBrowserAllowedSites: readonly string[];
+  readonly computerBrowserBlockedSites: readonly string[];
+  readonly computerAuthorizedApps: readonly AuthorizedComputerApp[];
+  readonly cacheLimitMb: number;
+  readonly cacheDirectory: string | null;
+}
+
+export interface SaveGeneralSettingsPatch {
+  readonly showInTray?: boolean;
+  readonly launchAtLogin?: boolean;
+  readonly keepAwake?: boolean;
+  readonly autoDownloadUpdates?: boolean;
+  readonly notifyGeneration?: boolean;
+  readonly notifyExport?: boolean;
+  readonly notifyDownload?: boolean;
+  readonly highPerformanceCanvas?: boolean;
+  readonly agentAutoGenerate?: boolean;
+  readonly agentCompletionNotification?: AgentCompletionNotification;
+  readonly computerUseEnabled?: boolean;
+  readonly computerAllowLocalFiles?: boolean;
+  readonly computerAllowShellCommand?: boolean;
+  readonly computerAllowOpenExternal?: boolean;
+  readonly computerConfirmBeforeRun?: boolean;
+  readonly computerAllowAnyApp?: boolean;
+  readonly computerBrowserEnabled?: boolean;
+  readonly computerBrowserAllowAllSites?: boolean;
+  readonly computerBrowserAllowedSites?: readonly string[];
+  readonly computerBrowserBlockedSites?: readonly string[];
+  readonly computerAuthorizedApps?: readonly AuthorizedComputerApp[];
+  readonly cacheLimitMb?: number;
+  readonly cacheDirectory?: string | null;
+}
+
+export interface CacheStatus {
+  readonly usedBytes: number;
+  readonly previewCacheBytes: number;
+  readonly thumbnailCacheBytes: number;
+  readonly fileCount: number;
+  readonly activeDirectory: string;
+  readonly defaultDirectory: string;
+  readonly customDirectory: string | null;
+  readonly limitMb: number;
+}
+
+let highPerformanceCanvasEnabled = true;
+const highPerformanceCanvasListeners = new Set<() => void>();
+
+export function getHighPerformanceCanvasEnabled(): boolean {
+  return highPerformanceCanvasEnabled;
+}
+
+export function setHighPerformanceCanvasEnabled(enabled: boolean): void {
+  if (highPerformanceCanvasEnabled === enabled) return;
+  highPerformanceCanvasEnabled = enabled;
+  for (const listener of highPerformanceCanvasListeners) listener();
+}
+
+export function subscribeHighPerformanceCanvas(listener: () => void): () => void {
+  highPerformanceCanvasListeners.add(listener);
+  return () => {
+    highPerformanceCanvasListeners.delete(listener);
+  };
+}
+
+let agentAutoGenerateEnabled = false;
+let agentCompletionNotificationMode: AgentCompletionNotification = "inApp";
+
+export interface AgentSettingsUpdate {
+  readonly autoGenerate: boolean;
+  readonly completionNotification: AgentCompletionNotification;
+  readonly changedAutoGenerate: boolean;
+  readonly changedNotification: boolean;
+}
+
+const agentSettingsListeners = new Set<(update: AgentSettingsUpdate) => void>();
+
+export function getAgentAutoGenerateEnabled(): boolean {
+  return agentAutoGenerateEnabled;
+}
+
+export function getAgentCompletionNotification(): AgentCompletionNotification {
+  return agentCompletionNotificationMode;
+}
+
+function syncAgentSettings(
+  autoGenerate: boolean,
+  completionNotification: AgentCompletionNotification,
+  changedAutoGenerate: boolean,
+  changedNotification: boolean,
+): void {
+  const prevAuto = agentAutoGenerateEnabled;
+  const prevNotify = agentCompletionNotificationMode;
+  agentAutoGenerateEnabled = autoGenerate;
+  agentCompletionNotificationMode = completionNotification;
+  if (!changedAutoGenerate && !changedNotification && prevAuto === autoGenerate && prevNotify === completionNotification) {
+    return;
+  }
+  const update: AgentSettingsUpdate = {
+    autoGenerate,
+    completionNotification,
+    changedAutoGenerate,
+    changedNotification,
+  };
+  for (const listener of agentSettingsListeners) listener(update);
+}
+
+export function subscribeAgentSettings(listener: (update: AgentSettingsUpdate) => void): () => void {
+  agentSettingsListeners.add(listener);
+  return () => {
+    agentSettingsListeners.delete(listener);
+  };
+}
+
+export interface ComputerUseSettings {
+  readonly enabled: boolean;
+  readonly allowLocalFiles: boolean;
+  readonly allowShellCommand: boolean;
+  readonly allowOpenExternal: boolean;
+  readonly confirmBeforeRun: boolean;
+  readonly allowAnyApp: boolean;
+  readonly browserEnabled: boolean;
+  readonly browserAllowAllSites: boolean;
+  readonly browserAllowedSites: readonly string[];
+  readonly browserBlockedSites: readonly string[];
+  readonly authorizedApps: readonly AuthorizedComputerApp[];
+}
+
+let computerUseSettingsState: ComputerUseSettings = {
+  enabled: true,
+  allowLocalFiles: true,
+  allowShellCommand: true,
+  allowOpenExternal: true,
+  confirmBeforeRun: true,
+  allowAnyApp: false,
+  browserEnabled: true,
+  browserAllowAllSites: false,
+  browserAllowedSites: [],
+  browserBlockedSites: [],
+  authorizedApps: [],
 };
 
-/** 提示词优化模式：决定注入哪份内置提示词方法作为文本模型的系统提示词。 */
-export type PromptOptimizationMode =
-  | "seedance_2_0"
-  | "seedance_2_5"
-  | "wan_3_0"
-  | "minimax_h3"
-  | "realistic_character"
-  | "fpv_path"
-  | "fight_prompt_master"
-  | "cinematic_dialogue";
+const computerUseSettingsListeners = new Set<(settings: ComputerUseSettings) => void>();
 
-/** 文本技能模式；完整技能库随应用编译，运行时保留核心合同并按需选择参考资料。 */
-export type TextSkillMode = PromptOptimizationMode | "screenplay" | "viral_remix";
+export function getComputerUseSettings(): ComputerUseSettings {
+  return computerUseSettingsState;
+}
+
+function syncComputerUseSettings(next: ComputerUseSettings): void {
+  computerUseSettingsState = next;
+  for (const listener of computerUseSettingsListeners) listener(next);
+}
+
+export function subscribeComputerUseSettings(
+  listener: (settings: ComputerUseSettings) => void,
+): () => void {
+  computerUseSettingsListeners.add(listener);
+  return () => {
+    computerUseSettingsListeners.delete(listener);
+  };
+}
+
+export const generalSettingsClient = {
+  async get(): Promise<GeneralSettings> {
+    const payload = await invokeDesktop("get_general_settings", generalSettingsSchema);
+    setHighPerformanceCanvasEnabled(payload.highPerformanceCanvas);
+    syncAgentSettings(payload.agentAutoGenerate, payload.agentCompletionNotification, false, false);
+    syncComputerUseSettings({
+      enabled: payload.computerUseEnabled,
+      allowLocalFiles: payload.computerAllowLocalFiles,
+      allowShellCommand: payload.computerAllowShellCommand,
+      allowOpenExternal: payload.computerAllowOpenExternal,
+      confirmBeforeRun: payload.computerConfirmBeforeRun,
+      allowAnyApp: payload.computerAllowAnyApp,
+      browserEnabled: payload.computerBrowserEnabled,
+      browserAllowAllSites: payload.computerBrowserAllowAllSites,
+      browserAllowedSites: payload.computerBrowserAllowedSites,
+      browserBlockedSites: payload.computerBrowserBlockedSites,
+      authorizedApps: payload.computerAuthorizedApps,
+    });
+    return {
+      showInTray: payload.showInTray,
+      launchAtLogin: payload.launchAtLogin,
+      keepAwake: payload.keepAwake,
+      autoDownloadUpdates: payload.autoDownloadUpdates,
+      notifyGeneration: payload.notifyGeneration,
+      notifyExport: payload.notifyExport,
+      notifyDownload: payload.notifyDownload,
+      highPerformanceCanvas: payload.highPerformanceCanvas,
+      agentAutoGenerate: payload.agentAutoGenerate,
+      agentCompletionNotification: payload.agentCompletionNotification,
+      computerUseEnabled: payload.computerUseEnabled,
+      computerAllowLocalFiles: payload.computerAllowLocalFiles,
+      computerAllowShellCommand: payload.computerAllowShellCommand,
+      computerAllowOpenExternal: payload.computerAllowOpenExternal,
+      computerConfirmBeforeRun: payload.computerConfirmBeforeRun,
+      computerAllowAnyApp: payload.computerAllowAnyApp,
+      computerBrowserEnabled: payload.computerBrowserEnabled,
+      computerBrowserAllowAllSites: payload.computerBrowserAllowAllSites,
+      computerBrowserAllowedSites: payload.computerBrowserAllowedSites,
+      computerBrowserBlockedSites: payload.computerBrowserBlockedSites,
+      computerAuthorizedApps: payload.computerAuthorizedApps,
+      cacheLimitMb: payload.cacheLimitMb,
+      cacheDirectory: payload.cacheDirectory ?? null,
+    };
+  },
+  async save(patch: SaveGeneralSettingsPatch): Promise<GeneralSettings> {
+    const payload = await invokeDesktop("save_general_settings", generalSettingsSchema, { patch });
+    setHighPerformanceCanvasEnabled(payload.highPerformanceCanvas);
+    syncAgentSettings(
+      payload.agentAutoGenerate,
+      payload.agentCompletionNotification,
+      patch.agentAutoGenerate !== undefined,
+      patch.agentCompletionNotification !== undefined,
+    );
+    syncComputerUseSettings({
+      enabled: payload.computerUseEnabled,
+      allowLocalFiles: payload.computerAllowLocalFiles,
+      allowShellCommand: payload.computerAllowShellCommand,
+      allowOpenExternal: payload.computerAllowOpenExternal,
+      confirmBeforeRun: payload.computerConfirmBeforeRun,
+      allowAnyApp: payload.computerAllowAnyApp,
+      browserEnabled: payload.computerBrowserEnabled,
+      browserAllowAllSites: payload.computerBrowserAllowAllSites,
+      browserAllowedSites: payload.computerBrowserAllowedSites,
+      browserBlockedSites: payload.computerBrowserBlockedSites,
+      authorizedApps: payload.computerAuthorizedApps,
+    });
+    return {
+      showInTray: payload.showInTray,
+      launchAtLogin: payload.launchAtLogin,
+      keepAwake: payload.keepAwake,
+      autoDownloadUpdates: payload.autoDownloadUpdates,
+      notifyGeneration: payload.notifyGeneration,
+      notifyExport: payload.notifyExport,
+      notifyDownload: payload.notifyDownload,
+      highPerformanceCanvas: payload.highPerformanceCanvas,
+      agentAutoGenerate: payload.agentAutoGenerate,
+      agentCompletionNotification: payload.agentCompletionNotification,
+      computerUseEnabled: payload.computerUseEnabled,
+      computerAllowLocalFiles: payload.computerAllowLocalFiles,
+      computerAllowShellCommand: payload.computerAllowShellCommand,
+      computerAllowOpenExternal: payload.computerAllowOpenExternal,
+      computerConfirmBeforeRun: payload.computerConfirmBeforeRun,
+      computerAllowAnyApp: payload.computerAllowAnyApp,
+      computerBrowserEnabled: payload.computerBrowserEnabled,
+      computerBrowserAllowAllSites: payload.computerBrowserAllowAllSites,
+      computerBrowserAllowedSites: payload.computerBrowserAllowedSites,
+      computerBrowserBlockedSites: payload.computerBrowserBlockedSites,
+      computerAuthorizedApps: payload.computerAuthorizedApps,
+      cacheLimitMb: payload.cacheLimitMb,
+      cacheDirectory: payload.cacheDirectory ?? null,
+    };
+  },
+  async openSystemNotificationSettings(): Promise<void> {
+    await invokeDesktopVoid("open_system_notification_settings");
+  },
+  async openSystemComputerPermissions(): Promise<void> {
+    await invokeDesktopVoid("open_system_computer_permissions");
+  },
+  async getCacheStatus(): Promise<CacheStatus> {
+    const payload = await invokeDesktop("get_cache_status", cacheStatusSchema);
+    return {
+      usedBytes: payload.usedBytes,
+      previewCacheBytes: payload.previewCacheBytes,
+      thumbnailCacheBytes: payload.thumbnailCacheBytes,
+      fileCount: payload.fileCount,
+      activeDirectory: payload.activeDirectory,
+      defaultDirectory: payload.defaultDirectory,
+      customDirectory: payload.customDirectory ?? null,
+      limitMb: payload.limitMb,
+    };
+  },
+  async clearCache(): Promise<CacheStatus> {
+    const payload = await invokeDesktop("clear_app_cache", cacheStatusSchema);
+    return {
+      usedBytes: payload.usedBytes,
+      previewCacheBytes: payload.previewCacheBytes,
+      thumbnailCacheBytes: payload.thumbnailCacheBytes,
+      fileCount: payload.fileCount,
+      activeDirectory: payload.activeDirectory,
+      defaultDirectory: payload.defaultDirectory,
+      customDirectory: payload.customDirectory ?? null,
+      limitMb: payload.limitMb,
+    };
+  },
+  async openLogDirectory(): Promise<string> {
+    return invokeDesktop("open_log_directory", stringSchema);
+  },
+  async exportDiagnosticLogs(destinationPath: string): Promise<{
+    readonly path: string;
+    readonly fileCount: number;
+    readonly totalBytes: number;
+  }> {
+    const payload = await invokeDesktop("export_diagnostic_logs", diagnosticExportResultSchema, {
+      destinationPath,
+    });
+    return {
+      path: payload.path,
+      fileCount: payload.fileCount,
+      totalBytes: payload.totalBytes,
+    };
+  },
+};
+
+export function notifyTaskEvent(kind: NotificationTaskKind, title: string, body: string): void {
+  if (!isDesktopRuntime()) return;
+  void invokeDesktopVoid("send_task_notification", { kind, title, body }).catch(() => undefined);
+}
+
+export const windowCloseClient = {
+  cancelForcedClose: (): Promise<void> => invokeDesktopVoid("cancel_forced_window_close"),
+  completeClose: (): Promise<"hidden" | "quit" | "close"> =>
+    invokeDesktop("complete_main_window_close", mainWindowCloseActionSchema),
+};
 
 /** 文本模型请求注入系统提示词的历史上下文条目。 */
 export interface PromptOptimizationContextEntry {
@@ -2067,11 +2608,12 @@ export interface OptimizeVideoPromptCommand {
   readonly sourceNodeId?: string;
   readonly providerConnectionId: string;
   readonly modelDefinitionId: string;
-  readonly mode: TextSkillMode | "video_prompt";
+  readonly mode: "general_prompt" | "video_prompt" | "screenplay";
   /** 悬浮文本生成器走通用文本合同，不加载视频提示词技能。 */
   readonly generalText?: boolean;
   /** 脚本生成器使用后端内置的结构化分镜合同。 */
   readonly scriptGenerator?: boolean;
+  readonly scriptTargetSeconds?: number | undefined;
   /** 针对既有镜头智能合成图片及视频提示词。 */
   readonly scriptPromptCompose?: boolean;
   readonly userPrompt: string;
@@ -2092,11 +2634,11 @@ export interface OptimizedPromptResult {
 }
 
 export interface PromptNodeClient {
-  run(this: void, command: OptimizeVideoPromptCommand): Promise<OptimizedPromptResult>;
+  run(this: void, command: OptimizeVideoPromptCommand, clientTaskId?: string): Promise<OptimizedPromptResult>;
 }
 
 export const promptNodeClient: PromptNodeClient = {
-  run: (command) => invokeDesktop("run_prompt_node", optimizedPromptResultSchema, { command }),
+  run: (command, clientTaskId) => invokeDesktop("run_prompt_node", optimizedPromptResultSchema, { command, clientTaskId }),
 };
 
 /**
@@ -2155,6 +2697,10 @@ export interface GenerationTextDeltaEvent {
   readonly sourceNodeId: string;
   readonly canvasId: string;
   readonly delta: string;
+}
+
+export function subscribeGenerationTextDeltas(handler: (event: GenerationTextDeltaEvent) => void): () => void {
+  return subscribeBackendEvent("generation:text-delta", generationTextDeltaEventSchema, handler);
 }
 
 export interface GenerationStateChangedEvent {
@@ -2445,13 +2991,20 @@ export interface MediaClient {
    * 生成本地图片的缩略图（磁盘缓存，源文件变化或尺寸变化时重新生成）。
    * 格式不可缩放或文件缺失时返回 null；卡片显示不可用状态，避免解码原图。
    */
-  createThumbnail: (sourcePath: string, maxDimension?: number) => Promise<MediaThumbnail | null>;
+  createThumbnail: (
+    sourcePath: string,
+    maxDimension?: number,
+    videoPreset?: VideoPosterPreset,
+  ) => Promise<MediaThumbnail | null>;
 }
 
+export type VideoPosterPreset = "shortDrama";
+
 export const mediaClient: MediaClient = {
-  createThumbnail: (sourcePath, maxDimension) =>
+  createThumbnail: (sourcePath, maxDimension, videoPreset) =>
     invokeDesktop("create_media_thumbnail", nullableMediaThumbnailSchema, {
       sourcePath,
       maxDimension: maxDimension ?? null,
+      videoPreset: videoPreset ?? null,
     }),
 };

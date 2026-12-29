@@ -1,5 +1,7 @@
 import { memo, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { CanvasSelect } from "../../components/CanvasSelect";
+import { useModalFocusTrap } from "../../components/useModalFocusTrap";
 import { LibTVMediaIcon } from "./LibTVMediaIcon";
 import "./CanvasTextGenerator.css";
 
@@ -13,7 +15,7 @@ import "./CanvasTextGenerator.css";
  * - 右上角一枚 28×28 的展开键。
  *
  * 模型来自本项目的供应商目录；消耗位显示 `—`，因为项目没有原站的积分计价。
- * 展开键采用本项目的长文本编辑行为，原站的对应行为尚未确认。
+ * 展开后在居中编辑面板中继续使用同一份提示词和模型。
  */
 export interface CanvasTextGeneratorModelOption {
   /** `providerId::modelDefinitionId`，与本项目模型绑定的作用域格式一致。 */
@@ -46,8 +48,7 @@ export interface CanvasTextGeneratorPanelProps {
   /**
    * 展开键的通知回调。
    *
-   * 展开态本身由面板内部持有（提示词区拉高到可写长稿）；
-   * 原站这一键的具体行为没有逆向出来，这里只保证「点得动、有反馈」。
+   * 展开态由面板内部持有。
    */
   readonly onExpand?: (() => void) | undefined;
   readonly placeholder: string;
@@ -86,12 +87,19 @@ export const CanvasTextGeneratorPanel = memo(function CanvasTextGeneratorPanel({
   const promptId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
+  const promptRef = useRef<HTMLTextAreaElement>(null);
+  const expandRef = useRef<HTMLButtonElement>(null);
+  const trap = useModalFocusTrap({
+    active: expanded, initialFocusRef: promptRef, returnFocusRef: expandRef,
+    onEscape: () => setExpanded(false),
+  });
   const trimmed = value.trim();
   const canSubmit = (trimmed.length > 0 || allowEmpty) && !submitting && !disabled && modelReady;
   const canTranslate = trimmed.length > 0 && !translating && !disabled;
 
   // 跟随画布缩放，同时把面板约束在画布可见范围；靠边时允许翻到节点上方。
   useLayoutEffect(() => {
+    if (expanded) return;
     const panel = panelRef.current;
     const surface = panel?.parentElement;
     const viewport = panel?.closest<HTMLElement>(".canvas-viewport");
@@ -99,8 +107,7 @@ export const CanvasTextGeneratorPanel = memo(function CanvasTextGeneratorPanel({
     const flowNode = panel?.closest<HTMLElement>(".react-flow__node");
     if (!panel || !surface || !viewport) return;
     const scriptPanel = panel.classList.contains("canvas-text-generator--script");
-    const dock = scriptPanel
-      ? viewport.closest(".canvas-stage")?.querySelector(".canvas-bottom-dock-row") : null;
+    const dock = document.querySelector(".canvas-viewport-dock");
     const header = scriptPanel ? surface.querySelector(".canvas-gen-node__header") : null;
     let frame = 0;
     const place = () => {
@@ -154,10 +161,14 @@ export const CanvasTextGeneratorPanel = memo(function CanvasTextGeneratorPanel({
       window.removeEventListener("resize", schedule);
       if (frame) window.cancelAnimationFrame(frame);
     };
-  }, []);
+  }, [expanded]);
 
-  return (
-    <div ref={panelRef} className={`canvas-text-generator${expanded ? " is-expanded" : ""}${className ? ` ${className}` : ""}`}>
+  const panel = (
+    <div ref={expanded ? trap.ref : panelRef}
+      role={expanded ? "dialog" : undefined} aria-modal={expanded || undefined}
+      aria-label={expanded ? "编辑生成提示词" : undefined}
+      tabIndex={expanded ? trap.containerProps.tabIndex : undefined}
+      className={`canvas-text-generator${expanded ? " is-expanded" : ""}${className ? ` ${className}` : ""}`}>
       <div className="canvas-text-generator__body">
         {toolbar ? <div className="canvas-text-generator__toolbar">{toolbar}</div> : null}
         <div className="canvas-text-generator__prompt">
@@ -165,6 +176,7 @@ export const CanvasTextGeneratorPanel = memo(function CanvasTextGeneratorPanel({
             生成提示词
           </label>
           <textarea
+            ref={promptRef}
             id={promptId}
             className="canvas-text-generator__input"
             value={value}
@@ -179,6 +191,9 @@ export const CanvasTextGeneratorPanel = memo(function CanvasTextGeneratorPanel({
           <CanvasSelect
             ariaLabel={modelLabel}
             className="canvas-text-generator__model"
+            preferAbove
+            menuClassName={className?.includes("canvas-text-generator--text") ? "canvas-text-model-menu" : undefined}
+            menuWidth={className?.includes("canvas-text-generator--text") ? 432 : undefined}
             value={modelValue}
             options={modelOptions}
               triggerValue={className?.includes("canvas-text-generator--text") ? {
@@ -198,14 +213,15 @@ export const CanvasTextGeneratorPanel = memo(function CanvasTextGeneratorPanel({
               className="canvas-text-generator__icon-button"
               data-tooltip="翻译提示词"
               aria-label="翻译提示词"
-              disabled={!canTranslate}
+            disabled={!canTranslate || submitting}
+            aria-busy={translating}
               onMouseDown={(event) => event.stopPropagation()}
               onClick={(event) => {
                 event.stopPropagation();
                 onTranslate();
               }}
             >
-              <LibTVMediaIcon name="translate" size={16} />
+              <LibTVMediaIcon name="translate" size={16} className={translating ? "spin-icon" : ""} />
             </button>
             <span
               className="canvas-text-generator__cost"
@@ -233,6 +249,7 @@ export const CanvasTextGeneratorPanel = memo(function CanvasTextGeneratorPanel({
         </div>
       </div>
       <button
+        ref={expanded ? undefined : expandRef}
         type="button"
         className="canvas-text-generator__expand"
         aria-label={expanded ? "收起编辑提示词" : "展开编辑提示词"}
@@ -249,4 +266,8 @@ export const CanvasTextGeneratorPanel = memo(function CanvasTextGeneratorPanel({
       </button>
     </div>
   );
+  return expanded ? createPortal(<div className="canvas-text-generator__scrim"
+    onMouseDown={event => { if (event.target === event.currentTarget) setExpanded(false); }}>
+    {panel}
+  </div>, document.body) : panel;
 });

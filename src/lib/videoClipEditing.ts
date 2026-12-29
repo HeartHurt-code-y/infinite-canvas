@@ -49,12 +49,61 @@ export interface ClipTimelineSettings {
   readonly muted: boolean;
   readonly instructions: string;
   readonly overlays: readonly ClipOverlay[];
+  readonly audio: readonly ClipAudio[];
+  readonly visuals?: readonly ClipVisual[];
+  readonly audioMuted: boolean;
+  readonly localOnly: boolean;
 }
-export const DEFAULT_CLIP_SETTINGS: ClipTimelineSettings = { format: "mp4", subtitles: "soft", muted: false, instructions: "", overlays: [] };
+export interface ClipAudio {
+  readonly id: string;
+  readonly target: ExplicitMediaTarget;
+  readonly sourceIdentity: string;
+  readonly name: string;
+  readonly offset: number;
+  readonly start: number;
+  readonly end: number;
+  readonly volume: number;
+  readonly fade: boolean;
+  readonly speed?: number;
+  readonly muted?: boolean;
+  readonly fadeIn?: number;
+  readonly fadeOut?: number;
+  readonly role?: "narration" | "background_music" | "sound_effect";
+}
+export const CLIP_VISUAL_CORNERS = ["top_left", "top_right", "bottom_left", "bottom_right"] as const;
+export interface ClipVisual {
+  readonly id: string;
+  readonly target: ExplicitMediaTarget;
+  readonly sourceIdentity: string;
+  readonly name: string;
+  readonly offset: number;
+  readonly start: number;
+  readonly end: number;
+  readonly mode: "b_roll" | "picture_in_picture";
+  readonly corner: typeof CLIP_VISUAL_CORNERS[number];
+  readonly scale: number;
+}
+export const clipAudioDuration = (track: ClipAudio) => (track.end - track.start) / (track.speed ?? 1);
+export const DEFAULT_CLIP_SETTINGS: ClipTimelineSettings = { format: "mp4", subtitles: "soft", muted: false, instructions: "", overlays: [], audio: [], audioMuted: false, localOnly: false };
 const secondsSchema = v.pipe(v.number(), v.finite(), v.minValue(0));
 const percent = v.pipe(v.number(), v.finite(), v.minValue(0), v.maxValue(100));
 const overlaySchema = v.object({ id: v.string(), kind: v.picklist(["text", "subtitle"]), text: v.pipe(v.string(), v.maxLength(2000)), start: secondsSchema, end: secondsSchema, x: percent, y: percent, size: v.pipe(v.number(), v.finite(), v.minValue(1), v.maxValue(20)), color: v.pipe(v.string(), v.regex(/^#[0-9a-fA-F]{6}$/)), background: v.boolean(), bold: v.boolean(), font: v.exactOptional(v.nullable(fontRefSchema)), weight: v.exactOptional(v.pipe(v.number(), v.integer(), v.minValue(100), v.maxValue(900))), highlight: v.exactOptional(highlightSchema), animation: v.exactOptional(animationSchema) });
-const settingsSchema = v.object({ format: v.picklist(["mp4", "webm"]), subtitles: v.picklist(["soft", "burn", "hidden"]), muted: v.optional(v.boolean(), false), instructions: v.optional(v.pipe(v.string(), v.maxLength(20000)), ""), overlays: v.pipe(v.array(overlaySchema), v.maxLength(200)) });
+const audioSchema = v.object({ id: v.string(), target: targetSchema, sourceIdentity: v.pipe(v.string(), v.nonEmpty()), name: v.string(), offset: secondsSchema, start: secondsSchema, end: secondsSchema, volume: v.pipe(v.number(), v.finite(), v.minValue(0), v.maxValue(2)), fade: v.boolean(), role: v.exactOptional(v.picklist(["narration", "background_music", "sound_effect"])),
+  speed: v.exactOptional(v.pipe(v.number(), v.finite(), v.minValue(0.5), v.maxValue(2))), muted: v.exactOptional(v.boolean()),
+  fadeIn: v.exactOptional(v.pipe(secondsSchema, v.maxValue(300))), fadeOut: v.exactOptional(v.pipe(secondsSchema, v.maxValue(300))) });
+const visualSchema = v.object({
+  id: v.string(), target: targetSchema, sourceIdentity: v.pipe(v.string(), v.nonEmpty()), name: v.string(),
+  start: secondsSchema, end: secondsSchema, offset: secondsSchema,
+  mode: v.picklist(["b_roll", "picture_in_picture"]), corner: v.picklist(CLIP_VISUAL_CORNERS),
+  scale: v.pipe(v.number(), v.finite(), v.minValue(.15), v.maxValue(.75)),
+});
+const settingsSchema = v.object({
+  format: v.picklist(["mp4", "webm"]), subtitles: v.picklist(["soft", "burn", "hidden"]), muted: v.optional(v.boolean(), false),
+  instructions: v.optional(v.pipe(v.string(), v.maxLength(20000)), ""), overlays: v.pipe(v.array(overlaySchema), v.maxLength(200)),
+  audio: v.optional(v.pipe(v.array(audioSchema), v.maxLength(30)), []),
+  visuals: v.optional(v.pipe(v.array(visualSchema), v.maxLength(30)), []),
+  audioMuted: v.optional(v.boolean(), false), localOnly: v.optional(v.boolean(), false),
+});
 const clipSchema = v.object({ target: targetSchema, sourceIdentity: v.exactOptional(v.nullable(v.string())), name: v.string(), start: secondsSchema, end: secondsSchema, volume: v.pipe(v.number(), v.finite(), v.minValue(0), v.maxValue(2)), fade: v.boolean(), caption: v.pipe(v.string(), v.maxLength(2000)), transition: v.exactOptional(v.nullable(v.object({ kind: v.picklist(["fade", "black", "white"]), seconds: v.pipe(v.number(), v.finite(), v.minValue(0.04), v.maxValue(2)) }))) });
 const projectSchema = v.object({ version: v.literal(1), name: v.string(), params: v.object({
   aspectRatio: v.picklist(["21:9", "16:9", "9:16", "1:1", "4:3", "3:4"]),
@@ -78,7 +127,12 @@ export async function importClipProject() {
   return readClipProject(path);
 }
 const agentStepSchema = v.object({ key: v.string(), tool: v.string(), label: v.string(), status: v.string(), taskId: v.nullable(v.string()), detail: v.nullable(v.string()) });
-const agentOutputSchema = v.object({ id: v.string(), name: v.string(), path: v.string(), projectPath: v.string(), subtitlePath: v.string(), durationSeconds: v.number() });
+const mixSegmentSchema = v.object({
+  path: v.string(), name: v.string(), durationSeconds: secondsSchema, sourceNodeKey: v.nullable(v.string()), clip: clipSchema,
+  audio: v.array(v.object({ path: v.string(), name: v.string(), sourceNodeKey: v.nullable(v.string()), track: audioSchema })),
+});
+const agentOutputSchema = v.object({ id: v.string(), name: v.string(), path: v.string(), projectPath: v.string(),
+  subtitlePath: v.string(), durationSeconds: v.number(), mixSegments: v.optional(v.array(mixSegmentSchema), []) });
 const agentReceiptSchema = v.object({
   version: v.string(), mode: v.string(), summary: v.string(), steps: v.array(agentStepSchema), outputs: v.array(agentOutputSchema), modelCallLimit: v.number(), planningRoundLimit: v.number(),
 });
@@ -102,6 +156,7 @@ export const clipJobSchema = v.object({
   settings: v.optional(settingsSchema, { format: "mp4", subtitles: "soft", muted: false, instructions: "", overlays: [] }),
 });
 export type ClipRenderJob = v.InferOutput<typeof clipJobSchema>;
+export type ClipAgentOutput = v.InferOutput<typeof agentOutputSchema>;
 export interface StartClipRender {
   readonly requestId: string;
   readonly canvasId: string;
@@ -112,8 +167,11 @@ export interface StartClipRender {
   readonly planner: StartGenerationCommand | null;
   readonly agent?: ClipAgentRequest | null;
   readonly settings?: ClipTimelineSettings;
+  readonly shortDramaAssembly?: boolean;
 }
 export const clipRenderClient = {
+  detectPauses: (clips: readonly ClipEdit[]) => invokeDesktop("detect_clip_pauses", v.array(clipSchema), { clips }),
+  probeAudio: (target: ExplicitMediaTarget) => invokeDesktop("probe_clip_audio", v.object({ durationSeconds: v.pipe(secondsSchema, v.minValue(0.04)), sourceIdentity: v.pipe(v.string(), v.nonEmpty()) }), { target }),
   start: (command: StartClipRender) => invokeDesktop("start_clip_render", clipJobSchema, { command }),
   list: (canvasId: string) => invokeDesktop("list_clip_renders", v.array(clipJobSchema), { canvasId }),
   cancel: (id: string) => invokeDesktop("cancel_clip_render", clipJobSchema, { id }),

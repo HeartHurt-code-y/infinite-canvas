@@ -4,8 +4,6 @@ import {
   nearestAvailableNodePosition,
   outputNodeDimensions,
   genNodeDimensions,
-  SCREENPLAY_NODE_WIDTH,
-  SCREENPLAY_NODE_HEIGHT,
   SCRIPT_GENERATOR_NODE_SIZE,
   VIDEO_CLIP_NODE_WIDTH,
   VIDEO_CLIP_NODE_HEIGHT,
@@ -29,11 +27,11 @@ interface GroupableNode {
   readonly y: number;
   readonly name?: string | null;
   readonly libraryPickOrder?: number;
-  readonly assetGroupId?: string;
+  readonly parentId?: string;
   readonly measured?: { readonly width: number; readonly height: number };
 }
 
-/** 画布上素材组节点的 id 前缀。组本身不是持久化节点，只是成员外框和统一输出端口。 */
+/** React Flow 中父节点的 id 前缀，避免与媒体节点的 id 冲突。 */
 export const ASSET_GROUP_FLOW_PREFIX = "asset-group:";
 
 const GROUP_PAD = 20;
@@ -69,8 +67,8 @@ export function assetPickKey(
 }
 
 function withoutAssetGroup<T extends GroupableNode>(node: T): T {
-  const { assetGroupId, ...rest } = node;
-  void assetGroupId;
+  const { parentId, ...rest } = node;
+  void parentId;
   return rest as T;
 }
 
@@ -143,13 +141,13 @@ export function nextLibraryPickOrder(nodes: readonly GroupableNode[]): number {
   return max + 1;
 }
 
-/** 至少两个成员才构成可连线的组，成员按点选顺序排列。 */
+/** 分组创建后保留到最后一个成员移除，成员按点选顺序排列。 */
 export function assetGroupsFromNodes<T extends GroupableNode>(
   nodes: readonly T[],
 ): readonly AssetGroupMembership<T>[] {
   const buckets = new Map<string, T[]>();
   for (const node of nodes) {
-    const groupId = node.assetGroupId;
+    const groupId = node.parentId;
     if (typeof groupId !== "string" || groupId === "") continue;
     const bucket = buckets.get(groupId);
     if (bucket == null) buckets.set(groupId, [node]);
@@ -157,7 +155,6 @@ export function assetGroupsFromNodes<T extends GroupableNode>(
   }
   const groups: AssetGroupMembership<T>[] = [];
   for (const [groupId, members] of buckets) {
-    if (members.length < 2) continue;
     groups.push({ groupId, members: [...members].sort(compareLibraryPickOrder) });
   }
   return groups;
@@ -165,55 +162,32 @@ export function assetGroupsFromNodes<T extends GroupableNode>(
 
 /**
  * 把框选到的素材收成一个新组。
- * 已经是同一整组时不改数据。被拆散后只剩一个成员的旧组会解散。
+ * 已经是同一整组时不改数据。
  */
 export function regroupAssetNodes<T extends GroupableNode>(
   nodes: readonly T[],
   memberKeys: readonly string[],
   newGroupId: string,
+  minimum = 2,
 ): readonly T[] | null {
   const selected = new Set(memberKeys);
   const selectedNodes = nodes.filter((node) => selected.has(node.key));
-  if (selectedNodes.length < 2) return null;
+  if (selectedNodes.length < minimum) return null;
 
-  const shared = selectedNodes[0]?.assetGroupId;
+  const shared = selectedNodes[0]?.parentId;
   const alreadyGrouped =
     typeof shared === "string" &&
     shared !== "" &&
-    selectedNodes.every((node) => node.assetGroupId === shared) &&
-    nodes.every((node) => node.assetGroupId !== shared || selected.has(node.key));
-  if (alreadyGrouped) return null;
-
-  const vacated = new Set<string>();
-  for (const node of selectedNodes) {
-    if (
-      typeof node.assetGroupId === "string" &&
-      node.assetGroupId !== "" &&
-      node.assetGroupId !== newGroupId
-    ) {
-      vacated.add(node.assetGroupId);
-    }
-  }
-  const remaining = new Map<string, number>();
-  for (const groupId of vacated) {
-    let count = 0;
-    for (const node of nodes) {
-      if (node.assetGroupId === groupId && !selected.has(node.key)) count += 1;
-    }
-    remaining.set(groupId, count);
-  }
+    selectedNodes.every((node) => node.parentId === shared) &&
+    nodes.every((node) => node.parentId !== shared || selected.has(node.key));
+  if (alreadyGrouped && minimum === 2) return null;
 
   let changed = false;
   const next = nodes.map((node) => {
     if (selected.has(node.key)) {
-      if (node.assetGroupId === newGroupId) return node;
+      if (node.parentId === newGroupId) return node;
       changed = true;
-      return { ...node, assetGroupId: newGroupId };
-    }
-    const groupId = node.assetGroupId;
-    if (typeof groupId === "string" && (remaining.get(groupId) ?? 2) < 2) {
-      changed = true;
-      return withoutAssetGroup(node);
+      return { ...node, parentId: newGroupId };
     }
     return node;
   });
@@ -226,7 +200,7 @@ export function dissolveAssetGroupNodes<T extends GroupableNode>(
 ): readonly T[] | null {
   let changed = false;
   const next = nodes.map((node) => {
-    if (node.assetGroupId !== groupId) return node;
+    if (node.parentId !== groupId) return node;
     changed = true;
     return withoutAssetGroup(node);
   });
@@ -246,13 +220,13 @@ function memberSize(node: CanvasGroupMember): { readonly width: number; readonly
     case "prompt":
       return genNodeDimensions(node.kind);
     case "screenplay":
-      return node.config.scriptGenerator
-        ? { width: SCRIPT_GENERATOR_NODE_SIZE, height: SCRIPT_GENERATOR_NODE_SIZE }
-        : { width: SCREENPLAY_NODE_WIDTH, height: SCREENPLAY_NODE_HEIGHT };
+      return { width: SCRIPT_GENERATOR_NODE_SIZE, height: SCRIPT_GENERATOR_NODE_SIZE };
     case "video_clip":
       return { width: VIDEO_CLIP_NODE_WIDTH, height: VIDEO_CLIP_NODE_HEIGHT };
     case "director":
       return { width: DIRECTOR_NODE_SIZE, height: DIRECTOR_NODE_SIZE };
+    case "shot_breakdown":
+      return { width: 320, height: 389 };
     default:
       return { width: PROMPT_NODE_WIDTH, height: PROMPT_NODE_HEIGHT };
   }

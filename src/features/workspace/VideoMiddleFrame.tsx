@@ -23,6 +23,7 @@ export function VideoMiddleFrame({
   objectFit = "contain",
   eager = false,
   firstFrame = false,
+  timeSeconds,
   onAspectRatioChange,
   onLoadError,
 }: {
@@ -37,6 +38,7 @@ export function VideoMiddleFrame({
   readonly eager?: boolean;
   /** 本地封面降级：只解码首帧，避开容器索引或精确 seek 不可用的问题。 */
   readonly firstFrame?: boolean;
+  readonly timeSeconds?: number | undefined;
   readonly onAspectRatioChange?: (aspectRatio: number) => void;
   /** 视频不可读（签名过期、编码不支持等）：调用方回退为类型图标。 */
   readonly onLoadError?: () => void;
@@ -47,13 +49,14 @@ export function VideoMiddleFrame({
   const [readyKey, setReadyKey] = useState<string | null>(null);
   const proxiedSrc = toMediaProxyUrl(src) ?? src;
   // 换源或滚出视口都会丢失已定位的帧：把就绪标记绑定在“当前源 + 可见性”上自动失效。
-  const frameKey = `${proxiedSrc}|${inView}`;
+  const frameKey = `${proxiedSrc}|${inView}|${timeSeconds ?? ""}`;
   const frameReady = readyKey === frameKey;
 
   return (
     <span ref={containerRef} className="media-frame-host">
       {frameReady ? null : placeholder}
       <video
+        key={timeSeconds}
         className={`${VIDEO_FRAME_CLASS}${frameReady ? ` ${VIDEO_FRAME_READY_CLASS}` : ""}`}
         style={{ objectFit }}
         src={inView ? proxiedSrc : undefined}
@@ -68,16 +71,16 @@ export function VideoMiddleFrame({
           if (video.videoWidth > 0 && video.videoHeight > 0) {
             onAspectRatioChange?.(video.videoWidth / video.videoHeight);
           }
-          if (firstFrame) return;
+          if (firstFrame && timeSeconds == null) return;
           if (Number.isFinite(video.duration) && video.duration > 0) {
-            video.currentTime = video.duration / 2;
+            video.currentTime = timeSeconds == null ? video.duration / 2 : Math.max(0, Math.min(timeSeconds, video.duration - 0.01));
             return;
           }
           // 时长不可用时（直播流等）退回首帧，避免永久停留在占位态。
           setReadyKey(frameKey);
         }}
         onSeeked={() => setReadyKey(frameKey)}
-        onLoadedData={() => setReadyKey(frameKey)}
+        onLoadedData={event => { if (timeSeconds == null || !event.currentTarget.seeking) setReadyKey(frameKey); }}
         onError={() => onLoadError?.()}
       />
     </span>

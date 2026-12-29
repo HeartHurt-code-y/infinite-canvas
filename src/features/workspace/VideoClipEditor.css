@@ -39,6 +39,25 @@
   border-radius: var(--radius-ll-float);
 }
 
+.video-clip-node > .canvas-node-toolbar {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  display: flex;
+  width: 100%;
+  height: 24px;
+  align-items: center;
+  padding: 0;
+  color: var(--nt-text-muted);
+  font-size: 13px;
+}
+
+.video-clip-node .canvas-node-toolbar__type {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .video-clip-node.is-selected .video-clip-node__card {
   border-color: var(--canvas-node-border-selected);
 }
@@ -270,7 +289,8 @@
 }
 
 .video-clip-editor__tile-placeholder {
-  display: block;
+  display: grid;
+  place-items: center;
   width: 100%;
   height: 100%;
   background: var(--nt-bg-overlay);

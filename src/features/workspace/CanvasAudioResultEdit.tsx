@@ -8,7 +8,7 @@ import { localBase64AssetRecordSchema } from "../../lib/backendSchemas";
 import { invokeDesktop } from "../../lib/ipc";
 import { toast } from "../../lib/toast";
 import { useCanvasCommands, useCanvasStore } from "../canvas/canvasStore";
-import { CanvasAudioWaveform } from "./CanvasAudioWaveform";
+import { CanvasAudioWaveform, readCanvasAudioWaveform } from "./CanvasAudioWaveform";
 import type { CanvasInlineFeatureRequest } from "./canvasFeatureCatalog";
 import { findCanvasLocalEditSource, type CanvasLocalEditSource } from "./canvasDerivedImage";
 import { LibTVMediaIcon } from "./LibTVMediaIcon";
@@ -17,7 +17,6 @@ import { assetNodeDimensions, assetNodeKey, genNodeDimensions, nearestAvailableN
   NEW_NODE_GAP, outputNodeDimensions, type AssetNodeData } from "./workspaceModel";
 
 const SPEED_STEPS = [0.1, 0.5, 1, 1.5, 2, 3, 4] as const;
-const waveSchema = v.object({ peaks: v.array(v.number()), onsets: v.array(v.number()) });
 const timingSchema = v.variant("status", [
   v.object({ status: v.literal("idle") }),
   v.object({ status: v.literal("unknown") }),
@@ -29,7 +28,8 @@ type Timing = v.InferOutput<typeof timingSchema>;
 type Edit = ({ mode: "trim" } & AudioRange) | { mode: "speed"; rate: number } | { mode: "custom" | "smart" };
 const EDIT_LABEL = { trim: "裁剪音频", speed: "音频变速", smart: "智能切分", custom: "自定义切分" } as const;
 
-export function CanvasAudioResultEdit({ nodeKey, output, duration, playerRef, providerCatalog, exporting, onDownload, onOpen, featureRequest }: {
+export function CanvasAudioResultEdit({ nodeKey, output, duration, playerRef, providerCatalog, exporting, onDownload, onOpen, featureRequest, onApplied,
+  savingVoice = false, onSaveVoice }: {
   readonly featureRequest?: CanvasInlineFeatureRequest | undefined;
   readonly nodeKey: string;
   readonly output: CanvasLocalEditSource | null;
@@ -39,6 +39,9 @@ export function CanvasAudioResultEdit({ nodeKey, output, duration, playerRef, pr
   readonly exporting: boolean;
   readonly onDownload?: (() => void) | undefined;
   readonly onOpen?: (() => void) | undefined;
+  readonly onApplied?: (() => void) | undefined;
+  readonly savingVoice?: boolean;
+  readonly onSaveVoice?: (() => void) | undefined;
 }) {
   const store = useCanvasStore();
   const commands = useCanvasCommands();
@@ -47,7 +50,7 @@ export function CanvasAudioResultEdit({ nodeKey, output, duration, playerRef, pr
   const [error, setError] = useState<unknown>(null);
   const [description, setDescription] = useState("");
   const [cutDraft, setCutDraft] = useState<string | null>(null);
-  const [wave, setWave] = useState<v.InferOutput<typeof waveSchema> | null>(null);
+  const [wave, setWave] = useState<Awaited<ReturnType<typeof readCanvasAudioWaveform>> | null>(null);
   const [waveError, setWaveError] = useState<unknown>(null);
   const [providerId, setProviderId] = useState("");
   const [timing, setTiming] = useState<{ providerId: string; receipt: Timing } | null>(null);
@@ -69,7 +72,7 @@ export function CanvasAudioResultEdit({ nodeKey, output, duration, playerRef, pr
   useEffect(() => {
     if (!sourcePath) return;
     let current = true;
-    void invokeDesktop("read_canvas_audio_waveform", waveSchema, { path: sourcePath }).then(
+    void readCanvasAudioWaveform(sourcePath).then(
       result => { if (current) setWave(result); },
       failure => { if (current) setWaveError(failure); },
     );
@@ -110,6 +113,7 @@ export function CanvasAudioResultEdit({ nodeKey, output, duration, playerRef, pr
     const focus = mode === "trim" ? root.current?.querySelector<HTMLElement>("[role=slider]") :
       panel.current?.querySelector<HTMLElement>("textarea, input, button:not(:disabled)");
     focus?.focus({ preventScroll: true });
+    if (onApplied) return;
     const dismiss = (event: PointerEvent) => {
       if (pending.current || !(event.target instanceof Element) || root.current?.contains(event.target) ||
           event.target.closest(".canvas-select__menu")) return;
@@ -118,7 +122,7 @@ export function CanvasAudioResultEdit({ nodeKey, output, duration, playerRef, pr
     };
     document.addEventListener("pointerdown", dismiss, true);
     return () => document.removeEventListener("pointerdown", dismiss, true);
-  }, [mode]);
+  }, [mode, onApplied]);
   useEffect(() => {
     if (mode !== "smart" || !sourcePath || !selectedProviderId || timingBusy) return;
     let disposed = false;
@@ -240,6 +244,7 @@ export function CanvasAudioResultEdit({ nodeKey, output, duration, playerRef, pr
       }
       setEdit(null);
       toast.success(records.length > 1 ? "已保存 " + records.length + " 个音频片段" : "编辑后的音频已保存");
+      onApplied?.();
     } catch (failure) {
       if (!controller.signal.aborted) setError(failure);
     } finally {
@@ -324,6 +329,12 @@ export function CanvasAudioResultEdit({ nodeKey, output, duration, playerRef, pr
             disabled={duration == null} onClick={() => open({ mode: "smart" })}><LibTVMediaIcon name="smart-split" size={16} /></button>
           <button type="button" aria-label="自定义切分" data-tooltip="自定义切分"
             disabled={duration == null} onClick={() => open({ mode: "custom" })}><LibTVMediaIcon name="audio-custom-split" size={16} /></button>
+          {onSaveVoice ? <button type="button" aria-label="保存至我的音色" data-tooltip="保存为 Seed Audio 参考音色"
+            disabled={savingVoice} onClick={onSaveVoice}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M4 3h8v10l-4-2.5L4 13z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+            </svg>
+          </button> : null}
           {onDownload ? <button type="button" aria-label="下载音频" data-tooltip="下载音频" disabled={exporting} onClick={onDownload}>
             <LibTVMediaIcon name={exporting ? "icon-loading" : "download"} size={16} className={exporting ? "spin-icon" : ""} />
           </button> : null}

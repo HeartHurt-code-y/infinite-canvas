@@ -1,16 +1,7 @@
-import React from "react";
-import ReactDOM from "react-dom/client";
-import "@fontsource-variable/ibm-plex-sans";
-import "@fontsource-variable/jetbrains-mono";
-import "@fontsource-variable/noto-sans-sc";
-import App from "./App";
-import { installExternalLinkGuard } from "./lib/externalLinks";
+import "@xyflow/react/dist/style.css";
+import { renderApp } from "./renderApp";
+import { createEntryUrl, resolveCurrentEntry } from "./features/create/createEntry";
+import { CanvasWorkspace } from "./features/workspace/CanvasWorkspace";
 
-// 站外链接一律改走系统浏览器：主窗口是应用外壳，被外站原地顶掉后没有返回键。
-installExternalLinkGuard();
-
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>,
-);
+if (resolveCurrentEntry() === "create") window.location.replace(createEntryUrl());
+else renderApp(<CanvasWorkspace />);

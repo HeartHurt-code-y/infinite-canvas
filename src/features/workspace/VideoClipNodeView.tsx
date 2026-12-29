@@ -1,8 +1,17 @@
 import { memo } from "react";
+import { toMediaSrc, type ExplicitMediaTarget } from "../../lib/backend";
+import { clipTimelineLayout } from "./clipTimelineLayout";
 import { CanvasChromeIcon } from "./CanvasChromeIcons";
+import { useLocalVideoPoster } from "./localVideoPoster";
+import { VideoMiddleFrame } from "./VideoMiddleFrame";
+import { CanvasMediaNodeTitle } from "./VideoGenerationNode";
 import type { VideoClipNodeData, VideoClipInput } from "./workspaceModel";
 import { VIDEO_CLIP_MODES } from "./videoClipModes";
 import "./VideoClipEditor.css";
+
+type ClipCover = Pick<VideoClipInput, "name" | "nodeType" | "previewUrl" | "durationSeconds"> & {
+  readonly target?: ExplicitMediaTarget;
+};
 
 /**
  * 「智能剪辑」节点卡。
@@ -46,13 +55,20 @@ export const VideoClipNodeView = memo(function VideoClipNodeView({
   /** 「打开智能剪辑」：进入原站的视频剪辑时间轴编辑器。 */
   readonly onOpenEditor: (nodeKey: string) => void;
 }) {
-  const primary = inputs.find((input) => input.nodeType === "video") ?? inputs[0] ?? null;
+  const firstEdit = node.config.timeline?.[0];
+  const target = firstEdit?.target;
+  const matchingInput = inputs.find(input => target?.canvasNodeKey != null && input.key === target.canvasNodeKey);
+  const primary: ClipCover | null = firstEdit && target && (target.kind === "local_file" || target.kind === "url")
+    ? { name: firstEdit.name, nodeType: "video", previewUrl: target.kind === "local_file" ? toMediaSrc(target.path) : target.url, target }
+    : matchingInput ?? inputs.find((input) => input.nodeType === "video") ?? inputs[0] ?? null;
+  const editing = primary != null || firstEdit != null;
+  const timelineDuration = firstEdit ? clipTimelineLayout(node.config.timeline ?? []).at(-1)?.end : undefined;
 
   return (
     <div
       id={`node-preview-${node.key}`}
       className={`video-clip-node${selected ? " is-selected" : ""}${dragging ? " is-dragging" : ""}`}
-      style={{ width: primary ? 566 : 350 }}
+      style={{ width: editing ? 566 : 350 }}
       aria-busy={busy || undefined}
       data-connection-target={node.key}
       onMouseDown={(event) => {
@@ -61,9 +77,10 @@ export const VideoClipNodeView = memo(function VideoClipNodeView({
         onNodeDragStart(node.key, node.x, node.y, event.clientX, event.clientY);
       }}
     >
+      <CanvasMediaNodeTitle kind="video" title={node.name || "智能剪辑"} />
       <div className="video-clip-node__card">
-        {primary ? (
-          <VideoClipConnectedBody primary={primary} onOpenEditor={() => onOpenEditor(node.key)} />
+        {editing ? (
+          <VideoClipConnectedBody primary={primary} timelineDuration={timelineDuration} coverTime={firstEdit && primary?.target === firstEdit.target ? firstEdit.start : undefined} onOpenEditor={() => onOpenEditor(node.key)} />
         ) : (
           <div className="video-clip-node__empty">
             <CanvasChromeIcon name="cut" size={40} className="video-clip-node__empty-icon" />
@@ -77,7 +94,7 @@ export const VideoClipNodeView = memo(function VideoClipNodeView({
                     key={mode.modeKey}
                     type="button"
                     className="video-clip-node__try-item"
-                    title={mode.description}
+                    data-tooltip={mode.description}
                     disabled={busy}
                     onMouseDown={(event) => event.stopPropagation()}
                     onClick={(event) => {
@@ -105,19 +122,29 @@ export const VideoClipNodeView = memo(function VideoClipNodeView({
  */
 function VideoClipConnectedBody({
   primary,
+  timelineDuration,
+  coverTime,
   onOpenEditor,
 }: {
-  readonly primary: VideoClipInput;
+  readonly primary: ClipCover | null;
+  readonly timelineDuration: number | undefined;
+  readonly coverTime: number | undefined;
   readonly onOpenEditor: () => void;
 }) {
-  const duration = Math.max(0, primary.durationSeconds ?? 0);
+  const localPath = primary?.nodeType === "video" && primary.target?.kind === "local_file" ? primary.target.path : null;
+  const poster = useLocalVideoPoster(localPath, !coverTime);
+  const preview = poster.src ?? primary?.previewUrl;
+  const videoPreview = !poster.src && primary?.nodeType === "video" && (localPath || primary.target?.kind === "url" || /\.(mp4|mov|webm|m4v)(?:[?#]|$)/i.test(preview ?? ""));
+  const duration = Math.max(0, timelineDuration ?? primary?.durationSeconds ?? 0);
   const tickStep = Math.max(2, Math.ceil(duration / 16 / 2) * 2);
   const tickCount = Math.min(17, Math.max(1, Math.floor(duration / tickStep) + 1));
   return (
     <div className="video-clip-node__body">
       <div className="video-clip-node__preview">
-        {primary.previewUrl ? (
-          <img className="video-clip-node__cover" src={primary.previewUrl} alt={primary.name} />
+        {primary && preview && primary.nodeType !== "audio" ? (
+          videoPreview
+            ? <div className="video-clip-node__cover"><VideoMiddleFrame src={preview} objectFit="cover" firstFrame timeSeconds={coverTime || undefined} /></div>
+            : <img className="video-clip-node__cover" src={preview} alt={primary.name} />
         ) : null}
         <div className="video-clip-node__preview-backdrop" />
         <div className="video-clip-node__preview-center">

@@ -19,6 +19,12 @@ export const FZY_VIDEO_PROFILE = "fzy_video_tasks_v1";
  */
 export const ATLASCLOUD_ADAPTER_ID = "atlascloud_v1";
 export const ATLASCLOUD_BASE_URL = "https://api.atlascloud.ai";
+export const TOPAZ_ADAPTER_ID = "topaz_labs_v1";
+export const TOPAZ_BASE_URL = "https://api.topazlabs.com";
+export const ELEVENLABS_ADAPTER_ID = "elevenlabs_v1";
+export const ELEVENLABS_BASE_URL = "https://api.elevenlabs.io";
+export const MEDIAKIT_ADAPTER_ID = "volcengine_mediakit_v1";
+export const MEDIAKIT_BASE_URL = "https://mediakit.cn-beijing.volces.com";
 
 /**
  * 语音合成的两个请求档案，与后端 `model_schema.rs` 一一对应：豆包语音 OpenSpeech
@@ -31,6 +37,23 @@ export function speechRequestProfile(schema: Record<string, unknown> | undefined
   const operation = schema?.["speech_generation"] as Record<string, unknown> | undefined;
   const profile = operation?.["requestProfileId"];
   return typeof profile === "string" ? profile : "";
+}
+
+export type GenerationAudioTool = "speech" | "music" | "soundEffect" | "voiceDesign";
+
+export function generationAudioTool(schema: Record<string, unknown> | undefined): GenerationAudioTool | undefined {
+  const operation = schema?.["speech_generation"] as Record<string, unknown> | undefined;
+  const tool = operation?.["audioTool"] ?? "speech";
+  return tool === "speech" || tool === "music" || tool === "soundEffect" || tool === "voiceDesign" ? tool : undefined;
+}
+
+/** The legacy speech pickers are for spoken text. */
+export function isSpokenAudioSchema(schema: Record<string, unknown> | undefined): boolean {
+  return generationAudioTool(schema) === "speech";
+}
+
+export function isMusicAudioSchema(schema: Record<string, unknown> | undefined): boolean {
+  return generationAudioTool(schema) === "music";
 }
 
 export function doubaoSamiCredentialRefs(providerConnectionId: string) {
@@ -63,7 +86,10 @@ export function adapterSupportsAssetLibrary(adapterId: string): boolean {
     adapterId !== DOUBAO_VOICE_ADAPTER_ID &&
     adapterId !== GRSAI_ADAPTER_ID &&
     adapterId !== FZY_ADAPTER_ID &&
-    adapterId !== ATLASCLOUD_ADAPTER_ID
+    adapterId !== ATLASCLOUD_ADAPTER_ID &&
+    adapterId !== MEDIAKIT_ADAPTER_ID &&
+    adapterId !== TOPAZ_ADAPTER_ID &&
+    adapterId !== ELEVENLABS_ADAPTER_ID
   );
 }
 

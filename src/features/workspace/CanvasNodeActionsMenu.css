@@ -32,3 +32,9 @@
 }
 .canvas-node-actions__menu .node-name-editor { display: flex; flex-wrap: wrap; }
 .canvas-node-actions__menu .node-name-editor > button:first-child { flex: 1; }
+.canvas-node-actions__menu > .canvas-node-actions__trigger {
+  position: static;
+  justify-content: flex-start;
+  opacity: 1;
+  pointer-events: auto;
+}

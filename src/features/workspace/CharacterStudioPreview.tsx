@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, useState, type MouseEvent } from "react";
-import { LibTVMediaIcon } from "./LibTVMediaIcon";
+import { useEffect, useId, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { CHARACTER_MARKS, type CharacterMark, type CharacterVisual } from "./characterStudioModel";
 
 const DEFAULT_FACE = { x: 0.5, y: 0.28, radius: 0.24 };
+const FULL_BODY_FACE = { x: 0.5, y: 0.14, radius: 0.12 };
 
 export function CharacterMannequin() {
   const id = useId();
@@ -45,13 +45,17 @@ function drawCharacter(canvas: HTMLCanvasElement, source: ImageData, visual: Cha
   const radius = unit * face.radius;
   const cx = face.x * width;
   const cy = face.y * height;
-  const eye = (adjustments.eyeSize ?? 0) / 260;
-  const nose = (adjustments.noseWidth ?? 0) / 220;
-  const lips = (adjustments.lipWidth ?? 0) / 220;
-  const faceWidth = (adjustments.faceWidth ?? 0) / 230;
-  const complexion = (adjustments.complexion ?? 0) / 4;
-  const bodyWidth = (adjustments.bodyWidth ?? 0) / 350;
-  if (eye || nose || lips || faceWidth || complexion || bodyWidth) {
+  const leftEye = (adjustments["leftEyeSize"] ?? adjustments["eyeSize"] ?? 0) / 260;
+  const rightEye = (adjustments["rightEyeSize"] ?? adjustments["eyeSize"] ?? 0) / 260;
+  const nose = (adjustments["noseWidth"] ?? 0) / 220;
+  const lips = (adjustments["lipWidth"] ?? 0) / 220;
+  const faceWidth = (adjustments["faceWidth"] ?? 0) / 230;
+  const complexion = (adjustments["complexion"] ?? 0) / 4;
+  const skinTexture = ((adjustments["皮肤纹理（脸部）"] ?? 0) - (adjustments["质感磨皮"] ?? 0)) / 100;
+  const skinWarmth = (adjustments["皮肤红润"] ?? 0) / 4;
+  const skinBrighten = (adjustments["皮肤美白"] ?? 0) / 5;
+  const bodyWidth = ((adjustments["bodyWidth"] ?? 0) - (adjustments["slimBody"] ?? 0)) / 350;
+  if (leftEye || rightEye || nose || lips || faceWidth || complexion || bodyWidth || skinTexture || skinWarmth || skinBrighten) {
     const output = context.createImageData(width, height);
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
@@ -61,6 +65,7 @@ function drawCharacter(canvas: HTMLCanvasElement, source: ImageData, visual: Cha
         let sy = y;
         if (bodyWidth) sx -= bodyWidth * (x - width / 2) * influence(x, y, width / 2, height * .67, width * .53, height * .42);
         if (faceWeight) {
+          const eye = dx < 0 ? leftEye : rightEye;
           if (nose) sx -= nose * dx * influence(x, y, cx, cy + radius * .12, radius * .42, radius * .43);
           if (lips) sx -= lips * dx * influence(x, y, cx, cy + radius * .63, radius * .66, radius * .27);
           if (eye) {
@@ -71,35 +76,54 @@ function drawCharacter(canvas: HTMLCanvasElement, source: ImageData, visual: Cha
             sy -= (y - ey) * weight;
           }
         }
-        const from = (Math.min(height - 1, Math.max(0, Math.round(sy))) * width +
-          Math.min(width - 1, Math.max(0, Math.round(sx)))) * 4;
+        const sampleX = Math.min(width - 1, Math.max(0, Math.round(sx)));
+        const sampleY = Math.min(height - 1, Math.max(0, Math.round(sy)));
+        const from = (sampleY * width + sampleX) * 4;
         const to = (y * width + x) * 4;
-        const tone = complexion * faceWeight;
-        output.data[to] = data[from]! + tone;
-        output.data[to + 1] = data[from + 1]! + tone;
-        output.data[to + 2] = data[from + 2]! + tone;
+        const red = data[from]!;
+        const green = data[from + 1]!;
+        const blue = data[from + 2]!;
+        const toneWeight = influence(x, y, cx, cy, radius * .82, radius * 1.14) *
+          Math.min(1, Math.max(0, (red - blue - 6) / 20), Math.max(0, (red - green - 2) / 10));
+        const tone = (complexion + skinBrighten) * toneWeight;
+        const warmth = skinWarmth * toneWeight;
+        const texture = skinTexture * toneWeight;
+        const weight = texture && sampleX > 0 && sampleX < width - 1 && sampleY > 0 && sampleY < height - 1 ? texture : 0;
+        for (let channel = 0; channel < 3; channel++) {
+          const index = from + channel;
+          const value = data[index]!;
+          const detail = weight ? value - (data[index - 4]! + data[index + 4]! + data[index - width * 4]! + data[index + width * 4]!) / 4 : 0;
+          output.data[to + channel] = value + detail * weight + tone + warmth * (channel === 0 ? 1 : -.25);
+        }
         output.data[to + 3] = data[from + 3]!;
       }
     }
     context.putImageData(output, 0, 0);
   }
+  drawMarks(context, marks);
+}
+
+function drawMarks(context: CanvasRenderingContext2D, marks: CharacterVisual["marks"]) {
+  const { width, height } = context.canvas;
+  const unit = Math.min(width, height);
   for (const mark of marks) {
     const x = mark.x * width;
     const y = mark.y * height;
     context.fillStyle = "#4c241ccb";
-    if (mark.kind === "scar") {
+    if (mark.kind === "scar" || mark.kind === "deepScar") {
       context.beginPath();
       context.moveTo(x - unit * .022, y + unit * .012);
       context.quadraticCurveTo(x, y, x + unit * .026, y - unit * .017);
-      context.strokeStyle = "#864f42c7";
-      context.lineWidth = Math.max(1, unit * .004);
+      context.strokeStyle = mark.kind === "deepScar" ? "#632f2bef" : "#986650ba";
+      context.lineWidth = Math.max(1, unit * (mark.kind === "deepScar" ? .006 : .004));
       context.stroke();
       continue;
     }
-    if (mark.kind === "freckles") {
-      for (const [dx, dy] of [[-.027, .003], [-.017, -.007], [-.005, .005], [.009, -.004], [.02, .005], [.026, -.008]] as const) {
+    if (mark.kind === "freckles" || mark.kind === "fullFreckles") {
+      const clusters = mark.kind === "fullFreckles" ? [-.065, 0, .065] : [0];
+      for (const cluster of clusters) for (const [dx, dy] of [[-.027, .003], [-.017, -.007], [-.005, .005], [.009, -.004], [.02, .005], [.026, -.008]] as const) {
         context.beginPath();
-        context.arc(x + dx * unit, y + dy * unit, Math.max(0.7, unit * .0022), 0, Math.PI * 2);
+        context.arc(x + (dx + cluster) * unit, y + dy * unit, Math.max(0.7, unit * .0022), 0, Math.PI * 2);
         context.fill();
       }
     } else {
@@ -110,10 +134,28 @@ function drawCharacter(canvas: HTMLCanvasElement, source: ImageData, visual: Cha
   }
 }
 
+export async function renderCharacterMarks(src: string, marks: CharacterVisual["marks"]) {
+  const image = new Image();
+  image.crossOrigin = "anonymous";
+  image.src = src;
+  await image.decode();
+  const frame = document.createElement("canvas");
+  frame.width = image.naturalWidth;
+  frame.height = image.naturalHeight;
+  const context = frame.getContext("2d");
+  if (!context) throw new Error("无法合成角色特征。");
+  context.drawImage(image, 0, 0);
+  drawMarks(context, marks);
+  return frame.toDataURL("image/png");
+}
+
 export function CharacterStudioPreview({
-  src, visual, mode, mark, onChange, onPick, onSavePreview, disabled,
+  src, compareSrc, candidateSrc, fullBody, visual, mode, mark, onChange, onPick, onSavePreview, disabled, comparing,
 }: {
   readonly src?: string | null | undefined;
+  readonly compareSrc?: string | null | undefined;
+  readonly candidateSrc?: string | null | undefined;
+  readonly fullBody: boolean;
   readonly visual: CharacterVisual;
   readonly mode: "body" | "face";
   readonly mark: CharacterMark | null;
@@ -121,16 +163,22 @@ export function CharacterStudioPreview({
   readonly onPick: () => void;
   readonly onSavePreview: (png: string) => void;
   readonly disabled: boolean;
+  readonly comparing: boolean;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [source, setSource] = useState<{ src: string; pixels: ImageData } | null>(null);
   const [unreadable, setUnreadable] = useState<string | null>(null);
-  const [original, setOriginal] = useState(false);
+  const original = comparing;
   const [locating, setLocating] = useState(false);
   const pixels = source?.src === src ? source?.pixels : undefined;
   const changed = Object.values(visual.adjustments).some(Boolean) || visual.marks.length > 0;
-  const face = visual.face ?? DEFAULT_FACE;
+  const face = visual.face ?? (fullBody || (pixels && pixels.height >= pixels.width * 1.65) ? FULL_BODY_FACE : DEFAULT_FACE);
   const faceView = mode === "face" && !locating;
+  const framing: CSSProperties | undefined = faceView ? {
+    transformOrigin: `${face.x * 100}% ${face.y * 100}%`,
+    transform: `translate(${(0.5 - face.x) * 100}%, ${(0.34 - face.y) * 100}%) scale(2.25)`,
+  } : undefined;
+  const alternate = comparing ? compareSrc : candidateSrc;
 
   useEffect(() => {
     if (!src) return;
@@ -161,17 +209,17 @@ export function CharacterStudioPreview({
   useEffect(() => {
     const element = canvas.current;
     if (!pixels || !element) return;
-    const frame = requestAnimationFrame(() => drawCharacter(element, pixels, visual, original));
+    const frame = requestAnimationFrame(() => drawCharacter(element, pixels, { ...visual, face }, original));
     return () => cancelAnimationFrame(frame);
-  }, [pixels, visual, original]);
+  }, [pixels, visual, face, original]);
 
   function place(event: MouseEvent<HTMLCanvasElement>) {
-    if (mode !== "face" || original || disabled || (!mark && !locating)) return;
+    if (original || alternate || disabled || (!mark && !locating)) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const x = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
     const y = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
     if (locating) {
-      onChange({ ...visual, face: { ...(visual.face ?? DEFAULT_FACE), x, y } });
+      onChange({ ...visual, face: { ...face, x, y } });
       setLocating(false);
     } else if (mark && visual.marks.length < 12) {
       onChange({ ...visual, marks: [...visual.marks, { kind: mark, x, y }] });
@@ -181,30 +229,26 @@ export function CharacterStudioPreview({
   return <div className="character-studio__preview">
     <div className="character-studio__preview-picture">
       {pixels ? <canvas ref={canvas} width={pixels.width} height={pixels.height}
-        className="character-studio__pixels" data-place={mode === "face" && !original && (locating || !!mark)} onClick={place}
-        style={faceView ? {
-          transformOrigin: `${face.x * 100}% ${face.y * 100}%`,
-          transform: `translate(${(0.5 - face.x) * 100}%, ${(0.5 - face.y) * 100}%) scale(2.25)`,
-        } : undefined}
+        className="character-studio__pixels" data-place={!original && !alternate && (locating || !!mark)} onClick={place}
+        style={framing}
         aria-label={original ? "原始参考图" : "角色造型预览"} /> :
-        src ? <img src={src} alt="角色参考图" /> : <CharacterMannequin />}
+        src ? <img src={src} alt="角色参考图" style={framing} /> : <CharacterMannequin />}
+      {alternate && alternate !== src ? <img className="character-studio__comparison" src={alternate}
+        alt={comparing ? "原始参考图" : "待采用的造型"} style={framing} /> : null}
     </div>
-    <p role="status">{!src ? "选一张参考图，即可预览造型" :
+    <p role="status">{original ? "原图对比" : candidateSrc ? "候选造型预览" : !src ? "选一张参考图，即可预览造型" :
       unreadable === src ? "此图可用于生成，实时预览需要可读的本机参考图" :
       mode === "face" && !original && pixels && locating ? "在原图上点击脸部中心" :
-      mode === "face" && !original && pixels && mark ? `在预览上点击放置${CHARACTER_MARKS[mark]}` :
+      pixels && mark ? `在预览上点击放置${CHARACTER_MARKS[mark]}` :
       mode === "face" ? "脸部预览" : "全身预览"}</p>
     <div className="character-studio__actions">
       {!src ? <button type="button" onClick={onPick}>选择参考图</button> : null}
-      {pixels && mode === "face" ? <button type="button" aria-pressed={locating} disabled={disabled || original}
+      {pixels && mode === "face" && !candidateSrc ? <button type="button" aria-pressed={locating} disabled={disabled || original}
         onClick={() => setLocating(value => !value)}>{locating ? "返回脸部预览" : "定位脸部"}</button> : null}
-      {pixels && changed ? <>
-        <button type="button" aria-pressed={original} onClick={() => setOriginal(value => !value)}>
-          <LibTVMediaIcon name="character-studio-compare" size={18} />对比原图
-        </button>
+      {pixels && changed && !candidateSrc ? <>
         <button type="button" disabled={disabled || original} onClick={() => {
           if (!canvas.current) return;
-          drawCharacter(canvas.current, pixels, visual, false);
+          drawCharacter(canvas.current, pixels, { ...visual, face }, false);
           onSavePreview(canvas.current.toDataURL("image/png"));
         }}>保存预览为参考图</button>
       </> : null}

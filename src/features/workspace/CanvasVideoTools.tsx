@@ -1,16 +1,21 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { Pin, PinOff } from "lucide-react";
 import { CanvasSelect } from "../../components/CanvasSelect";
 import { useModalFocusTrap } from "../../components/useModalFocusTrap";
 import type { PromptContentEditorSession } from "../../lib/promptContent";
 import { useFloatingLayerAnchor } from "../create/useFloatingLayerAnchor";
 import { type ConnectedAssetInput, type GenNodeData, type InheritedAssetInput } from "./workspaceModel";
-import { LibTVMediaIcon } from "./LibTVMediaIcon";
+import { LibTVMediaIcon, type LibTVMediaIconName } from "./LibTVMediaIcon";
 import { CanvasReferenceTools } from "./CanvasReferenceTools";
 import { VideoCameraPresetPanel } from "./VideoCameraPresetPanel";
 import { CAMERA_PRESET_MARK_PREFIX, MAX_VIDEO_CAMERA_PRESETS, videoCameraPresetsMuted, hasVideoCameraPreset, VIDEO_CAMERA_EFFECT_CONFLICT } from "../../lib/videoCameraPresets";
 import { VideoEffectTemplatePanel } from "./VideoEffectTemplatePanel";
 import { MAX_VIDEO_EFFECTS, VIDEO_EFFECT_TEMPLATES } from "../../lib/videoEffectTemplates";
+import { VideoUrlMediaSection } from "./PromptNodeViews";
+import { CanvasImageMarkingContext } from "./CanvasImageMarking";
+import { CanvasReferencePickingContext } from "./canvasReferencePicking";
+import type { VideoReferenceTool, VideoUrlMediaInput } from "./workspaceModel";
 
 type VideoNode = Extract<GenNodeData, { kind: "video" }>;
 type MediaInput = ConnectedAssetInput | InheritedAssetInput;
@@ -21,7 +26,8 @@ type MediaInput = ConnectedAssetInput | InheritedAssetInput;
  * 「参考素材」（上传 / 画布参考）与图片节点共用 `CanvasReferenceTools`：
  * 那条链路不需要后端，图片节点曾经只有一个死路按钮，两类节点不该有差别。
  */
-export function CanvasVideoTools({ node, active, inputs, sessionRef, onAnnotateVideo, onPromptChange, onEffectsChange, linkedEffects, onOpenCharacterStudio }: {
+export function CanvasVideoTools({ node, active, inputs, sessionRef, onAnnotateVideo, onPromptChange, onEffectsChange,
+  linkedEffects, onOpenCharacterStudio, onUrlMediaChange, onToolPinsChange }: {
   readonly node: VideoNode;
   readonly active: boolean;
   readonly inputs: readonly MediaInput[];
@@ -31,14 +37,23 @@ export function CanvasVideoTools({ node, active, inputs, sessionRef, onAnnotateV
   readonly onEffectsChange: (ids: readonly number[]) => void;
   readonly linkedEffects: readonly number[];
   readonly onOpenCharacterStudio: () => void;
+  readonly onUrlMediaChange?: ((inputs: readonly VideoUrlMediaInput[]) => void) | undefined;
+  readonly onToolPinsChange: (pins: readonly VideoReferenceTool[]) => void;
 }) {
-  const [marking, setMarking] = useState(false);
+  const [videoMarking, setVideoMarking] = useState(false);
+  const imageMarking = useContext(CanvasImageMarkingContext);
+  const referencePicking = useContext(CanvasReferencePickingContext);
+  const markTrigger = useRef<HTMLButtonElement>(null);
+  const isMarkingImage = imageMarking?.targetKey === node.key;
   const [more, setMore] = useState(false);
+  const [urlEditor, setUrlEditor] = useState<{ role: "file" | "link"; toolbar: boolean } | null>(null);
   const [camera, setCamera] = useState(false);
   const [effects, setEffects] = useState(false);
   const [replacingEffect, setReplacingEffect] = useState<number | null>(null);
   const [effectHost, setEffectHost] = useState<HTMLElement | null>(null);
   const mode = node.config.videoMode ?? node.config.seedanceTaskMode;
+  const videoMarkAvailable = !!onAnnotateVideo && inputs.some(input => input.kind === "video");
+  const imageMarkAvailable = !!imageMarking && !node.config.continuation && !node.config.retake && !node.config.subjectEdit;
   // LibTV 的 frames2video / videoEdit2video 不提供运镜、特效新入口。
   const cameraAvailable = !videoCameraPresetsMuted(mode);
   const hasCameraPreset = hasVideoCameraPreset(sessionRef.current?.snapshot());
@@ -52,11 +67,62 @@ export function CanvasVideoTools({ node, active, inputs, sessionRef, onAnnotateV
   const closeEffects = useCallback(() => { setEffects(false); setReplacingEffect(null); }, []);
   const closeCamera = useCallback(() => setCamera(false), []);
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
-  const moreLayer = useFloatingLayerAnchor<HTMLDivElement>({ open: active && more, anchorRef: moreTriggerRef, minWidth: 220, maxHeight: 240, gap: 8, leftOffset: 0, preferAbove: true });
-  const closeMarking = useCallback(() => setMarking(false), []);
+  const pinnedUrlTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuAnchor = urlEditor?.toolbar ? pinnedUrlTriggerRef : moreTriggerRef;
+  const urlEditorOpen = !!urlEditor && !!onUrlMediaChange;
+  const menuOpen = active && (more || urlEditorOpen);
+  const moreLayer = useFloatingLayerAnchor<HTMLDivElement>({ open: menuOpen, anchorRef: menuAnchor,
+    minWidth: urlEditorOpen ? 340 : 220, maxHeight: 300, gap: 8, leftOffset: 0, preferAbove: true });
+  const closeToolMenu = () => {
+    setMore(false);
+    setUrlEditor(null);
+  };
+  const openUrlEditor = (role: "file" | "link", trigger?: HTMLButtonElement) => {
+    if (trigger && urlEditorOpen && urlEditor?.role === role && pinnedUrlTriggerRef.current === trigger) {
+      closeToolMenu();
+      return;
+    }
+    pinnedUrlTriggerRef.current = trigger ?? null;
+    setMore(false);
+    setUrlEditor({ role, toolbar: !!trigger });
+  };
+  const closeMarking = useCallback(() => setVideoMarking(false), []);
+  const registerMarkEditor = imageMarking?.register;
+  useLayoutEffect(() => {
+    if (!active || !imageMarkAvailable || !registerMarkEditor) return;
+    registerMarkEditor({
+      targetKey: node.key,
+      sessionRef,
+      restoreFocus: () => (markTrigger.current ?? moreTriggerRef.current)?.focus({ preventScroll: true }),
+    });
+    return () => registerMarkEditor(null);
+  }, [active, imageMarkAvailable, node.key, registerMarkEditor, sessionRef]);
+  const tools: { key: VideoReferenceTool; label: string; icon: LibTVMediaIconName; issue?: string;
+    open: (trigger?: HTMLButtonElement) => void }[] = [
+    { key: "mark", label: "标记", icon: "mark", ...(imageMarkAvailable ? {} : { issue: "当前视频编辑模式不支持图片标记" }),
+      open: () => {
+        closeToolMenu();
+        if (isMarkingImage) imageMarking?.stop();
+        else {
+          if (referencePicking?.session) referencePicking.setSession(null);
+          imageMarking?.start();
+        }
+      } },
+    { key: "character", label: "角色库", icon: "asset-character", open: () => { closeToolMenu(); onOpenCharacterStudio(); } },
+    { key: "effect", label: "特效", icon: "camera",
+      ...((effectUnavailable || usedEffects.size >= MAX_VIDEO_EFFECTS) ? { issue: effectUnavailable ?? "已达到特效数量上限" } : {}),
+      open: () => { closeToolMenu(); setReplacingEffect(null); setEffects(true); } },
+  ];
+  if (onUrlMediaChange) tools.push(
+    { key: "file", label: "文档", icon: "file-text", open: trigger => openUrlEditor("file", trigger) },
+    { key: "link", label: "链接", icon: "link", open: trigger => openUrlEditor("link", trigger) },
+  );
+  const configuredPins: readonly VideoReferenceTool[] =
+    node.config.pinnedReferenceTools ?? ["mark", onUrlMediaChange ? "file" : "character"];
+  const pins = configuredPins.filter(key => tools.some(tool => tool.key === key));
 
   useEffect(() => {
-    if (!cameraAvailable) { setCamera(false); setMore(false); }
+    if (!cameraAvailable) setCamera(false);
     if (effectUnavailable) { setEffects(false); setReplacingEffect(null); }
     if (cameraUnavailable) setCamera(false);
   }, [cameraAvailable, effectUnavailable, cameraUnavailable]);
@@ -64,27 +130,80 @@ export function CanvasVideoTools({ node, active, inputs, sessionRef, onAnnotateV
   useLayoutEffect(() => { setEffectHost(document.getElementById(`video-effects-${node.key}`)); }, [node.key]);
 
   useLayoutEffect(() => {
-    if (active && more) moreLayer.ref.current?.focus({ preventScroll: true });
-  }, [active, more, moreLayer.ref]);
+    if (active && more && !urlEditorOpen) moreLayer.ref.current?.focus({ preventScroll: true });
+  }, [active, more, urlEditorOpen, moreLayer.ref]);
 
   useEffect(() => {
-    if (!active || !more) return;
+    if (!menuOpen) return;
     const outside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !moreTriggerRef.current?.contains(event.target) && !moreLayer.ref.current?.contains(event.target)) setMore(false);
+      if (event.target instanceof Node && !moreTriggerRef.current?.contains(event.target) &&
+          !pinnedUrlTriggerRef.current?.contains(event.target) && !moreLayer.ref.current?.contains(event.target)) {
+        setMore(false);
+        setUrlEditor(null);
+      }
     };
     document.addEventListener("pointerdown", outside, true);
     return () => document.removeEventListener("pointerdown", outside, true);
-  }, [active, more, moreLayer.ref]);
+  }, [menuOpen, moreLayer.ref]);
 
   return <>
     <CanvasReferenceTools node={node} active={active} />
-    {onAnnotateVideo && inputs.some(input => input.kind === "video") ? <button type="button" className="canvas-gen-node__tool-chip" data-tooltip="标记参考视频中的区域" onClick={() => setMarking(true)}><LibTVMediaIcon name="mark" size={12} /><span>标记</span></button> : null}
-    <button type="button" className="canvas-gen-node__tool-chip" aria-haspopup="dialog"
-      onClick={onOpenCharacterStudio}><LibTVMediaIcon name="asset-character" size={13} /><span>角色库</span></button>
-    {cameraAvailable ? <button ref={moreTriggerRef} type="button" className="canvas-gen-node__tool-chip" aria-expanded={more} onClick={() => setMore(value => !value)}><LibTVMediaIcon name="more-s" size={12} /><span>更多</span></button> : null}
-    {active && more && cameraAvailable ? createPortal(<div ref={moreLayer.ref} className="canvas-video-tool-menu" role="dialog" aria-label="更多创作工具" tabIndex={-1} onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); event.stopPropagation(); setMore(false); moreTriggerRef.current?.focus(); } }}>
-      {usedEffects.size < MAX_VIDEO_EFFECTS ? <button type="button" disabled={!!effectUnavailable} data-tooltip={effectUnavailable ?? undefined} onClick={() => { setMore(false); setReplacingEffect(null); setEffects(true); }}><LibTVMediaIcon name="camera" size={12} /><span>特效</span></button> : null}
-      <button type="button" disabled={!!cameraUnavailable} data-tooltip={cameraUnavailable ?? undefined} onClick={() => { setMore(false); setCamera(true); }}><LibTVMediaIcon name="camera-video" size={12} /><span>运镜</span></button>
+    {node.config.retake ? <button type="button" className="canvas-gen-node__tool-chip" aria-haspopup="dialog" onClick={onOpenCharacterStudio}>
+      <LibTVMediaIcon name="asset-character" size={13} /><span>角色库</span>
+    </button> : node.config.continuation ? <>
+      <button type="button" className="canvas-gen-node__tool-chip" aria-haspopup="dialog" onClick={onOpenCharacterStudio}>
+        <LibTVMediaIcon name="asset-character" size={13} /><span>角色库</span></button>
+      {usedEffects.size < MAX_VIDEO_EFFECTS ? <button type="button" className="canvas-gen-node__tool-chip" aria-haspopup="dialog"
+        disabled={!!effectUnavailable} data-tooltip={effectUnavailable ?? undefined} onClick={() => { setReplacingEffect(null); setEffects(true); }}>
+        <LibTVMediaIcon name="camera" size={12} /><span>特效</span></button> : null}
+      <button type="button" className="canvas-gen-node__tool-chip" aria-haspopup="dialog"
+        disabled={!cameraAvailable || !!cameraUnavailable} data-tooltip={cameraUnavailable ?? undefined} onClick={() => setCamera(true)}>
+        <LibTVMediaIcon name="camera-video" size={12} /><span>运镜</span></button>
+    </> : <>
+      {tools.filter(tool => pins.includes(tool.key)).map(tool => <button type="button" key={tool.key}
+        ref={tool.key === "mark" ? markTrigger : undefined}
+        className="canvas-gen-node__tool-chip" aria-haspopup="dialog" disabled={!!tool.issue} data-tooltip={tool.issue}
+        aria-pressed={tool.key === "mark" ? isMarkingImage : undefined}
+        aria-expanded={tool.key === "file" || tool.key === "link" ? urlEditorOpen && urlEditor?.toolbar && urlEditor.role === tool.key : undefined}
+        onClick={event => tool.open(event.currentTarget)}>
+        <LibTVMediaIcon name={tool.icon} size={13} /><span>{tool.label}</span>
+      </button>)}
+      <button ref={moreTriggerRef} type="button" className="canvas-gen-node__tool-chip"
+      aria-expanded={more || (urlEditorOpen && !urlEditor?.toolbar)} aria-haspopup="dialog"
+      onClick={() => { setUrlEditor(null); setMore(!more); }}><LibTVMediaIcon name="more-s" size={12} /><span>更多</span></button>
+    </>}
+    {menuOpen ? createPortal(<div ref={moreLayer.ref} className="canvas-video-tool-menu" role="dialog"
+      aria-label={urlEditorOpen ? (urlEditor?.role === "file" ? "文档" : "链接") : "更多"} tabIndex={-1}
+      onKeyDown={event => {
+        if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeToolMenu();
+        menuAnchor.current?.focus();
+      }}>
+      {urlEditorOpen && urlEditor && onUrlMediaChange ? <VideoUrlMediaSection
+        key={urlEditor.role} initialRole={urlEditor.role} urlMedia={node.config.urlMedia ?? []} onChange={onUrlMediaChange}
+      /> : <>
+      {tools.map(tool => {
+        const pinned = pins.includes(tool.key);
+        const full = pins.length >= 2;
+        return <div key={tool.key} className="canvas-video-tool-menu__row">
+          <button type="button" disabled={!!tool.issue} data-tooltip={tool.issue} onClick={() => tool.open()}>
+            <LibTVMediaIcon name={tool.icon} size={13} /><span>{tool.label}</span>
+          </button>
+          <button type="button" aria-label={`${pinned ? "从参考栏取消固定" : "固定到参考栏"} ${tool.label}`}
+            aria-pressed={pinned} disabled={!pinned && full}
+            data-tooltip={!pinned && full ? "参考栏最多固定两项工具" : undefined}
+            onClick={() => onToolPinsChange(pinned ? pins.filter(key => key !== tool.key) : [...pins, tool.key])}>
+            {pinned ? <PinOff size={13} aria-hidden="true" /> : <Pin size={13} aria-hidden="true" />}
+          </button>
+        </div>;
+      })}
+      {videoMarkAvailable ? <button type="button" onClick={() => { closeToolMenu(); setVideoMarking(true); }}>
+        <LibTVMediaIcon name="video-gen" size={13} /><span>标记参考视频</span>
+      </button> : null}
+      {cameraAvailable ? <button type="button" disabled={!!cameraUnavailable} data-tooltip={cameraUnavailable ?? undefined} onClick={() => { setMore(false); setCamera(true); }}><LibTVMediaIcon name="camera-video" size={12} /><span>运镜</span></button> : null}
+      </>}
     </div>, document.body) : null}
     {effectHost ? createPortal(selectedEffects.map(id => {
       const template = VIDEO_EFFECT_TEMPLATES.find(item => item.versionId === id);
@@ -118,11 +237,11 @@ export function CanvasVideoTools({ node, active, inputs, sessionRef, onAnnotateV
       onPromptChange();
       setCamera(false);
     }} /> : null}
-    {active && marking && onAnnotateVideo ? <VideoReferenceMark inputs={inputs} onClose={closeMarking} onVideo={input => { setMarking(false); onAnnotateVideo(node.key, input); }} /> : null}
+    {active && videoMarking && onAnnotateVideo ? <VideoReferenceMark inputs={inputs} onClose={closeMarking} onVideo={input => { setVideoMarking(false); onAnnotateVideo(node.key, input); }} /> : null}
   </>;
 }
 
-/** 原站智能点选识别没有可调用的本地服务；仅保留已接入的视频逐帧编辑入口。 */
+/** 视频逐帧标记从参考视频打开，静态图片使用画布元素选择模式。 */
 function VideoReferenceMark({ inputs, onClose, onVideo }: {
   readonly inputs: readonly MediaInput[];
   readonly onClose: () => void;

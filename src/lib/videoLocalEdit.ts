@@ -28,7 +28,7 @@ export interface PreparedVideoEditSource {
   readonly release: () => Promise<void>;
 }
 
-export async function prepareCanvasMediaSource(target: MediaReferenceTarget) {
+export async function prepareCanvasMediaSource(target: ExplicitMediaTarget) {
   const command = target.mediaType === "video" ? "prepare_video_edit_source" : "prepare_canvas_media_source";
   const prepared = await invokeDesktop(command, preparedSourceSchema, { target });
   return { path: prepared.path, ...prepareSourcePreview(prepared) };

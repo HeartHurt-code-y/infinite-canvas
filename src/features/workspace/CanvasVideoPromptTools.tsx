@@ -1,12 +1,13 @@
+import { useCanvasAutoLink } from "../../lib/canvasAutoLink";
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { CanvasSelect } from "../../components/CanvasSelect";
 import { ErrorAlert } from "../../components/ErrorAlert";
 import { useModalFocusTrap } from "../../components/useModalFocusTrap";
-import { backendErrorMessage, promptNodeClient, type PromptOptimizationMode, type ProviderCatalogEntry } from "../../lib/backend";
+import { backendErrorMessage, promptNodeClient, type ProviderCatalogEntry } from "../../lib/backend";
 import type { PromptContentEditorSession } from "../../lib/promptContent";
 import { compileCanvasVideoMode, videoModeLabel } from "../../lib/canvasVideoMode";
-import { isMinimaxH3VideoModel, isSeedance25VideoModel, isWan30VideoModel, modelParameterCapabilities, resolvedParameterValue } from "../../lib/modelCapabilities";
+import { modelParameterCapabilities, resolvedParameterValue } from "../../lib/modelCapabilities";
 import { resolveLongVideoSegmentSeconds, resolveLongVideoSettings } from "../../lib/longVideo";
 import { toast } from "../../lib/toast";
 import { LibTVMediaIcon } from "./LibTVMediaIcon";
@@ -21,14 +22,6 @@ import directorCatalog from "../../../shared/video-director-styles.json";
 type VideoNode = Extract<GenNodeData, { kind: "video" }>;
 type OptimizationResult = { readonly text: string; readonly source: string };
 
-function optimizationMode(modelId: string): PromptOptimizationMode | "video_prompt" {
-  if (isSeedance25VideoModel(modelId)) return "seedance_2_5";
-  if (isMinimaxH3VideoModel(modelId)) return "minimax_h3";
-  if (isWan30VideoModel(modelId)) return "wan_3_0";
-  if (/seedance.*2[._-]0(?:\D|$)/i.test(modelId)) return "seedance_2_0";
-  return "video_prompt";
-}
-
 /** 视频正文辅助只调用文本模型，结果由用户明确应用到当前文档。 */
 export function CanvasVideoPromptTools({ canvasId, node, active, inputs, sessionRef, providerCatalog, onChange, hasLinkedEffects }: {
   readonly canvasId: string;
@@ -41,6 +34,7 @@ export function CanvasVideoPromptTools({ canvasId, node, active, inputs, session
   readonly hasLinkedEffects: boolean;
 }) {
   const [host, setHost] = useState<HTMLElement | null>(null);
+  const autoLink = useCanvasAutoLink(node.config.autoLink);
   const [panel, setPanel] = useState<"optimize" | "translate" | "storyboard" | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -118,7 +112,7 @@ export function CanvasVideoPromptTools({ canvasId, node, active, inputs, session
       const response = await promptNodeClient.run({
         canvasId, sourceNodeId: `${node.key}:prompt-optimization`,
         providerConnectionId: selected.providerId, modelDefinitionId: selected.modelId,
-        mode: optimizationMode(videoModel?.remoteModelId ?? ""), task: "optimize", userPrompt: text,
+        mode: "video_prompt", task: "optimize", userPrompt: text,
         ...(node.config.directorStyleKey ? { directorStyleKey: node.config.directorStyleKey, visionImages: [...directorImages.values()] } : {}),
         contextHistory: [{ role: "用户已确认的当前视频设置（必须遵守）", content: `${JSON.stringify(confirmedSettings)}\n保持原意和素材名称。优化只补充画面与运镜，不得擅自改变时长、画幅、分辨率、音频开关、模式或长视频目标；正文若与这些当前设置冲突，以这些设置为准。时长 -1 / adaptive 表示自动，不得自行编造固定数值。未给定的参数不要自行补成模型默认值。关闭音频时不要新增配音、音乐或音效要求。不执行视频生成。` }],
       });
@@ -156,7 +150,7 @@ export function CanvasVideoPromptTools({ canvasId, node, active, inputs, session
       </button>
     </>, host) : null}
     {active && panel === "translate" ? <CanvasImageTranslation canvasId={canvasId} node={node} sessionRef={sessionRef} providerCatalog={providerCatalog} onChange={onChange} onClose={close} /> : null}
-    {active && panel === "storyboard" ? <VideoStoryboardPanel mode={node.config.videoMode ?? node.config.seedanceTaskMode} initial={node.config.storyboard} document={sessionRef.current?.snapshot() ?? emptyStoryboardDocument()} totalSeconds={storyboardDuration} durationCapability={durationCapability} unavailableReason={storyboardUnavailable} inputs={inputs} onSave={(storyboard, duration) => onChange({
+    {active && panel === "storyboard" ? <VideoStoryboardPanel autoLink={autoLink} mode={node.config.videoMode ?? node.config.seedanceTaskMode} initial={node.config.storyboard} document={sessionRef.current?.snapshot() ?? emptyStoryboardDocument()} totalSeconds={storyboardDuration} durationCapability={durationCapability} unavailableReason={storyboardUnavailable} inputs={inputs} onSave={(storyboard, duration) => onChange({
       ...node.config, storyboard,
       ...(!storyboardUnavailable && duration !== storyboardDuration ? { parameterValues: { ...node.config.parameterValues, [durationCapability?.key ?? "duration"]: durationCapability?.type === "string" ? String(duration) : duration } } : {}),
     })} onClose={close} /> : null}

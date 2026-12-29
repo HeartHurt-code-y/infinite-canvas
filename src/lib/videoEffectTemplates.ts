@@ -1,8 +1,18 @@
 import catalog from "../../shared/video-effect-templates.json";
 
+const MODEL_LABELS: Readonly<Record<number, string>> = { 69: "Seedance 2.0", 66: "Kling 3.0", 67: "Kling O3" };
+
 export const VIDEO_EFFECT_TEMPLATES = catalog.items.map(item => ({
   uuid: item.uuid, versionId: item.versionId, versionUuid: item.versionUuid,
   name: item.name, image: `/video-effects/${item.versionId}.webp`,
+  squareOrder: item.squareOrder,
+  author: item.author,
+  uses: "displayUseCount" in item ? item.displayUseCount : undefined,
+  models: item.supportedBaseTypes.flatMap(id => {
+    const label = MODEL_LABELS[id];
+    return label ? [label] : [];
+  }),
+  commercial: item.commercial,
   sourceUrl: item.sourceUrl,
   prompt: [item.versionIntro.promptConfig.prefix, item.versionIntro.promptConfig.systemPrompt, item.versionIntro.effectPrompt, item.versionIntro.promptConfig.suffix].filter(Boolean).join("\n"),
 }));

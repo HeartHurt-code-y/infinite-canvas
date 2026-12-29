@@ -1,7 +1,8 @@
 import { readFile } from "@tauri-apps/plugin-fs";
-import { generationClient } from "../../lib/backend";
+import { backendErrorMessage, generationClient } from "../../lib/backend";
+import type { OpeningTextStyle } from "./CanvasOpeningTemplates";
 
-export interface OpeningTextLayer {
+export interface OpeningTextLayer extends OpeningTextStyle {
   readonly kind: "text";
   readonly id: string;
   readonly text: string;
@@ -13,6 +14,7 @@ export interface OpeningTextLayer {
   readonly outline: string;
   readonly italic: boolean;
   readonly visible: boolean;
+  readonly opacity?: number;
 }
 
 export interface OpeningImageLayer {
@@ -25,6 +27,7 @@ export interface OpeningImageLayer {
   readonly width: number;
   readonly height: number;
   readonly visible: boolean;
+  readonly opacity?: number;
 }
 
 export type OpeningLayer = OpeningTextLayer | OpeningImageLayer;
@@ -40,24 +43,34 @@ export function paintOpeningLayers(canvas: HTMLCanvasElement, frame: HTMLCanvasE
   for (const layer of layers) {
     if (!layer.visible) continue;
     if (layer.kind === "image") {
+      context.save();
+      context.globalAlpha = layer.opacity ?? 1;
       context.drawImage(layer.image, layer.x * width, layer.y * height, layer.width * width, layer.height * height);
+      context.restore();
       continue;
     }
     context.save();
     const size = Math.round(Math.min(width, height) * layer.size / 100);
-    context.font = `${layer.italic ? "italic " : ""}700 ${size}px ${layer.font}`;
-    context.textAlign = "center";
+    context.font = `${layer.italic ? "italic " : ""}${layer.weight ?? 700} ${size}px ${layer.font}`;
+    context.textAlign = layer.align ?? "center";
     context.textBaseline = "middle";
+    context.globalAlpha = layer.opacity ?? 1;
+    context.translate(layer.x * width, layer.y * height);
+    context.rotate((layer.rotation ?? 0) * Math.PI / 180);
     context.fillStyle = layer.color;
     context.shadowColor = "#0009";
     context.shadowBlur = height * .012;
     if (layer.outline) {
       context.strokeStyle = layer.outline;
       context.lineJoin = "round";
-      context.lineWidth = Math.max(2, size * .07);
-      context.strokeText(layer.text, layer.x * width, layer.y * height, width * .9);
+      context.lineWidth = Math.max(1, size * (layer.strokeWidth ?? .07));
     }
-    context.fillText(layer.text, layer.x * width, layer.y * height, width * .9);
+    const lines = layer.text.split("\n");
+    lines.forEach((line, index) => {
+      const y = (index - (lines.length - 1) / 2) * size * 1.25;
+      if (layer.outline) context.strokeText(line, 0, y, width * .9);
+      context.fillText(line, 0, y, width * .9);
+    });
     context.restore();
   }
 }
@@ -70,7 +83,7 @@ export function copyOpeningFrame(frame: HTMLCanvasElement, width = frame.width) 
   return canvas;
 }
 
-function boxFromLayer(value: unknown, width: number, height: number) {
+export function boxFromLayer(value: unknown, width: number, height: number) {
   const box = value && typeof value === "object" ? value as Record<string, unknown> : {};
   const read = (coords: unknown) => Array.isArray(coords) && coords.length === 4 &&
     coords.every(value => typeof value === "number" && Number.isFinite(value)) ? coords as number[] : null;
@@ -84,7 +97,7 @@ function boxFromLayer(value: unknown, width: number, height: number) {
   return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
 }
 
-async function readLayerImage(path: string, signal: AbortSignal) {
+export async function readLayerImage(path: string, signal: AbortSignal) {
   const bytes = await readFile(path);
   signal.throwIfAborted();
   const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)]));
@@ -104,7 +117,7 @@ export async function waitForOpeningLayers(taskId: string, frame: HTMLCanvasElem
     const result = await generationClient.getProgress(taskId);
     signal.throwIfAborted();
     if (result.summary.status === "failed" || result.summary.status === "cancelled") {
-      throw new Error("图层分离未完成，请在生成历史查看供应商结果。");
+      throw new Error("图层分离未完成：" + backendErrorMessage(result.finalError ?? "任务已取消。"));
     }
     if (result.summary.status === "succeeded") {
       const entries = result.results.flatMap(record => {

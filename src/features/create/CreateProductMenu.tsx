@@ -1,7 +1,7 @@
 /*
  * 记录卡与产物详情页共用的**产物菜单浮层**。
  *
- * 浮层外观与即梦一致：底色 #262626、圆角 12px、0.5px 描边、条目 36px 高、
+ * 浮层外观与原站一致：底色 #262626、圆角 12px、0.5px 描边、条目 36px 高、
  * 内边距 9px 12px、文字 13px/24。条目表在 `createProductMenuModel.ts`。
  *
  * 与操作行末位那个「⋯」不同：那个开的是**记录**菜单（删除 / 反馈生成问题）。
@@ -20,11 +20,13 @@ export function RecordProductMenu({
   anchorRef,
   items,
   onClose,
+  label = "更多操作",
 }: {
   readonly open: boolean;
   readonly anchorRef: React.RefObject<HTMLElement | null>;
   readonly items: readonly RecordMenuEntry[];
   readonly onClose: () => void;
+  readonly label?: string;
 }) {
   const { ref: menuRef, layerId } = useCreateFloatingLayerAnchor<HTMLDivElement>({
     open,
@@ -40,7 +42,10 @@ export function RecordProductMenu({
   useEscapeHandler(
     {
       canHandle: () => open,
-      handle: () => onClose(),
+      handle: () => {
+        onClose();
+        anchorRef.current?.focus({ preventScroll: true });
+      },
     },
     open,
   );
@@ -53,7 +58,7 @@ export function RecordProductMenu({
     <div
       ref={menuRef}
       role="dialog"
-      aria-label="更多操作"
+      aria-label={label}
       tabIndex={-1}
       className="create-record-menu"
     >
@@ -69,7 +74,6 @@ export function RecordProductMenu({
           >
             <JimengIcon name={item.icon} />
             <span className="create-record-menu__item-label">{item.label}</span>
-            {item.isNew ? <span className="create-record-menu__item-new">New</span> : null}
           </button>
         </div>
       ))}

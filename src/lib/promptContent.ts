@@ -1,6 +1,10 @@
 import { Editor } from "@tiptap/core";
+import { closeHistory } from "@tiptap/pm/history";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Selection } from "@tiptap/pm/state";
+import { Mapping, StepMap } from "@tiptap/pm/transform";
+import { autoLinkHintKey, currentAutoLinkHints, findAutoLinkHints, PromptAutoLinkPreview, setAutoLinkHints } from "./promptAutoLinkPreview";
+import type { AutoLinkTags } from "./promptAutoLinkTags";
 import { diffArrays } from "diff";
 import type {
   ExplicitMediaInput,
@@ -22,7 +26,8 @@ import {
   type PromptReferenceCandidate,
   type PromptReferenceRebind,
 } from "./promptReferences";
-import { resolveOrdinalMentions, type PromptUnboundMention } from "./promptOrdinalMentions";
+import { scanOrdinalMentions, type PromptOrdinalInput, type PromptUnboundMention } from "./promptOrdinalMentions";
+import { promptReferencePreview } from "./promptReferencePreview";
 import { decodeMediaReferenceTarget, sameMediaReferenceTarget } from "./promptReferenceTarget";
 import {
   appendStyledText,
@@ -49,7 +54,7 @@ import {
 
 export type { PromptMarkReferencePresentation } from "./promptTiptap";
 
-export const PROMPT_AUTO_DETECT_DEBOUNCE_MS = 420;
+export const PROMPT_AUTO_DETECT_DEBOUNCE_MS = 200;
 const PROMPT_REFERENCE_FRESH_MS = 2200;
 export interface AutoMentionResolutionResult {
   readonly converted: number;
@@ -63,6 +68,17 @@ export interface AutoMentionResolutionResult {
 }
 
 const NO_UNBOUND: readonly PromptUnboundMention[] = [];
+
+function unboundPromptOrdinals(
+  document: PromptContentDocumentV1,
+  inputs: readonly PromptOrdinalInput[],
+  mode: "all" | "explicit",
+): readonly PromptUnboundMention[] {
+  const issues = document.items.flatMap(item => item.kind === "text" && item.block !== "code"
+    ? scanOrdinalMentions(item.text, inputs, mode).unbound
+    : []);
+  return [...new Map(issues.map(issue => [issue.text, issue])).values()];
+}
 
 export function describePromptContentCandidates<T extends PromptReferenceCandidate>(
   candidates: readonly T[],
@@ -254,6 +270,50 @@ export interface PromptContentConnection {
   readonly slotIndex?: number | undefined;
 }
 
+function appendPromptAttachments(
+  connections: readonly PromptContentConnection[],
+  items: readonly PromptContentItem[],
+): PromptContentConnection[] {
+  const inputs = [...connections];
+  for (const item of items) {
+    if (item.kind !== "attachment") continue;
+    const target = { ...item.target, canvasNodeKey: item.target.canvasNodeKey ?? `attachment:${item.attachmentId}` };
+    if (inputs.some(input => sameMediaReferenceTarget(target, input.target))) continue;
+    inputs.push({ key: target.canvasNodeKey, name: item.name, kind: target.mediaType,
+      target, role: item.mediaType === "document" ? "document" : "" });
+  }
+  return inputs;
+}
+
+/** Editing and submission use the same attachment identity and append order. */
+export function promptContentReferenceCandidates(
+  candidates: readonly PromptReferenceCandidate[],
+  attachments: readonly PromptContentAttachmentItem[],
+  mixedReferenceOrder = false,
+): readonly PromptReferenceCandidate[] {
+  const inputs = candidates.map(candidate => ({ key: candidate.canvasNodeKey, name: candidate.name,
+    kind: candidate.kind, target: candidateTarget(candidate) }));
+  const all = appendPromptAttachments(inputs, attachments);
+  const counters = new Map<MediaType, number>();
+  let contentIndex = 0;
+  for (const [index, candidate] of candidates.entries()) {
+    counters.set(candidate.kind, Math.max(counters.get(candidate.kind) ?? 0,
+      candidate.typePosition ?? (counters.get(candidate.kind) ?? 0) + 1));
+    contentIndex = Math.max(contentIndex, candidate.contentIndex ?? index + 1);
+  }
+  const connected = mixedReferenceOrder ? candidates.map((candidate, index) => ({
+    ...candidate, displayPosition: candidate.contentIndex ?? index + 1,
+  })) : candidates;
+  return [...connected, ...all.slice(inputs.length).map(input => {
+    const typePosition = (counters.get(input.kind) ?? 0) + 1;
+    counters.set(input.kind, typePosition);
+    const index = ++contentIndex;
+    return referenceCandidateFromTarget({ canvasNodeKey: input.key, name: input.name,
+      target: input.target as MediaReferenceTarget, typePosition, contentIndex: index,
+      displayPosition: mixedReferenceOrder ? index : undefined });
+  })];
+}
+
 export type PromptContentIssue =
   | {
       readonly kind: "pending_reference";
@@ -273,6 +333,7 @@ export type PromptContentIssue =
       readonly canvasNodeKey: string;
       readonly displayName: string;
     }
+  | { readonly kind: "unbound_ordinal_reference"; readonly text: string; readonly candidateCount: number }
   | { readonly kind: "empty_prompt" };
 
 export interface PromptContentView {
@@ -286,12 +347,18 @@ export interface PromptContentView {
   readonly issues: readonly PromptContentIssue[];
 }
 
+/** 新冻结的输入必须携带完整编号；历史请求 DTO 仍可兼容没有编号的旧数据。 */
+type NumberedExplicitMediaInput = ExplicitMediaInput & {
+  readonly typePosition: number;
+  readonly contentIndex: number;
+};
+
 export type PromptGenerationPreparation =
   | {
       readonly ok: true;
       readonly frozen: {
         readonly segments: readonly PromptSegment[];
-        readonly explicitMedia: readonly ExplicitMediaInput[];
+        readonly explicitMedia: readonly NumberedExplicitMediaInput[];
         readonly mentionedCanvasNodeKeys: ReadonlySet<string>;
         readonly plainText: string;
       };
@@ -309,6 +376,7 @@ export interface PromptConnectionUpdateOptions {
    * 引用保持灰化交给用户决定。
    */
   readonly aliveCanvasNodeKeys?: ReadonlySet<string> | undefined;
+  readonly mixedReferenceOrder?: boolean | undefined;
 }
 
 export interface PromptContentEditorSession {
@@ -334,7 +402,12 @@ export interface PromptContentEditorSession {
   updateMarkReferencePresentation(
     presentation: ReadonlyMap<string, PromptMarkReferencePresentation>,
   ): void;
-  pastePlainText(text: string): AutoMentionResolutionResult;
+  pastePlainText(text: string, previewAutoLink?: boolean): AutoMentionResolutionResult;
+  previewAutoLink(): void;
+  updateAutoLinkTags(tags: AutoLinkTags | undefined): void;
+  clearAutoLink(reject?: boolean): boolean;
+  acceptAutoLink(all: boolean, index?: number): boolean;
+  autoLinkHintCount(): number;
   autoResolve(options?: {
     readonly fresh?: boolean;
     readonly mode?: "explicit" | "names";
@@ -378,7 +451,7 @@ export interface PromptContentEditorSession {
   prepareGeneration(context: {
     readonly connections: readonly PromptContentConnection[];
     readonly allowMediaOnly: boolean;
-    readonly autoLink?: boolean;
+    readonly mixedReferenceOrder?: boolean;
   }): PromptGenerationPreparation;
   focusIssue(issue: PromptContentIssue): boolean;
   /**
@@ -389,6 +462,8 @@ export interface PromptContentEditorSession {
  * 编辑器还没挂载（节点未渲染）时返回 false，调用方据此决定是否退化处理。
    */
   focus(): boolean;
+  /** Focus the rich text at the pointer position used to enter inline editing. */
+  focusAtCoordinates(left: number, top: number): boolean;
   /** 应用/取消行内格式（粗体、斜体等）；无编辑器或输入法组合期间为空操作。 */
   toggleInlineMark(mark: PromptInlineMark): void;
   /** 切换块级结构；"paragraph" 表示退回普通段落。 */
@@ -430,7 +505,7 @@ export interface PromptContentModule {
     context: {
       readonly connections: readonly PromptContentConnection[];
       readonly allowMediaOnly: boolean;
-      readonly autoLink?: boolean;
+      readonly mixedReferenceOrder?: boolean;
     },
   ): PromptGenerationPreparation | null;
   focusIssue(nodeKey: string, issue: PromptContentIssue): boolean;
@@ -850,6 +925,13 @@ function viewFromDocument(
   const plain: string[] = [];
   const issues: PromptContentIssue[] = [];
   const byKey = new Map(connections.map((connection) => [connection.key, connection] as const));
+  for (const item of document.items) {
+    if (item.kind === "attachment") {
+      const target = { ...item.target, canvasNodeKey: item.target.canvasNodeKey ?? `attachment:${item.attachmentId}` };
+      if (!byKey.has(target.canvasNodeKey)) byKey.set(target.canvasNodeKey, { key: target.canvasNodeKey, name: item.name,
+        kind: target.mediaType, target });
+    }
+  }
   let referenceCount = 0;
   let pendingCount = 0;
   let attachmentCount = 0;
@@ -1028,17 +1110,28 @@ class PromptContentEditorSessionImplementation implements PromptContentEditorSes
   private pendingConnections = false;
   /** 最近一次同步进来的画布存活节点 key；缺省表示调用方不提供实例存亡，自愈重连保持关闭。 */
   private aliveCanvasNodeKeys: ReadonlySet<string> | null = null;
+  private mixedReferenceOrder = false;
   private markReferencePresentation: ReadonlyMap<string, PromptMarkReferencePresentation> =
     new Map();
   private placeholder: string;
+  private readonly replaceable: boolean;
 
-  constructor(placeholder: string = DEFAULT_PROMPT_PLACEHOLDER) {
+  constructor(placeholder: string = DEFAULT_PROMPT_PLACEHOLDER, replaceable = false) {
     this.placeholder = placeholder;
+    this.replaceable = replaceable;
   }
   private pendingRestore: PromptContentDocumentV1 | null = null;
+  private readonly rejectedAutoLink = new Set<string>();
+  private autoLinkTags: AutoLinkTags | undefined;
+  private autoLinkScope: {
+    readonly doc: ProseMirrorNode;
+    readonly selection: Selection;
+    readonly range: { readonly caret: number } | { readonly from: number; readonly to: number };
+  } | null = null;
   /** 最近一次输入法组合提交的文本；输入法把 "@" 作为组合内容提交时，键盘事件里看不到它。 */
   private compositionText = "";
   private readonly handleCompositionStart = () => {
+    this.clearAutoLink();
     if (this.compositionEndTimer != null) window.clearTimeout(this.compositionEndTimer);
     this.compositionEndTimer = null;
     this.compositionText = "";
@@ -1056,6 +1149,8 @@ class PromptContentEditorSessionImplementation implements PromptContentEditorSes
       const pendingRestore = this.pendingRestore;
       this.pendingRestore = null;
       if (pendingRestore != null) this.restore(pendingRestore);
+      if (this.pendingMarkReferencePresentation)
+        this.updateMarkReferencePresentation(this.markReferencePresentation);
       if (this.pendingConnections) {
         this.pendingConnections = false;
         // 组合结束后按最新候选补做自愈重连，再刷新 chip 状态。
@@ -1108,7 +1203,7 @@ class PromptContentEditorSessionImplementation implements PromptContentEditorSes
     if (element == null) return;
     this.editor = new Editor({
       element,
-      extensions: createPromptTiptapExtensions(() => this.placeholder),
+      extensions: [...createPromptTiptapExtensions(() => this.placeholder, this.replaceable), PromptAutoLinkPreview],
       content: promptDocumentToTiptapJson(this.document, this.presentation()),
       injectCSS: false,
       editorProps: {
@@ -1131,9 +1226,12 @@ class PromptContentEditorSessionImplementation implements PromptContentEditorSes
     candidates: readonly PromptReferenceCandidate[],
     options?: PromptConnectionUpdateOptions,
   ): readonly PromptReferenceRebind[] {
+    if (this.candidates !== candidates) this.clearAutoLink();
     this.candidates = candidates;
     if (options?.aliveCanvasNodeKeys != null)
       this.aliveCanvasNodeKeys = options.aliveCanvasNodeKeys;
+    if (options?.mixedReferenceOrder != null)
+      this.mixedReferenceOrder = options.mixedReferenceOrder;
     const rebound = this.rebindDanglingReferences();
     this.reconcileConnections();
     // 连线集合变化后自动识别提示词中已有的 @素材名 纯文本，转换为高亮引用。
@@ -1168,6 +1266,8 @@ class PromptContentEditorSessionImplementation implements PromptContentEditorSes
       referenceLabelsByKey: new Map(
         this.candidates.map((candidate, index) => [candidate.canvasNodeKey, aliases[index]!.label]),
       ),
+      referencePreviewsByKey: new Map(this.candidates.map(candidate => [candidate.canvasNodeKey,
+        { url: promptReferencePreview(candidate), kind: candidate.kind }])),
       markReferencesByMarkId: this.markReferencePresentation,
       freshMentionIds: this.freshMentionIds,
     };
@@ -1259,26 +1359,14 @@ class PromptContentEditorSessionImplementation implements PromptContentEditorSes
   ): AutoMentionResolutionResult {
     const result = resolvePromptReferences(this.document, this.candidates, { mode });
     if (fresh) this.rememberFreshMentions(result.freshMentionIds);
-    // 位置词识别只在用户主动重扫（names 模式）时进行：输入与粘贴期间静默把「图1」
-    // 换成引用会打断书写，也会把未写完的序号（「图12」打到一半）抢先绑定。
-    const ordinal =
-      mode === "names"
-        ? resolveOrdinalMentions(result.document, this.candidates)
-        : {
-            document: result.document,
-            freshMentionIds: [] as readonly string[],
-            converted: 0,
-            unbound: NO_UNBOUND,
-          };
-    if (fresh) this.rememberFreshMentions(ordinal.freshMentionIds);
-    const changed = !promptDocumentsEqual(ordinal.document, this.document);
-    this.document = ordinal.document;
+    const changed = !promptDocumentsEqual(result.document, this.document);
+    this.document = result.document;
     if (changed || forceApply) this.applyDocument();
     return {
-      converted: result.converted + ordinal.converted,
+      converted: result.converted,
       ambiguous: result.ambiguous,
       pending: result.pending,
-      unbound: ordinal.unbound,
+      unbound: mode === "names" ? unboundPromptOrdinals(result.document, this.candidates, "all") : NO_UNBOUND,
     };
   }
 
@@ -1356,11 +1444,14 @@ class PromptContentEditorSessionImplementation implements PromptContentEditorSes
     return count;
   }
 
+  private pendingMarkReferencePresentation = false;
+
   updateMarkReferencePresentation(
     presentation: ReadonlyMap<string, PromptMarkReferencePresentation>,
   ): void {
     this.markReferencePresentation = presentation;
-    if (this.editor == null || this.isComposing()) return;
+    this.pendingMarkReferencePresentation = this.isComposing();
+    if (this.editor == null || this.pendingMarkReferencePresentation) return;
     const transaction = this.editor.state.tr;
     this.editor.state.doc.descendants((node, position) => {
       if (node.type.name !== PROMPT_TIPTAP_MARK_REFERENCE_NODE) return;
@@ -1368,16 +1459,20 @@ class PromptContentEditorSessionImplementation implements PromptContentEditorSes
       const label = shown?.label ?? null;
       const frameLabel = shown?.frameLabel ?? null;
       const offFrame = shown?.offFrame ?? false;
+      const thumbnailUrl = shown?.thumbnailUrl ?? null;
+      const hasAlternatives = shown?.hasAlternatives ?? false;
       if (
         label === node.attrs["label"] &&
         frameLabel === node.attrs["frameLabel"] &&
-        offFrame === node.attrs["offFrame"]
+        offFrame === node.attrs["offFrame"] &&
+        thumbnailUrl === node.attrs["thumbnailUrl"] &&
+        hasAlternatives === node.attrs["hasAlternatives"]
       )
         return;
       transaction.setNodeMarkup(
         position,
         undefined,
-        { ...node.attrs, label, frameLabel, offFrame },
+        { ...node.attrs, label, frameLabel, offFrame, thumbnailUrl, hasAlternatives },
         node.marks,
       );
     });
@@ -1388,7 +1483,10 @@ class PromptContentEditorSessionImplementation implements PromptContentEditorSes
       );
   }
 
-  pastePlainText(text: string): AutoMentionResolutionResult {
+  pastePlainText(text: string, previewAutoLink = false): AutoMentionResolutionResult {
+    this.syncFromEditor();
+    const before = this.editor?.state.selection.from;
+    this.clearAutoLink();
     if (this.editor != null) {
       const content = plainTextToTiptapContent(text);
       if (content.length > 0) this.editor.commands.insertContent(content);
@@ -1398,9 +1496,100 @@ class PromptContentEditorSessionImplementation implements PromptContentEditorSes
       appendText(items, text);
       this.document = { schema: "prompt-content", version: 1, items };
     }
+    const pasted = this.editor?.state;
     const result = this.resolveReferences("explicit");
+    const editor = this.editor;
+    if (previewAutoLink && editor && before !== undefined && pasted) {
+      // Explicit @ in the paste can replace text with atoms before a later match.
+      // Map the inserted range through that edit before finding the batch.
+      const mapping = new Mapping();
+      if (!pasted.doc.eq(editor.state.doc)) {
+        for (const change of documentChanges(pasted.doc, editor.state.doc).reverse()) {
+          mapping.appendMap(new StepMap([change.from, change.to - change.from, change.nextTo - change.nextFrom]));
+        }
+      }
+      this.showAutoLink({ from: mapping.map(before, -1), to: mapping.map(pasted.selection.to, 1) });
+    }
     this.notify();
     return result;
+  }
+
+  private showAutoLink(scope: { readonly caret: number } | { readonly from: number; readonly to: number }) {
+    const editor = this.editor;
+    if (!editor || this.isComposing() || !editor.view.hasFocus() || !editor.state.selection.empty) return;
+    this.autoLinkScope = { doc: editor.state.doc, selection: editor.state.selection, range: scope };
+    const hints = findAutoLinkHints(editor.state.doc, this.candidates, this.aliases(), scope, this.rejectedAutoLink, this.autoLinkTags);
+    const current = currentAutoLinkHints(editor);
+    if (hints.length === current.length && hints.every((hint, i) =>
+      hint.key === current[i]?.key && hint.from === current[i].from && hint.to === current[i].to)) return;
+    setAutoLinkHints(editor, hints);
+  }
+
+  updateAutoLinkTags(tags: AutoLinkTags | undefined): void {
+    if (tags === this.autoLinkTags) return;
+    this.autoLinkTags = tags;
+    // A response may arrive after paste. Re-scan only the original range if the same editor
+    // still has focus, and the text and selection have not changed in the meantime.
+    const editor = this.editor;
+    const scope = this.autoLinkScope;
+    if (editor && scope && scope.doc === editor.state.doc && scope.selection.eq(editor.state.selection)) {
+      this.showAutoLink(scope.range);
+    }
+  }
+
+  previewAutoLink(): void {
+    const editor = this.editor;
+    if (!editor || currentAutoLinkHints(editor).length > 0) return;
+    this.showAutoLink({ caret: editor.state.selection.head });
+  }
+
+  autoLinkHintCount(): number {
+    return this.editor ? currentAutoLinkHints(this.editor).length : 0;
+  }
+
+  clearAutoLink(reject = false): boolean {
+    this.autoLinkScope = null;
+    const editor = this.editor;
+    if (!editor) return false;
+    const hints = currentAutoLinkHints(editor);
+    if (!hints.length) return false;
+    if (reject) {
+      for (const hint of hints) {
+        if (this.rejectedAutoLink.size >= 200) this.rejectedAutoLink.clear();
+        this.rejectedAutoLink.add(hint.key);
+      }
+    }
+    setAutoLinkHints(editor, []);
+    return true;
+  }
+
+  acceptAutoLink(all: boolean, index = 0): boolean {
+    const editor = this.editor;
+    if (!editor || this.isComposing()) return false;
+    const hints = currentAutoLinkHints(editor);
+    const selected = all ? hints : hints.slice(index, index + 1);
+    if (!selected.length) return false;
+    const tr = editor.state.tr;
+    const presentation = this.presentation();
+    for (const hint of [...selected].reverse()) {
+      const live = this.candidates.find(candidate =>
+        candidate.canvasNodeKey === hint.candidate.canvasNodeKey &&
+        sameMediaReferenceTarget(candidateTarget(candidate), candidateTarget(hint.candidate)));
+      if (!live) {
+        this.clearAutoLink();
+        return false;
+      }
+      const ref = createPromptReference(live, { alias: hint.label });
+      const atom = editor.schema.nodeFromJSON(promptReferenceToTiptapNode(ref, presentation));
+      tr.replaceWith(hint.replace ? hint.from : hint.to, hint.to, atom);
+    }
+    tr.setMeta(autoLinkHintKey, hints.filter(hint => !selected.includes(hint)).map(hint => ({
+      ...hint, from: tr.mapping.map(hint.from, 1), to: tr.mapping.map(hint.to, -1),
+    })));
+    editor.view.dispatch(closeHistory(tr));
+    editor.view.dispatch(closeHistory(editor.state.tr).setMeta("addToHistory", false));
+    this.notify();
+    return true;
   }
 
   autoResolve(options?: {
@@ -1458,6 +1647,7 @@ class PromptContentEditorSessionImplementation implements PromptContentEditorSes
       this.document,
       this.candidates,
       this.aliveCanvasNodeKeys,
+      this.mixedReferenceOrder,
     );
     if (result.rebinds.length === 0) return [];
     this.document = result.document;
@@ -1670,10 +1860,23 @@ class PromptContentEditorSessionImplementation implements PromptContentEditorSes
   prepareGeneration(context: {
     readonly connections: readonly PromptContentConnection[];
     readonly allowMediaOnly: boolean;
-    readonly autoLink?: boolean;
+    readonly mixedReferenceOrder?: boolean;
   }): PromptGenerationPreparation {
+    // One ordered plan supplies the alias catalog and the frozen request. URL
+    // inputs reserve positions; pasted files join after canvas/URL connections.
+    this.syncFromEditor();
+    const effectiveConnections = appendPromptAttachments(context.connections, this.document.items);
+    const previewByKey = new Map(this.candidates.map(candidate => [candidate.canvasNodeKey, candidate.previewUrl]));
+    const positionByKey = new Map<string, { typePosition: number; contentIndex: number }>();
+    const kindCounts = new Map<MediaType, number>();
+    let contentIndex = 0;
+    for (const connection of effectiveConnections) {
+      const typePosition = (kindCounts.get(connection.kind) ?? 0) + 1;
+      kindCounts.set(connection.kind, typePosition);
+      positionByKey.set(connection.key, { typePosition, contentIndex: ++contentIndex });
+    }
     this.updateConnections(
-      context.connections.flatMap((connection) =>
+      effectiveConnections.flatMap((connection) =>
         connection.target.kind === "url"
           ? []
           : [
@@ -1681,15 +1884,30 @@ class PromptContentEditorSessionImplementation implements PromptContentEditorSes
                 canvasNodeKey: connection.key,
                 name: connection.name,
                 target: connection.target,
+                previewUrl: previewByKey.get(connection.key) ?? null,
+                ...positionByKey.get(connection.key),
+                displayPosition: context.mixedReferenceOrder ? positionByKey.get(connection.key)?.contentIndex : undefined,
                 ...(connection.slotIndex === undefined ? {} : { slotIndex: connection.slotIndex }),
               }),
             ],
       ),
+      { mixedReferenceOrder: context.mixedReferenceOrder },
     );
-    this.autoResolve({ fresh: false, mode: context.autoLink ? "names" : "explicit" });
-    const view = viewFromDocument(this.document, context.connections);
+    // A suggestion is an editor decoration. Only accepted chips and explicit @
+    // references may become media segments in the frozen request.
+    this.autoResolve({ fresh: false, mode: "explicit" });
+    const view = viewFromDocument(this.document, effectiveConnections);
     const blocking = view.issues;
     if (blocking.length > 0) return { ok: false, issues: blocking };
+    const numberedInputs = effectiveConnections.map(connection => ({
+      kind: connection.kind,
+      ...positionByKey.get(connection.key),
+    }));
+    // 只有显式 @ 编号表达了必须有对应素材的意图。裸编号即使看起来像
+    // 「音频一」，也可能只是「音频一体化」这样的正文。
+    const unbound = unboundPromptOrdinals(this.document, numberedInputs, "explicit")
+      .find(item => item.reason === "out-of-range");
+    if (unbound) return { ok: false, issues: [{ kind: "unbound_ordinal_reference", text: unbound.text, candidateCount: unbound.candidateCount }] };
     const hasContent =
       view.segments.some((segment) => segment.kind === "text" && Boolean(segment.text.trim())) ||
       view.referenceCount > 0 ||
@@ -1697,21 +1915,12 @@ class PromptContentEditorSessionImplementation implements PromptContentEditorSes
       (context.connections.length > 0 && context.allowMediaOnly);
     if (!hasContent) return { ok: false, issues: [{ kind: "empty_prompt" }] };
 
-    // 统一媒体编号来源：按输入（连线）顺序，为每个连接分配
-    //   typePosition = 同类序号（图片N 的 N，与 UI「图片1/图片2」提示完全一致）；
+    // 统一媒体编号来源：先按连线顺序，再按文档中的附件顺序分配
+    //   typePosition = 供应商提示词中的同类序号；
     //   contentIndex = 全局序号（决定请求体 metadata.content 数组顺序）。
-    // 这样即使提示词书写顺序与连线顺序不同，UI 显示的编号与请求体中的
-    // 「图片N」标签、content 数组位置三者始终一一对应，杜绝引用错位。
-    const positionByKey = new Map<string, { typePosition: number; contentIndex: number }>();
-    const kindCounts = new Map<MediaType, number>();
-    context.connections.forEach((connection, index) => {
-      const typePosition = (kindCounts.get(connection.kind) ?? 0) + 1;
-      kindCounts.set(connection.kind, typePosition);
-      positionByKey.set(connection.key, { typePosition, contentIndex: index + 1 });
-    });
-
+    // UI 混排标签可显示 contentIndex，引用始终通过素材身份找到这两个编号。
     const connectionByKey = new Map(
-      context.connections.map((connection) => [connection.key, connection]),
+      effectiveConnections.map((connection) => [connection.key, connection]),
     );
     const segments = view.segments.map((segment) => {
       if (segment.kind !== "media_reference") return segment;
@@ -1732,27 +1941,15 @@ class PromptContentEditorSessionImplementation implements PromptContentEditorSes
         item.kind === "media_reference" ? [item.canvasNodeKey] : [],
       ),
     );
-    const explicitMedia: ExplicitMediaInput[] = context.connections.map((connection) => {
-      const position = positionByKey.get(connection.key);
+    const explicitMedia: NumberedExplicitMediaInput[] = effectiveConnections.map((connection) => {
+      const position = positionByKey.get(connection.key)!;
       return {
         target: structuredClone(connection.target),
         role: connection.role ?? "",
         displayNameSnapshot: connection.name,
-        ...(position
-          ? { typePosition: position.typePosition, contentIndex: position.contentIndex }
-          : {}),
+        ...position,
       };
     });
-    // 附件不经过连线：直接追加进显式媒体输入，排在连线素材之后。
-    for (const item of this.document.items) {
-      if (item.kind !== "attachment") continue;
-      explicitMedia.push({
-        target: structuredClone(item.target),
-        role: item.mediaType === "document" ? "document" : "",
-        displayNameSnapshot: item.name,
-        contentIndex: explicitMedia.length + 1,
-      });
-    }
     return {
       ok: true,
       frozen: {
@@ -1766,6 +1963,7 @@ class PromptContentEditorSessionImplementation implements PromptContentEditorSes
 
   focusIssue(issue: PromptContentIssue): boolean {
     if (this.host == null) return false;
+    if (issue.kind === "unbound_ordinal_reference") return this.focus();
     const selector =
       issue.kind === "pending_reference"
         ? `[data-ambiguous-pattern="${CSS.escape(issue.normalizedPattern)}"]`
@@ -1785,6 +1983,13 @@ class PromptContentEditorSessionImplementation implements PromptContentEditorSes
     // 组合期间抢焦点会让输入法丢掉候选窗口，因此先落在编辑器上再交给 TipTap。
     if (this.isComposing()) return false;
     this.editor.commands.focus();
+    return true;
+  }
+
+  focusAtCoordinates(left: number, top: number): boolean {
+    if (this.editor == null || this.isComposing()) return false;
+    const position = this.editor.view.posAtCoords({ left, top });
+    this.editor.commands.focus(position?.pos ?? "end");
     return true;
   }
 
@@ -1862,8 +2067,9 @@ class PromptContentEditorSessionImplementation implements PromptContentEditorSes
 export function createPromptContentEditorSession(
   candidates: readonly PromptReferenceCandidate[] = [],
   placeholder: string = DEFAULT_PROMPT_PLACEHOLDER,
+  replaceable = false,
 ): PromptContentEditorSession {
-  const session = new PromptContentEditorSessionImplementation(placeholder);
+  const session = new PromptContentEditorSessionImplementation(placeholder, replaceable);
   session.updateConnections(candidates);
   return session;
 }
@@ -2037,7 +2243,7 @@ class PromptContentModuleImplementation implements PromptContentModule {
     context: {
       readonly connections: readonly PromptContentConnection[];
       readonly allowMediaOnly: boolean;
-      readonly autoLink?: boolean;
+      readonly mixedReferenceOrder?: boolean;
     },
   ): PromptGenerationPreparation | null {
     let session = this.sessions.get(nodeKey);

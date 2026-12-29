@@ -335,6 +335,7 @@ export interface VideoLocalEditFrameResolution {
 
 export interface VideoLocalEditDialogProps {
   readonly source: VideoLocalEditSource;
+  readonly initialOperation?: VideoLocalEditResult["operation"];
   /** 当前生成节点已连接的媒体素材，供编辑要求 @ 引用（替换素材即来自这里）。 */
   readonly candidates: readonly PromptReferenceCandidate[];
   /** 是否已配置可用的云端素材库连接；不可用时隐藏上传选项。 */
@@ -376,6 +377,7 @@ export function VideoLocalEditDialog(props: VideoLocalEditDialogProps) {
 
 function VideoLocalEditDialogContent({
   source,
+  initialOperation = "remove",
   candidates,
   canUploadToLibrary,
   resolveFrame,
@@ -420,7 +422,7 @@ function VideoLocalEditDialogContent({
   const [color, setColor] = useState<string>(VIDEO_EDIT_COLORS[0].value);
   const [marks, setMarks] = useState<VideoEditMark[]>([]);
   const [draft, setDraft] = useState<VideoEditMark | null>(null);
-  const [operation, setOperation] = useState<VideoLocalEditResult["operation"]>("remove");
+  const [operation, setOperation] = useState<VideoLocalEditResult["operation"]>(initialOperation);
   const [rangeEnabled, setRangeEnabled] = useState(false);
   const [rangeStart, setRangeStart] = useState(0);
   const [rangeEnd, setRangeEnd] = useState(0);
@@ -1077,7 +1079,7 @@ function VideoLocalEditDialogContent({
     >
       <header className="video-local-edit-dialog__header">
         <div>
-          <h2 id={titleId}>局部消除与编辑</h2>
+          <h2 id={titleId}>{initialOperation === "replace" ? "元素替换" : "局部消除与编辑"}</h2>
           <p>{source.label}</p>
         </div>
         <button

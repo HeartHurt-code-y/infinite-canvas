@@ -1,17 +1,8 @@
 /*
  * 画布外壳浮层：缩放菜单与画布切换器（对齐 liblib.tv 画布）。
  *
- * 视觉规格来自 docs/integrations/liblib-canvas-re.md 的活体实测：
- *   - 缩放菜单：Mantine Menu 形态，实测 218×277；
- *   - 画布切换浮层：Mantine Popover 形态，实测 214×81。
- *
- * 高度是怎么凑到 277 的（改样式前先看这里）：
- *   6 个 40px 的菜单项 + 5 个 2px 间距 + 上下各 4px 内边距
- *   + 一条 1px 分隔线（含上下各 8px 外边距）= 277px。
- *   也就是说行高、间距、分隔线三者是**一起**定的：单独改任何一个，菜单就不再是
- *   原站那个高度。
- *
- * 所有颜色与尺寸都走 tokens.css 的令牌，组件里不写字面值。
+ * 缩放菜单按内容测量高度，空间不足时在面板内滚动。
+ * 画布切换浮层沿用 docs/integrations/liblib-canvas-re.md 的 Mantine Popover 形态。
  */
 
 /* ── 缩放菜单 ─────────────────────────────────────────────────────────── */
@@ -58,17 +49,21 @@
   flex-direction: column;
   gap: var(--space-3xs);
   padding: var(--space-2xs);
+  overflow-y: auto;
+  scrollbar-width: thin;
   background: var(--canvas-controls-bg);
   border: var(--rule-thin) solid var(--canvas-controls-border);
   border-radius: var(--radius-ll-float);
   box-shadow: var(--shadow-ll-menu);
   color: var(--canvas-controls-text);
+  font-family: var(--canvas-panel-font);
   font-size: var(--text-sm);
   overscroll-behavior: contain;
 }
 
 .canvas-zoom-menu__item {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-md);
@@ -91,6 +86,7 @@
 .canvas-zoom-menu__item:focus-visible {
   outline: var(--rule-active) solid var(--nt-text-secondary);
   outline-offset: calc(-1 * var(--rule-active));
+  box-shadow: none;
 }
 
 /* 当前档位：品牌面 + 品牌文字（写在 hover 之后，hover 不许盖掉当前值）。 */
@@ -106,6 +102,33 @@
   white-space: nowrap;
 }
 
+.canvas-zoom-menu__entry {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-3xs);
+  margin-bottom: var(--space-2xs);
+  padding: var(--space-2xs) calc(var(--space-sm) - var(--rule-thin));
+  border: var(--rule-thin) solid var(--canvas-controls-border);
+  border-radius: 6px;
+}
+.canvas-zoom-menu__entry:focus-within {
+  border-color: var(--nt-text-secondary);
+}
+.canvas-zoom-menu__entry input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.canvas-zoom-menu__entry input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
 .canvas-zoom-menu__shortcut {
   flex: 0 0 auto;
   /* 正文级（快捷键文字）：用 secondary 达到 4.5:1。 */
@@ -116,6 +139,7 @@
 }
 
 .canvas-zoom-menu__divider {
+  flex: none;
   height: var(--rule-thin);
   margin: var(--space-xs) 0;
   background: var(--canvas-controls-border);

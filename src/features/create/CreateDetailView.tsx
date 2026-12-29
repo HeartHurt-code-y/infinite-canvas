@@ -1,5 +1,5 @@
 /*
- * 产物详情整页视图（即梦的「作品详情」浮层）。
+ * 产物详情整页视图（原站的「作品详情」浮层）。
  *
  * 实测规格（2026-10-22 活体，见 docs/integrations/jimeng-generate-page-re.md 第七节）：
  *   · 左侧：大图区（按高度自适应，居中）；图片版底部有 `‹ n / N ›` 翻页，
@@ -19,27 +19,32 @@
  *
  * **工具面板按媒体类型不同**（活体实测）：
  *   图片：卡 1 = 生成视频 | 去画布编辑 › / 用作参考图（整行）；
- *         卡 2 = 智能超清 | 多角度(New) / 超清 | 智能改图 / 细节修复 | 局部重绘 /
- *               扩图 | 消除笔 / 对口型（整行）
+ *         卡 2 = 智能超清、多角度、智能改图、细节修复、局部重绘、扩图、消除笔、抠图、对口型
  *   视频：卡 1 = 用作参考视频 | 去画布编辑 ›；
  *         卡 2 = 局部重拍 | 智能超清✦ / 视频延长 | 视频编辑 / 补帧✦ | 对口型 /
  *               全能配音 | 擦除字幕✦New
  *
- * 本项目能真做的只有「用作参考图/视频」「生成视频」「重新编辑」「再次生成」，
- * 其余都是即梦后端的能力，按项目约定保留入口并标出「后端暂未接入」。
+ * 编辑工具复用创作台对应编辑器，以当前已落盘的产物作为输入。
  */
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ErrorAlert } from "../../components/ErrorAlert";
+import { Icon } from "../../components/Icon";
+import { MediaExportMenuLayer } from "../../components/MediaExportMenu";
 import { useModalFocusTrap } from "../../components/useModalFocusTrap";
 import { backendErrorMessage } from "../../lib/backend";
+import { copyImageToClipboard } from "../../lib/clipboard";
+import { exportSuccessToastMessage, type MediaExportSelection } from "../../lib/mediaExport";
 import { toMediaProxyUrl } from "../../lib/mediaProxy";
 import { toast } from "../../lib/toast";
 import { JimengIcon, type JimengIconName } from "./JimengIcon";
 import { RecordProductMenu } from "./CreateProductMenu";
 import { productMenuEntries } from "./createProductMenuModel";
 import type { CreateRecord, CreateResultItem } from "./useCreateSession";
+import { createToolForResult } from "./createTools";
+import { saveCreateResult } from "./CreateToolResultActions";
+import { CreateVideoResultStatus, useCreateVideoResult } from "./CreateVideoResult";
 import "./CreateDetailView.css";
 
 export interface CreateDetailViewProps {
@@ -59,12 +64,16 @@ export interface CreateDetailViewProps {
   readonly returnFocusTo?: HTMLElement | null | undefined;
   readonly onUseAsReference?: ((result: CreateResultItem) => void) | undefined;
   readonly onGenerateVideo?: ((result: CreateResultItem) => void) | undefined;
+  readonly onOpenResultTool?: ((action: string, result: CreateResultItem) => void) | undefined;
+  readonly favorite?: boolean;
+  readonly onToggleFavorite?: (result: CreateResultItem) => void;
+  readonly onRemoveResult?: (result: CreateResultItem) => void;
   readonly onRegenerate?: ((record: CreateRecord) => void) | undefined;
   readonly onEdit?: ((record: CreateRecord) => void) | undefined;
   /**
    * 重命名这条记录。
    *
-   * 即梦的详情浮层顶部只有「下载 / 收藏 / ⋯」，没有重命名；但本项目有
+   * 原站的详情浮层顶部只有「下载 / 收藏 / ⋯」，没有重命名；但本项目有
    * 「给产物命名」的后端能力，删掉就丢了，所以在这层补一枚入口。
    */
   readonly onRename?: ((record: CreateRecord, name: string) => Promise<void>) | undefined;
@@ -74,13 +83,11 @@ export interface CreateDetailViewProps {
 interface DetailTool {
   readonly id: string;
   readonly label: string;
-  readonly icon: JimengIconName;
-  /** 占满两列（即梦的「用作参考图」「对口型」）。 */
+  readonly icon?: JimengIconName;
+  /** 占满两列（原站的「用作参考图」「对口型」）。 */
   readonly wide?: boolean;
-  /** 即梦给「新功能」打的 New 角标。 */
-  readonly isNew?: boolean;
-  /** 即梦给 AI 能力打的蓝色 ✦ 标记。 */
-  readonly aiMark?: boolean;
+  /** 原站给「新功能」打的 New 角标。 */
+  /** 原站给 AI 能力打的蓝色 ✦ 标记。 */
   /** 点下去要做什么；没有就是后端未接入。 */
   readonly action?: "reference" | "generate-video";
 }
@@ -88,7 +95,7 @@ interface DetailTool {
 /** 图片版的第一块卡片：生成视频 / 去画布编辑 / 用作参考图。 */
 const DETAIL_GROUP_PRIMARY_IMAGE: readonly DetailTool[] = [
   { id: "generate-video", label: "生成视频", icon: "toolGenerateVideo", action: "generate-video" },
-  { id: "canvas-edit", label: "去画布编辑", icon: "toolCanvasEdit" },
+  { id: "canvas-edit", label: "在画布中编辑", icon: "toolCanvasEdit" },
   {
     id: "as-reference",
     label: "用作参考图",
@@ -101,37 +108,35 @@ const DETAIL_GROUP_PRIMARY_IMAGE: readonly DetailTool[] = [
 /** 图片版的第二块卡片：八个图片编辑工具。 */
 const DETAIL_GROUP_EDIT_IMAGE: readonly DetailTool[] = [
   { id: "super-resolution", label: "智能超清", icon: "toolSuperResolution" },
-  { id: "multi-angle", label: "多角度", icon: "toolMultiAngle", isNew: true },
-  { id: "ultra-clear", label: "超清", icon: "toolUltraClear" },
+  { id: "multi-angle", label: "多角度", icon: "toolMultiAngle" },
   { id: "smart-edit", label: "智能改图", icon: "toolSmartEdit" },
   { id: "detail-fix", label: "细节修复", icon: "toolDetailFix" },
   { id: "local-redraw", label: "局部重绘", icon: "toolLocalRedraw" },
   { id: "outpaint", label: "扩图", icon: "toolOutpaint" },
   { id: "eraser", label: "消除笔", icon: "toolEraser" },
+  { id: "cutout", label: "抠图" },
   { id: "lip-sync", label: "对口型", icon: "toolLipSync", wide: true },
 ];
 
 /** 视频版的第一块卡片：用作参考视频 / 去画布编辑（没有「生成视频」）。 */
 const DETAIL_GROUP_PRIMARY_VIDEO: readonly DetailTool[] = [
   { id: "as-reference", label: "用作参考视频", icon: "toolAsReference", action: "reference" },
-  { id: "canvas-edit", label: "去画布编辑", icon: "toolCanvasEdit" },
+  { id: "canvas-edit", label: "在画布中编辑", icon: "toolCanvasEdit" },
 ];
 
-/** 视频版的第二块卡片：八个视频编辑工具（带 ✦ 的是即梦打了 AI 标记的）。 */
+/** 视频版的第二块卡片：八个视频编辑工具（带 ✦ 的是原站打了 AI 标记的）。 */
 const DETAIL_GROUP_EDIT_VIDEO: readonly DetailTool[] = [
   { id: "retake", label: "局部重拍", icon: "toolRetake" },
-  { id: "super-resolution", label: "智能超清", icon: "toolSuperResolution", aiMark: true },
+  { id: "super-resolution", label: "智能超清", icon: "toolSuperResolution" },
   { id: "extend", label: "视频延长", icon: "toolExtendVideo" },
   { id: "video-edit", label: "视频编辑", icon: "toolVideoEdit" },
-  { id: "interpolate", label: "补帧", icon: "toolInterpolate", aiMark: true },
-  { id: "lip-sync", label: "对口型", icon: "toolLipSync" },
+  { id: "interpolate", label: "补帧", icon: "toolInterpolate" },
+  { id: "lip-sync", label: "重新配音", icon: "toolLipSync" },
   { id: "dubbing", label: "全能配音", icon: "toolDubbing" },
   {
     id: "remove-subtitle",
     label: "擦除字幕",
     icon: "toolRemoveSubtitle",
-    aiMark: true,
-    isNew: true,
   },
 ];
 
@@ -142,7 +147,7 @@ function mediaSrc(result: CreateResultItem): string | null {
   return null;
 }
 
-/** 秒 → `mm:ss`（即梦播放条的时间写法）。 */
+/** 秒 → `mm:ss`（原站播放条的时间写法）。 */
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "00:00";
   const total = Math.round(seconds);
@@ -161,12 +166,13 @@ function usePromptToggle(): {
 }
 
 /** 视频详情页里那条自带控制条的播放器。 */
-function DetailVideoPlayer({ src }: { readonly src: string }) {
+function DetailVideoPlayer({ src, onError }: { readonly src: string; readonly onError: () => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState(1);
 
   const toggle = useCallback((): void => {
     const video = videoRef.current;
@@ -197,14 +203,16 @@ function DetailVideoPlayer({ src }: { readonly src: string }) {
         ref={videoRef}
         className="create-detail__video"
         src={src}
+        preload="metadata"
         playsInline
         loop
+        onError={onError}
         onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
         onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
       />
-      <div
+      {duration > 0 && Number.isFinite(duration) ? <><div
         className="create-detail__player-progress"
         role="slider"
         aria-label="调整视频播放进度"
@@ -254,6 +262,16 @@ function DetailVideoPlayer({ src }: { readonly src: string }) {
           >
             <JimengIcon name={muted ? "playerMuted" : "playerMute"} />
           </button>
+          <input className="create-detail__volume" aria-label="视频音量" type="range" min={0} max={100}
+            value={muted ? 0 : Math.round(volume * 100)} onChange={event => {
+              const video = videoRef.current;
+              if (!video) return;
+              const next = event.currentTarget.valueAsNumber / 100;
+              video.volume = next;
+              video.muted = next === 0;
+              setVolume(next);
+              setMuted(video.muted);
+            }} />
           <button
             type="button"
             className="create-detail__player-button"
@@ -263,7 +281,7 @@ function DetailVideoPlayer({ src }: { readonly src: string }) {
             <JimengIcon name="playerFullscreen" />
           </button>
         </div>
-      </div>
+      </div></> : <span className="create-detail__video-loading" role="status">正在读取视频…</span>}
     </div>
   );
 }
@@ -277,34 +295,45 @@ export function CreateDetailView({
   returnFocusTo,
   onUseAsReference,
   onGenerateVideo,
+  onOpenResultTool,
+  favorite = false,
+  onToggleFavorite,
+  onRemoveResult,
   onRegenerate,
   onEdit,
   onRename,
 }: CreateDetailViewProps) {
   const results = record.results;
   const current = results[index];
+  const [downloading, setDownloading] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
   const isVideo = current?.mediaType === "video";
+  const isAudio = current?.mediaType === "audio";
+  const video = useCreateVideoResult(isVideo ? current : undefined);
+  const localPath = isVideo ? video.localPath : current?.finalPath;
   const labels = [record.modelName, ...record.parameterLabels];
   const { expanded, toggle } = usePromptToggle();
 
   /* 焦点管理：进得来、关得回（由 useModalFocusTrap 统一负责）。 */
   const backRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
+  const infoId = useId();
 
-  /* 缩略图：只有能显示的产物才进条。视频版即梦不显示缩略图条（用右侧箭头翻页）。 */
+  /* 缩略图：只有能显示的产物才进条。视频版原站不显示缩略图条（用右侧箭头翻页）。 */
   const thumbs = useMemo(
     () =>
-      isVideo
+      isVideo || isAudio
         ? []
         : results
             .map((result, position) => ({ result, position }))
             .filter((item) => mediaSrc(item.result) !== null),
-    [isVideo, results],
+    [isVideo, isAudio, results],
   );
 
   const runTool = useCallback(
     (tool: DetailTool): void => {
       if (tool.action === "reference" && onUseAsReference !== undefined && current !== undefined) {
+        onClose();
         onUseAsReference(current);
         return;
       }
@@ -313,20 +342,27 @@ export function CreateDetailView({
         onGenerateVideo !== undefined &&
         current !== undefined
       ) {
+        onClose();
         onGenerateVideo(current);
         return;
       }
-      toast("该功能后端暂未接入。");
+      if (current?.finalPath && onOpenResultTool &&
+        (tool.id === "canvas-edit" || createToolForResult(tool.id, current.mediaType))) {
+        if (tool.id !== "canvas-edit") onClose();
+        onOpenResultTool(tool.id, current);
+      }
     },
-    [current, onGenerateVideo, onUseAsReference],
+    [current, onClose, onGenerateVideo, onUseAsReference, onOpenResultTool],
   );
 
-  /* 重命名：即梦这层没有这个入口，是本项目多出来的（后端有「给产物命名」能力）。 */
+  /* 重命名：原站这层没有这个入口，是本项目多出来的（后端有「给产物命名」能力）。 */
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(title);
   const [saving, setSaving] = useState(false);
   const inputId = useId();
+  const downloadRef = useRef<HTMLButtonElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
+  const [downloadOpen, setDownloadOpen] = useState(false);
   const [productOpen, setProductOpen] = useState(false);
 
   /*
@@ -363,7 +399,7 @@ export function CreateDetailView({
   returnFocusRef.current = returnFocusTo ?? null;
   const trap = useModalFocusTrap({
     active: true,
-    onEscape: productOpen ? undefined : onClose,
+    onEscape: productOpen || downloadOpen ? undefined : onClose,
     initialFocusRef: backRef,
     returnFocusRef,
   });
@@ -421,13 +457,16 @@ export function CreateDetailView({
       <div className="create-detail__stage">
         <div className="create-detail__media">
           {current === undefined ? null : isVideo ? (
-            <DetailVideoPlayer src={mediaSrc(current) ?? ""} />
+            video.src ? <DetailVideoPlayer key={video.src} src={video.src} onError={video.onError} />
+              : <CreateVideoResultStatus video={video} />
+          ) : isAudio ? (
+            <audio className="create-detail__audio" src={mediaSrc(current) ?? ""} controls preload="metadata" aria-label="试听音频产物" />
           ) : (
             <img className="create-detail__image" src={mediaSrc(current) ?? ""} alt="" />
           )}
         </div>
         {isVideo ? (
-          /* 视频版即梦没有缩略图条，翻页是大图区右侧竖排的两枚箭头。 */
+          /* 视频版原站没有缩略图条，翻页是大图区右侧竖排的两枚箭头。 */
           <div className="create-detail__pager create-detail__pager--vertical">
             <button
               type="button"
@@ -515,13 +554,55 @@ export function CreateDetailView({
           ) : (
             <>
               <button
+                ref={downloadRef}
                 type="button"
                 className="create-detail__download"
-                onClick={() => toast("下载后端暂未接入。")}
+                aria-haspopup={!isAudio ? "menu" : undefined}
+                aria-expanded={!isAudio ? downloadOpen : undefined}
+                disabled={!localPath || downloading}
+                onClick={() => {
+                  if (!localPath || downloading) return;
+                  if (isAudio) {
+                    setDownloading(true);
+                    void saveCreateResult(localPath, title, { mediaKind: "audio" })
+                      .then(saved => { if (saved) toast.success(exportSuccessToastMessage(saved, "audio")); })
+                      .catch(failure => toast.error("无法下载产物", { description: backendErrorMessage(failure) }))
+                      .finally(() => setDownloading(false));
+                    return;
+                  }
+                  setProductOpen(false);
+                  setDownloadOpen(open => !open);
+                }}
               >
                 <JimengIcon name="recordDownload" />
                 下载
               </button>
+              {!isAudio && localPath ? (
+                <MediaExportMenuLayer
+                  open={downloadOpen && !downloading}
+                  anchorRef={downloadRef}
+                  mediaKind={isVideo ? "video" : "image"}
+                  sourcePath={localPath}
+                  variant="create"
+                  align="start"
+                  preferAbove={false}
+                  followAnchor
+                  onSelect={(selection: MediaExportSelection) => {
+                    const kind = isVideo ? "video" : "image";
+                    setDownloadOpen(false);
+                    setDownloading(true);
+                    void saveCreateResult(localPath, title, {
+                      mediaKind: kind,
+                      format: selection.format,
+                      ...(selection.gifOptions !== undefined ? { gifOptions: selection.gifOptions } : {}),
+                    })
+                      .then(saved => { if (saved) toast.success(exportSuccessToastMessage(saved, kind)); })
+                      .catch(failure => toast.error("无法下载产物", { description: backendErrorMessage(failure) }))
+                      .finally(() => setDownloading(false));
+                  }}
+                  onClose={() => setDownloadOpen(false)}
+                />
+              ) : null}
               {onRename !== undefined ? (
                 <button
                   type="button"
@@ -540,8 +621,10 @@ export function CreateDetailView({
             <button
               type="button"
               className="create-detail__icon-button"
-              aria-label="收藏"
-              onClick={() => toast("收藏后端暂未接入。")}
+              aria-label={favorite ? "取消收藏" : "收藏"}
+              aria-pressed={favorite}
+              disabled={!current || !onToggleFavorite}
+              onClick={() => { if (current) onToggleFavorite?.(current); }}
             >
               <JimengIcon name="recordFavorite" />
             </button>
@@ -552,6 +635,7 @@ export function CreateDetailView({
               aria-label="更多操作"
               aria-haspopup="dialog"
               aria-expanded={productOpen}
+              disabled={isAudio}
               onClick={() => setProductOpen((previous) => !previous)}
             >
               <JimengIcon name="recordMore" />
@@ -564,13 +648,16 @@ export function CreateDetailView({
             anchorRef={moreRef}
             items={productMenuEntries(
               isVideo ? "video" : "image",
-              current.finalPath !== null && current.finalPath !== "",
-              onUseAsReference === undefined
-                ? undefined
-                : () => {
-                    setProductOpen(false);
-                    onUseAsReference?.(current);
-                  },
+              {
+                ...(!isVideo && mediaSrc(current) ? { copy: () => {
+                  void copyImageToClipboard({ localPath: current.finalPath, src: mediaSrc(current) })
+                    .then(() => toast.success("图片已复制")).catch(failure => toast.error(backendErrorMessage(failure)));
+                } } : {}),
+                ...(localPath && onUseAsReference ? { "as-reference": () => onUseAsReference(current) } : {}),
+                ...(!isVideo && current.finalPath && onOpenResultTool ? { "create-subject": () => onOpenResultTool("create-subject", current) } : {}),
+                ...(onRemoveResult ? { delete: () => onRemoveResult(current) } : {}),
+              },
+              () => setProductOpen(false),
             )}
             onClose={() => setProductOpen(false)}
           />
@@ -594,10 +681,10 @@ export function CreateDetailView({
             </div>
           ) : null}
 
-          <div className="create-detail__prompt-title">{isVideo ? "视频提示词" : "图片提示词"}</div>
+          <div className="create-detail__prompt-title">{isVideo ? "视频提示词" : isAudio ? "音频提示词" : "图片提示词"}</div>
           <div className="create-detail__prompt-box">
             <p className="create-detail__prompt" data-expanded={expanded ? "true" : "false"}>
-              {record.prompt}
+              {record.prompt.trim() || "无提示词"}
             </p>
             <div className="create-detail__prompt-arrows">
               <button
@@ -627,18 +714,25 @@ export function CreateDetailView({
             ))}
           </div>
           {isVideo ? (
-            /* 视频版即梦的「详细信息」另起一行。 */
+            /* 视频版原站的「详细信息」另起一行。 */
             <div className="create-detail__detail-line">
-              <button type="button" className="create-detail__detail">
+              <button type="button" className="create-detail__detail" aria-expanded={showDetails}
+                aria-controls={infoId} onClick={() => setShowDetails(previous => !previous)}>
                 详细信息
                 <JimengIcon name="detailInfo" />
               </button>
+              <dl id={infoId} className="create-detail__metadata" hidden={!showDetails}>
+                {record.providerName && <><dt>渠道</dt><dd>{record.providerName}</dd></>}
+                <dt>模型</dt><dd>{record.modelName}</dd>
+                {record.parameterLabels.length > 0 && <><dt>生成参数</dt><dd>{record.parameterLabels.join(" · ")}</dd></>}
+                {record.references.length > 0 && <><dt>参考素材</dt><dd>{record.references.map(reference => reference.name).join("、")}</dd></>}
+              </dl>
             </div>
           ) : null}
         </div>
 
         <div className="create-detail__tools">
-          {(isVideo
+          {(isAudio ? [] : isVideo
             ? [DETAIL_GROUP_PRIMARY_VIDEO, DETAIL_GROUP_EDIT_VIDEO]
             : [DETAIL_GROUP_PRIMARY_IMAGE, DETAIL_GROUP_EDIT_IMAGE]
           ).map((group, groupIndex) => (
@@ -649,16 +743,14 @@ export function CreateDetailView({
                   type="button"
                   className="create-detail__tool"
                   data-wide={tool.wide === true ? "true" : "false"}
+                  disabled={tool.action === "reference" ? !localPath || !onUseAsReference
+                    : tool.action === "generate-video" ? !localPath || !onGenerateVideo
+                    : !current || !localPath || !onOpenResultTool ||
+                      (tool.id !== "canvas-edit" && !createToolForResult(tool.id, current.mediaType))}
                   onClick={() => runTool(tool)}
                 >
-                  <JimengIcon name={tool.icon} />
+                  {tool.icon ? <JimengIcon name={tool.icon} /> : <Icon name="user-focus" size="xs" />}
                   <span className="create-detail__tool-label">{tool.label}</span>
-                  {tool.aiMark === true ? (
-                    <JimengIcon name="toolAiMark" className="create-detail__tool-ai" />
-                  ) : null}
-                  {tool.isNew === true ? (
-                    <span className="create-detail__tool-new">New</span>
-                  ) : null}
                 </button>
               ))}
             </div>
@@ -677,7 +769,7 @@ export function CreateDetailView({
               onClick={() => onRegenerate?.(record)}
             >
               <JimengIcon name="detailRegenerate" />
-              <span className="create-detail__tool-label">再次生成</span>
+              <span className="create-detail__tool-label">重新生成</span>
             </button>
           </div>
         </div>

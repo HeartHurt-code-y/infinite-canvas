@@ -262,22 +262,6 @@
   object-fit: cover;
 }
 
-.canvas-media-ai-badge {
-  position: absolute;
-  z-index: 1;
-  top: 8px;
-  left: 8px;
-  padding: 1px 5px;
-  border: .5px solid #ffffff47;
-  border-radius: 5px;
-  background: #0002;
-  color: #ffffffa6;
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 1.3;
-  pointer-events: none;
-}
-
 .canvas-node-preview__empty {
   display: grid;
   justify-items: center;
@@ -572,7 +556,7 @@ button.canvas-image-results__tile { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   .video-node-status__progress .is-indeterminate { animation: none; }
 }
-:is(.canvas-image-result-actions, .canvas-video-result-actions) {
+.canvas-video-result-actions {
   position: absolute;
   top: var(--space-xs);
   right: var(--space-xs);
@@ -586,14 +570,14 @@ button.canvas-image-results__tile { cursor: pointer; }
   opacity: 0;
   pointer-events: none;
 }
-.canvas-node-preview:hover :is(.canvas-image-result-actions, .canvas-video-result-actions),
-.react-flow__node.selected :is(.canvas-image-result-actions, .canvas-video-result-actions),
-:is(.canvas-image-result-actions, .canvas-video-result-actions):focus-within,
+.canvas-node-preview:hover .canvas-video-result-actions,
+.react-flow__node.selected .canvas-video-result-actions,
+.canvas-video-result-actions:focus-within,
 .canvas-video-result-actions:has([aria-expanded="true"]) {
   opacity: 1;
   pointer-events: auto;
 }
-:is(.canvas-image-result-actions, .canvas-video-result-actions) > button {
+.canvas-video-result-actions > button {
   display: grid;
   place-items: center;
   width: var(--canvas-node-action-size);
@@ -605,9 +589,9 @@ button.canvas-image-results__tile { cursor: pointer; }
   color: var(--nt-text-default);
   cursor: pointer;
 }
-:is(.canvas-image-result-actions, .canvas-video-result-actions) > button:hover:not(:disabled) { background: var(--canvas-node-action-bg-hover); }
-:is(.canvas-image-result-actions, .canvas-video-result-actions) > button:disabled { opacity: .45; cursor: default; }
-.image-generation-preview__media:has(.canvas-image-result-actions) .canvas-node-preview__edit--keyboard {
+.canvas-video-result-actions > button:hover:not(:disabled) { background: var(--canvas-node-action-bg-hover); }
+.canvas-video-result-actions > button:disabled { opacity: .45; cursor: default; }
+.image-generation-preview__media:has(.canvas-video-node-history) .canvas-node-preview__edit--keyboard {
   top: auto;
   bottom: var(--space-xs);
 }
@@ -622,6 +606,7 @@ button.canvas-image-results__tile { cursor: pointer; }
   height: 32px;
   border-radius: 8px;
 }
+.canvas-video-result-actions > .canvas-node-actions__trigger,
 .canvas-video-transport > .canvas-node-actions__trigger {
   position: static;
   opacity: 1;
@@ -641,6 +626,7 @@ button.canvas-image-results__tile { cursor: pointer; }
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+.canvas-video-transport[data-matting] { zoom: calc(1 / var(--canvas-zoom, 1)); }
 .canvas-video-transport button {
   display: grid;
   flex: 0 0 28px;

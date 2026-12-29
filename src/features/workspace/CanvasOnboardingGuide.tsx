@@ -14,6 +14,7 @@
  * 本项目按同一结构实现：看过一次就记下来（localStorage），不再打扰。
  */
 import { useCallback, useState } from "react";
+import { useEscapeHandler } from "../../components/escapeArbiter";
 
 import { writeOnboardingSeen } from "./canvasOnboarding";
 import "./CanvasOnboardingGuide.css";
@@ -43,22 +44,29 @@ export interface CanvasOnboardingGuideProps {
 
 /** 读「是否已经看过引导」。隐私模式下读不到就当成没看过。 */
 export function CanvasOnboardingGuide({ ready, open, onClose }: CanvasOnboardingGuideProps) {
+  if (!ready || !open) return null;
+  return <OnboardingSteps onClose={onClose} />;
+}
+
+function OnboardingSteps({ onClose }: { readonly onClose: () => void }) {
   const [stepIndex, setStepIndex] = useState(0);
 
   const finish = useCallback(() => {
     writeOnboardingSeen();
     onClose();
   }, [onClose]);
+  useEscapeHandler({ canHandle: () => true, handle: finish }, true);
 
-  if (!ready || !open) return null;
   const step = STEPS[stepIndex]!;
   const isLast = stepIndex === STEPS.length - 1;
 
   return (
     <div className="canvas-onboarding" role="dialog" aria-modal="false" aria-label="画布新手引导">
       <div className="canvas-onboarding__card">
-        <p className="canvas-onboarding__title">{step.title}</p>
-        <p className="canvas-onboarding__description">{step.description}</p>
+        <div aria-live="polite" aria-atomic="true">
+          <p className="canvas-onboarding__title">{step.title}</p>
+          <p className="canvas-onboarding__description">{step.description}</p>
+        </div>
         <div className="canvas-onboarding__progress" aria-hidden="true">
           {STEPS.map((item, index) => (
             <span

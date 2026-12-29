@@ -86,3 +86,102 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Reference atoms use the source image and the current input ordinal; names stay in aria labels. */
+.prompt-mention__input .mention-chip:not(.mention-chip--mark, .mention-chip--ambiguous) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 2px;
+  padding: 0 4px;
+  color: var(--nt-text-default);
+  font-size: inherit;
+  font-weight: 400;
+  line-height: 1.4;
+  vertical-align: baseline;
+  background: var(--nt-bg-float);
+  border: var(--rule-thin) solid var(--border-default);
+  border-radius: 6px;
+}
+.prompt-autolink-ghost {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  margin-inline-start: 4px;
+  white-space: nowrap;
+  user-select: none;
+  cursor: pointer;
+}
+
+.prompt-autolink-ghost__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 4px;
+  border: 1px solid var(--nt-border-strong, #676767);
+  border-radius: 8px;
+  color: var(--nt-text-default);
+  font-size: 14px;
+  opacity: .5;
+}
+
+.prompt-autolink-ghost__chip :is(img, video, .prompt-autolink-ghost__audio) {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  object-fit: cover;
+}
+
+.prompt-autolink-ghost__audio {
+  display: inline-grid;
+  place-items: center;
+  background: #525252;
+  color: white;
+  font-size: 9px;
+  line-height: 1;
+}
+
+.prompt-autolink-ghost:is(:hover, [data-active]) .prompt-autolink-ghost__chip {
+  border-color: currentColor;
+}
+
+.prompt-autolink-tip {
+  z-index: var(--z-tooltip);
+  pointer-events: none;
+  padding: 5px 8px;
+  border: 1px solid var(--nt-border-strong, #676767);
+  border-radius: 7px;
+  background: var(--nt-bg-float);
+  color: var(--nt-text-default);
+  font-size: 12px;
+  text-align: center;
+}
+
+.mention-chip__thumb {
+  position: relative;
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  align-self: center;
+  overflow: hidden;
+  border-radius: 4px;
+}
+.mention-chip__thumb :is(img, video) { width: 100%; height: 100%; object-fit: cover; }
+.mention-chip[data-reference-swap] { cursor: pointer; }
+.mention-chip__swap {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--nt-bg-float);
+  background: var(--nt-text-default);
+  opacity: 0;
+  pointer-events: none;
+}
+.mention-chip:is(:hover, :focus-visible, [aria-expanded="true"]) .mention-chip__swap { opacity: 1; }
+.mention-chip__media-icon { display: inline-flex; width: 100%; justify-content: center; color: var(--nt-text-muted); }
+.prompt-mention__input .mention-chip.is-fresh { animation: none; }
+.prompt-mention__input .mention-chip.is-stale { opacity: .55; border-style: dashed; }

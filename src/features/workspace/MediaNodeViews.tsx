@@ -1,13 +1,21 @@
+import { useCanvasAutoLink } from "../../lib/canvasAutoLink";
 import { ImageLightbox } from "../../components/ImageLightbox";
 import { CanvasNodeActionsMenu } from "./CanvasNodeActionsMenu";
+import { useReferenceMediaPreview } from "./ReferenceMediaPreview";
 import { Icon } from "../../components/Icon";
 import { ErrorAlert } from "../../components/ErrorAlert";
+import { useEscapeHandler } from "../../components/escapeArbiter";
 import { useModalFocusTrap } from "../../components/useModalFocusTrap";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { promptReferencePreview } from "../../lib/promptReferencePreview";
+import { referenceCandidateFromTarget } from "../../lib/promptReferences";
+import { sameMediaReferenceTarget } from "../../lib/promptReferenceTarget";
+import type { PromptMarkReferencePresentation } from "../../lib/promptTiptap";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "../../lib/toast";
 import { toMediaProxyUrl } from "../../lib/mediaProxy";
+import { isGenerationMaterialVerificationError } from "../../lib/generationMaterialVerification";
 import { prepareCanvasMediaSource } from "../../lib/videoLocalEdit";
 import { CanvasChromeIcon } from "./CanvasChromeIcons";
 import { LibTVMediaIcon } from "./LibTVMediaIcon";
@@ -16,13 +24,22 @@ import { videoCameraPresetsMuted } from "../../lib/videoCameraPresets";
 import { CanvasVideoPromptTools } from "./CanvasVideoPromptTools";
 import { CanvasReferenceTools, type CanvasReferenceToolsHandle } from "./CanvasReferenceTools";
 import { CanvasImageTools } from "./CanvasImageTools";
+import type { SelectImageResult } from "./CanvasImageNodeHistory";
+import { CanvasImageUpscalePanel } from "./CanvasImageUpscalePanel";
+import { resolveImageUpscaler } from "../../lib/canvasImage";
 import { CanvasImagePresetBadge } from "./CanvasImagePresetMenu";
 import { CanvasCameraControlBadge } from "./CanvasCameraControl";
 import { saveCanvasCameraPreferences } from "../../lib/canvasCameraControl";
-import { canvasImagePreset, CANVAS_IMAGE_PROMPT_PLACEHOLDER } from "../../lib/canvasImagePresets";
-import { compileCanvasVideoMode } from "../../lib/canvasVideoMode";
-import { DEFAULT_LONG_VIDEO } from "../../lib/longVideo";
+import { canvasImagePreset, CANVAS_IMAGE_PROMPT_PLACEHOLDER, canvasStoryboardPreset, storyboardPresetInputIssue, storyboardPromptInput } from "../../lib/canvasImagePresets";
+import { compileCanvasVideoMode, usesMixedReferenceOrder } from "../../lib/canvasVideoMode";
+import { modelOperationRestriction } from "../../lib/canvasModelCapabilities";
+import type { VideoFramePreset } from "./videoFramePresets";
+import { isSeedreamProImageModel, seedreamProParameterIssue } from "../../lib/seedreamPro";
+import { isMoyuKling45DraftPromotion } from "../../lib/klingV4";
+import { GPT_IMAGE_25_PROFILE, gptImage25Size, gptImage25SizeIssue } from "../../lib/gptImage25";
+import { gptImageSizeInputIssue, hasFlexibleGptImageSize } from "../../lib/gptImageSize";
 import { LongVideoProcess } from "./LongVideoProcess";
+import { longVideoPreset } from "./CanvasVideoSettings";
 import "./CanvasGenEditor.css";
 import {
   backendErrorMessage,
@@ -47,17 +64,40 @@ import { AssetMediaState } from "./AssetLibraryViews";
 import {
   copyTextToDesktopClipboard,
   revealDesktopItem,
-  exportArtifactToDesktop,
+  exportArtifactWithResult,
 } from "./desktopActions";
+import {
+  exportSuccessToastMessage,
+  IMAGE_EXPORT_FORMATS,
+  VIDEO_GIF_PRESETS,
+  type ExportMediaDialogOptions,
+} from "../../lib/mediaExport";
 import { NodeNameEditor } from "./NodeNameEditor";
 import { artifactFileName } from "./artifactNames";
 import { localAssetNodeMediaUrl, signedUrlExpired } from "./localAssetMedia";
 import { useMediaByteSource } from "./mediaByteCache";
+import { CanvasAudioWaveform, readCanvasAudioWaveform } from "./CanvasAudioWaveform";
 import { VideoMiddleFrame } from "./VideoMiddleFrame";
 import { CanvasVideoFrameCrop } from "./CanvasVideoFrameCrop";
+import { CanvasVideoContinuation, CanvasVideoContinuationPrefix } from "./CanvasVideoContinuation";
+import { CONTINUATION_PLACEHOLDER, continuationModelCatalog, type VideoContinuationDraft } from "../../lib/videoContinuation";
+import type { SeedanceDraftFinalResolution } from "../../lib/seedanceDraft";
+import { CanvasVideoFileActions, CanvasVideoPostProductionToolbar } from "./CanvasVideoResultActions";
+import { CanvasPromptPresets } from "./CanvasPromptPresets";
+import { CanvasVideoTransport } from "./CanvasVideoTransport";
+import { CanvasSeparatedAudioNode } from "./CanvasSeparatedAudioNode";
+import { CanvasVideoSubtitleErase } from "./CanvasVideoSubtitleErase";
+import { CanvasVideoDepthPanel } from "./CanvasVideoDepth";
+import { subtitleEraseLabel } from "../../lib/subtitleErase";
+import { CanvasVideoUpscalePanel } from "./CanvasVideoUpscalePanel";
+import { CanvasVideoRetakeTimeline, CanvasVideoRetakeStatus, useVideoRetakeJob } from "./CanvasVideoRetake";
+import { RETAKE_WHOLE_PLACEHOLDER } from "../../lib/videoRetake";
+import { isFzyVideoSchema, isSeedance25VideoModel, isWan30VideoModel, modelParameterCapabilities, resolvedParameterValue } from "../../lib/modelCapabilities";
+import { CanvasVideoMatting } from "./CanvasVideoMatting";
 import { CanvasMediaNodeTitle, MediaGenerationPreview, MediaNodeTaskStatus, generationTaskNeedsAttention, nodeStatusTasks } from "./VideoGenerationNode";
 import type { CanvasInlineFeatureRequest } from "./canvasFeatureCatalog";
 import { CanvasNodeEditorShell } from "./CanvasNodeEditor";
+import { CanvasFilmGuidance, CanvasFilmGuidanceToggle } from "./CanvasFilmGuidance";
 import { CanvasLibraryResourceInputs } from "./CanvasLibraryResourceCard";
 import type { ConnectedLibraryResource } from "./canvasLibraryResources";
 import { useLocalVideoPoster, useMediaFileFingerprint } from "./localVideoPoster";
@@ -78,6 +118,7 @@ import type {
   ImageNodeConfig,
   InheritedAssetInput,
   MentionCandidate,
+  NodeModelSelection,
   OutputNodeData,
   ResultNodeData,
   RetryInfo,
@@ -86,6 +127,7 @@ import type {
 } from "./workspaceModel";
 import {
   ASSET_KIND_LABELS,
+  allowsConcurrentNodeGeneration,
   SAVE_STATUS_LABELS,
   TASK_STATUS_LABELS,
   assetNodeDimensions,
@@ -95,7 +137,9 @@ import {
   formatTaskClock,
   isReviewTaskId,
   isRunningTaskStatus,
+  imageDraftDimensions,
   measuredAspectRatio,
+  isCompactAudioOutput,
   outputNodeDimensions,
   outputNodeReferenceTarget,
   shortenTaskId,
@@ -118,12 +162,12 @@ export function CanvasGenNode({
   connectedInputs,
   libraryResources,
   inheritedInputs,
-  inputSlotPositions,
   mentionCandidates,
   aliveCanvasNodeKeys,
   promptSourceName,
   registerPromptInput,
   providerCatalog,
+  defaultPromptModel,
   onSelect,
   onEdit,
   onNodeDragStart,
@@ -132,8 +176,11 @@ export function CanvasGenNode({
   onReorderInput,
   onSizeChange,
   onImageConfigChange,
+  onImageTryAction,
+  onStoryboardPresetSelect,
   onOpenCharacterStudio,
   onVideoConfigChange,
+  onVideoFramePreset,
   onAnnotateVideo,
   greenScreenResults,
   onGreenScreenUseResult,
@@ -146,9 +193,9 @@ export function CanvasGenNode({
   onCloseEditor,
   promptContents,
   previewOutput,
+  videoHistory,
   onSelectImageResult,
   onPreviewImage,
-  onEnhanceImage,
   onEditImageRegion,
   featureRequest,
 }: {
@@ -164,14 +211,13 @@ export function CanvasGenNode({
   readonly latestTask?: GenerationTaskSummary | null | undefined;
   readonly tasks: readonly GenerationTaskSummary[];
   readonly onOpenTask: (taskId: string) => void;
-  readonly onPromoteSeedanceDraft: (taskId: string) => Promise<string>;
+  readonly onPromoteSeedanceDraft: (taskId: string, resolution: SeedanceDraftFinalResolution) => Promise<string>;
   readonly connectedInputs: readonly ConnectedAssetInput[];
   readonly libraryResources: readonly ConnectedLibraryResource[];
   readonly inheritedInputs: readonly InheritedAssetInput[];
   /** 直连素材在其槽位表里的位置；参考清单据此保留空位、不自动上移。 */
-  readonly inputSlotPositions?: ReadonlyMap<string, number> | undefined;
   readonly mentionCandidates: readonly MentionCandidate[];
-  /** 画布上仍然存在的节点 key；用于把已删除素材的失效引用按同源/同名自愈重连。 */
+  /** 画布上仍然存在的节点 key；用于把已删除素材的失效引用按同源身份重连。 */
   readonly aliveCanvasNodeKeys?: ReadonlySet<string> | undefined;
   readonly promptSourceName?: string | undefined;
   readonly registerPromptInput: (
@@ -179,6 +225,7 @@ export function CanvasGenNode({
     session: PromptContentEditorSession | null,
   ) => void;
   readonly providerCatalog: readonly ProviderCatalogEntry[];
+  readonly defaultPromptModel: NodeModelSelection;
   readonly onSelect: (key: string) => void;
   readonly onEdit?: ((key: string) => void) | undefined;
   readonly onNodeDragStart: (
@@ -193,8 +240,11 @@ export function CanvasGenNode({
   readonly onReorderInput: (nodeKey: string, sourceKey: string, targetKey: string) => void;
   readonly onSizeChange: (key: string, dimensions: CanvasNodeDimensions) => void;
   readonly onImageConfigChange: (key: string, config: ImageNodeConfig) => void;
+  readonly onImageTryAction: (key: string, mode: "image_to_image" | "upscale") => Promise<void>;
+  readonly onStoryboardPresetSelect: (key: string, scene: string) => void;
   readonly onOpenCharacterStudio: (key: string) => void;
   readonly onVideoConfigChange: (key: string, config: VideoNodeConfig) => void;
+  readonly onVideoFramePreset?: ((key: string, mode: VideoFramePreset) => Promise<void>) | undefined;
   readonly greenScreenResults?: readonly GreenScreenResult[] | undefined;
   readonly onGreenScreenUseResult?: ((nodeKey: string, key: string) => void) | undefined;
   readonly onImportGreenScreenVideo?: ((nodeKey: string) => void) | undefined;
@@ -209,17 +259,41 @@ export function CanvasGenNode({
   readonly onCloseEditor?: (() => void) | undefined;
   readonly promptContents?: PromptContentModule | undefined;
   readonly previewOutput?: OutputNodeData | null | undefined;
-  readonly onSelectImageResult: (key: string, resultKey: string) => void;
+  readonly videoHistory: readonly OutputNodeData[];
+  readonly onSelectImageResult: SelectImageResult;
   readonly onPreviewImage: (key: string) => void;
-  readonly onEnhanceImage: (key: string, preview: OutputNodeData) => void;
   readonly onEditImageRegion: import("./CanvasImageRegionEditor").StartImageRegionEdit;
 }) {
   const isVideo = node.kind === "video";
-  const submissionBusy = starting || (isVideo && activeTask != null);
+  const autoLink = useCanvasAutoLink(node.config.autoLink);
+  const retakeDraft = isVideo ? node.config.retake : undefined;
+  const continuation = isVideo ? node.config.continuation : undefined;
+  const retakeJob = useVideoRetakeJob(node.key, retakeDraft);
+  const submissionBusy = starting || retakeJob.busy || (activeTask != null && !allowsConcurrentNodeGeneration(node));
   const statusTasks = node.kind === "image" && node.imageGeneration
     ? tasks.filter(task => node.imageGeneration?.taskIds.includes(task.id))
     : nodeStatusTasks(tasks, latestTask);
   const effectiveInputs = [...connectedInputs, ...inheritedInputs];
+  const imageMarks = node.config.imageMarks;
+  const markPresentation = useMemo(() => {
+    if (retakeDraft) return undefined;
+    const result = new Map<string, PromptMarkReferencePresentation>();
+    for (const mark of imageMarks ?? []) {
+      const suggestion = mark.suggestions[mark.selectedIndex];
+      if (!suggestion) continue;
+      const source = connectedInputs.find(input =>
+        input.key === mark.sourceKey && input.target != null && sameMediaReferenceTarget(input.target, mark.sourceTarget));
+      result.set(mark.id, {
+        label: suggestion.label,
+        thumbnailUrl: promptReferencePreview(referenceCandidateFromTarget({
+          canvasNodeKey: mark.sourceKey, target: mark.sourceTarget, name: mark.sourceName, previewUrl: source?.previewUrl ?? null,
+        })),
+        hasAlternatives: mark.suggestions.length > 1,
+      });
+    }
+    return result;
+  }, [connectedInputs, imageMarks, retakeDraft]);
+  const continuationInput = continuation && effectiveInputs.find(input => input.key === continuation.sourceNodeKey);
   const linkedEffects = libraryResources.flatMap(({ resource }) => resource.kind === "effect" ? [resource.versionId] : []);
   const linkedStyle = libraryResources.some(({ resource }) => resource.kind === "style");
   /** 提示词编辑会话：参考瓦片上的「@」按钮要靠它往提示词里插引用。 */
@@ -228,23 +302,87 @@ export function CanvasGenNode({
   const imagePresetTriggerRef = useRef<HTMLButtonElement>(null);
   const imageCameraTriggerRef = useRef<HTMLButtonElement>(null);
   const [cameraOpenRequestId, setCameraOpenRequestId] = useState(0);
+  const [filmGuidanceOpen, setFilmGuidanceOpen] = useState(true);
+  const filmGuidanceId = useId();
+  const [applyingFramePreset, setApplyingFramePreset] = useState(false);
+  const [applyingImageTry, setApplyingImageTry] = useState(false);
   const handlePromptSession = useCallback((session: PromptContentEditorSession | null) => {
     promptSessionRef.current = session;
   }, []);
-  const reorderableKeys = new Set(
-    connectedInputs
-      .filter((input) => input.edgeId === `${input.key}->${node.key}`)
-      .map((input) => input.key),
-  );
   const referenceInputCount = effectiveInputs.length;
+  const storyboardPreset = !isVideo && node.config.imageMode !== "upscale" && presentation === "editor"
+    ? canvasStoryboardPreset(node.config.imagePreset?.scene) : undefined;
+  const subscribeImagePrompt = useCallback(
+    (listener: () => void) => !isVideo ? promptContents?.subscribe(node.key, listener) ?? (() => {}) : () => {},
+    [isVideo, promptContents, node.key],
+  );
+  const readImagePrompt = useCallback(
+    () => !isVideo ? storyboardPromptInput(promptContents?.read(node.key)?.document) : "empty",
+    [isVideo, promptContents, node.key],
+  );
+  const storyboardPrompt = useSyncExternalStore(subscribeImagePrompt, readImagePrompt);
+  const subscribePromptText = useCallback(
+    (listener: () => void) => presentation === "editor"
+      ? promptContents?.subscribe(node.key, listener) ?? (() => {}) : () => {},
+    [presentation, promptContents, node.key],
+  );
+  const readPromptText = useCallback(
+    () => presentation === "editor" ? promptContents?.read(node.key)?.plainText ?? "" : "",
+    [presentation, promptContents, node.key],
+  );
+  const promptText = useSyncExternalStore(subscribePromptText, readPromptText);
+  const storyboardInputIssue = storyboardPreset
+    ? storyboardPresetInputIssue(storyboardPreset, storyboardPrompt, effectiveInputs.some(input => input.kind === "image"))
+    : null;
+  const hasMediaInputs = storyboardPrompt === "image" || storyboardPrompt === "text_and_image"
+    || effectiveInputs.some(input => input.kind === "image" || input.kind === "video");
+  const imageProvider = !isVideo ? providerCatalog.find(entry => entry.provider.id === node.config.modelSelection.providerId) : undefined;
+  const imageModel = imageProvider?.models.find(model => model.definitionId === node.config.modelSelection.modelDefinitionId);
+  const imageOperation = !isVideo && (node.config.styleReference != null || linkedStyle || hasMediaInputs)
+    ? "image_to_image" : "text_to_image";
+  const imageCapabilities = !isVideo && !previewOutput && imageModel
+    ? modelParameterCapabilities(imageModel.operationSchema, imageOperation, imageModel.remoteModelId) : [];
+  const imageParameters = node.config.parameterValues;
+  const imageRatio = ["aspect_ratio", "ratio", "size", "image_size"].map(key => {
+    const capability = imageCapabilities.find(field => field.key === key);
+    return capability ? resolvedParameterValue(capability, imageParameters) : imageParameters[key];
+  }).find(value => value != null && value !== "");
+  const draftImageSize = isVideo ? undefined : imageDraftDimensions(imageRatio);
+  const videoModel = isVideo ? providerCatalog.find(entry => entry.provider.id === node.config.modelSelection.providerId)
+    ?.models.find(model => model.definitionId === node.config.modelSelection.modelDefinitionId) : undefined;
+  const kling45Draft = isVideo && isMoyuKling45DraftPromotion(videoModel?.remoteModelId, node.config.parameterValues);
+  const seedance25 = videoModel != null && isSeedance25VideoModel(videoModel.remoteModelId);
+  const mixedReferenceOrder = isVideo && usesMixedReferenceOrder(
+    continuation ? "extend" : node.config.videoMode ?? node.config.seedanceTaskMode, effectiveInputs, seedance25,
+  );
+  const autoLinkModel = presentation === "editor" && editorOpen && seedance25 &&
+    providerCatalog.some(entry => entry.provider.enabled && !entry.provider.paused && entry.provider.id === defaultPromptModel.providerId &&
+      entry.models.some(model => model.definitionId === defaultPromptModel.modelDefinitionId && model.operations.includes("text_generation")))
+    ? defaultPromptModel : undefined;
+  const supportsVideoUrls = videoModel && isWan30VideoModel(videoModel.remoteModelId) && !isFzyVideoSchema(videoModel.operationSchema);
+  const imageCapabilityIssue = !isVideo && node.config.imageMode !== "upscale" && imageProvider && imageModel
+    ? modelOperationRestriction(imageProvider.provider.adapterId, imageModel.remoteModelId,
+        imageOperation)
+    : undefined;
+  const seedreamProContract = imageModel && Object.values(imageModel.operationSchema).some(operation =>
+    (operation as Record<string, unknown> | undefined)?.["requestProfileId"] === "moyu_seedream_image_v1");
+  const imageParameterIssue = !isVideo && node.config.imageMode !== "upscale" && imageModel && seedreamProContract && isSeedreamProImageModel(imageModel.remoteModelId)
+    ? seedreamProParameterIssue(node.config.parameterValues)
+    : !isVideo && node.config.imageMode !== "upscale" && imageModel && Object.values(imageModel.operationSchema).some(operation => (operation as Record<string, unknown> | undefined)?.["requestProfileId"] === GPT_IMAGE_25_PROFILE)
+      ? gptImage25SizeIssue(gptImage25Size(node.config.parameterValues))
+      : !isVideo && node.config.imageMode !== "upscale" && hasFlexibleGptImageSize(imageModel?.operationSchema[imageOperation])
+        ? gptImageSizeInputIssue(String(imageParameters["size"] ?? "auto")) : null;
   const promptLabelId = `${node.kind}-prompt-label-${node.key}`;
   const promptHintId = `${node.kind}-prompt-hint-${node.key}`;
   const selectionReady = !isVideo && node.config.imageMode === "upscale"
-    ? providerCatalog.some(entry => entry.provider.enabled && entry.provider.adapterId === "atlascloud_v1" && (!node.config.upscaleProviderId || node.config.upscaleProviderId === entry.provider.id))
+    ? resolveImageUpscaler(providerCatalog, node.config.upscaleProviderId) != null
     : Boolean(node.config.modelSelection.providerId && node.config.modelSelection.modelDefinitionId);
   if (presentation === "card") {
+    const longPreset = node.kind === "video" && node.config.videoMode !== "longVideo2video"
+      ? longVideoPreset(node.config, providerCatalog, true)
+      : undefined;
     return (
-      <><MediaGenerationPreview
+      <MediaGenerationPreview
         featureRequest={featureRequest}
         node={node}
         selected={selected}
@@ -257,8 +395,8 @@ export function CanvasGenNode({
         onPromoteSeedanceDraft={onPromoteSeedanceDraft}
         inputs={effectiveInputs}
         output={previewOutput}
+        videoHistory={videoHistory}
         onPreviewResult={onPreviewImage}
-        onEnhanceImage={onEnhanceImage}
         onEditImageRegion={onEditImageRegion}
         providerCatalog={providerCatalog}
         onCloseEditor={onCloseEditor}
@@ -271,36 +409,34 @@ export function CanvasGenNode({
         onSizeChange={onSizeChange}
         onRemove={onRemove}
         onRename={onRename}
-        onVideoPreset={isVideo ? (preset) => {
-          if (preset === "long") {
-            onVideoConfigChange(node.key, { ...node.config, videoMode: "longVideo2video", generationCount: 1, longVideo: node.config.longVideo ?? { ...DEFAULT_LONG_VIDEO } });
-            (onEdit ?? onSelect)(node.key);
-            return;
-          }
-          const videoMode = preset === "frames" ? "first_last_frame" : "first_frame";
-          const intent = compileCanvasVideoMode(videoMode, effectiveInputs, node.config.mediaRoles);
-          onVideoConfigChange(node.key, { ...node.config, videoMode, seedanceTaskMode: intent.taskMode, mediaRoles: intent.mediaRoles });
+        videoPresetBusy={applyingFramePreset}
+        imageTryBusy={applyingImageTry}
+        draftImageSize={draftImageSize}
+        onLongVideoPreset={longPreset ? () => {
+          onVideoConfigChange(node.key, longPreset);
           (onEdit ?? onSelect)(node.key);
-          if (!effectiveInputs.some(input => input.kind === "image")) {
-            void presetReferenceRef.current?.addVideoFrames(videoMode);
-          }
         } : undefined}
-        onImagePreset={!isVideo ? (mode) => {
-          onImageConfigChange(node.key, { ...node.config, imageMode: mode === "upscale" ? "upscale" : "auto" });
-          (onEdit ?? onSelect)(node.key);
-          void presetReferenceRef.current?.addFiles();
+        processControl={node.kind === "video" && (
+          <LongVideoProcess canvasId={canvasId} nodeKey={node.key} longMode={node.config.videoMode === "longVideo2video"} />
+        )}
+        onVideoPreset={isVideo && onVideoFramePreset ? (preset) => {
+          setApplyingFramePreset(true);
+          void onVideoFramePreset(node.key, preset).finally(() => setApplyingFramePreset(false));
+        } : undefined}
+        onImagePreset={!isVideo && !submissionBusy && !latestTask ? (mode) => {
+          setApplyingImageTry(true);
+          void onImageTryAction(node.key, mode).finally(() => setApplyingImageTry(false));
         } : undefined}
       />
-      <CanvasReferenceTools ref={presetReferenceRef} node={node} active={false} headless disabled={submissionBusy} />
-      {isVideo ? <LongVideoProcess canvasId={canvasId} nodeKey={node.key} /> : null}</>
     );
   }
 
   const referenceChips = (
     <GenerationInputChips
         inputs={effectiveInputs}
+        mediaRoles={isVideo ? compileCanvasVideoMode(node.config.videoMode ?? node.config.seedanceTaskMode, effectiveInputs, node.config.mediaRoles).mediaRoles : undefined}
+        continuation={continuation}
         imageOnly={!isVideo}
-        {...(isVideo && inputSlotPositions ? { positions: inputSlotPositions } : {})}
         onUnlink={onUnlink}
         onInsertReference={(input) => {
           // 原站的 @ 在参考瓦片上：点一下把这份参考插进提示词。
@@ -310,12 +446,55 @@ export function CanvasGenNode({
           if (candidate == null) return;
           session.insertReference(candidate);
         }}
-        reorderableKeys={reorderableKeys}
-        onReorder={(sourceKey, targetKey) => onReorderInput(node.key, sourceKey, targetKey)}
+        onReorder={(sourceKey, targetKey) => {
+          if (continuation && (sourceKey === continuation.sourceNodeKey || targetKey === continuation.sourceNodeKey)) return;
+          onReorderInput(node.key, sourceKey, targetKey);
+        }}
       />
   );
+  if (isVideo && node.config.upscaleTask) return <CanvasNodeEditorShell
+    nodeKey={node.key} kindLabel="视频高清" name={node.name ?? "高清"} compact panelWidth={420} panelGap={16}
+    anchor={{ x: node.x, y: node.y, width: node.measured?.width ?? 350, height: node.measured?.height ?? 350 }}
+    open={editorOpen} onClose={() => onCloseEditor?.()}>
+    <CanvasVideoUpscalePanel config={node.config} providers={providerCatalog} busy={starting || activeTask != null}
+      submitted={latestTask?.id === node.config.upscaleTask.clientTaskId || activeTask?.id === node.config.upscaleTask.clientTaskId}
+      taskStatus={latestTask?.status} error={startError}
+      onChange={config => onVideoConfigChange(node.key, config)}
+      onGenerate={() => {
+        if (latestTask?.id === node.config.upscaleTask!.clientTaskId) onVideoConfigChange(node.key, { ...node.config,
+          upscaleTask: { ...node.config.upscaleTask!, clientTaskId: crypto.randomUUID() } });
+        onSelect(node.key); onStartGeneration(node.key);
+      }}
+      onOpenTask={() => onOpenTask(node.config.upscaleTask!.clientTaskId)} />
+  </CanvasNodeEditorShell>;
+  if (isVideo && node.config.depthTask) return <CanvasVideoDepthPanel node={node} open={editorOpen}
+    onClose={() => onCloseEditor?.()} onChange={onVideoConfigChange} />;
+  if (isVideo && node.config.mattingTask && previewOutput?.finalPath) return null;
+  if (isVideo && (node.config.mattingTask || node.config.subtitleEraseTask)) return <CanvasNodeEditorShell
+    nodeKey={node.key} kindLabel={node.config.mattingTask ? "智能抠像" : "去字幕"} name={node.name ?? (node.config.mattingTask ? "智能抠像" : "去字幕")} compact panelWidth={360}
+    anchor={{ x: node.x, y: node.y, width: node.measured?.width ?? 320, height: node.measured?.height ?? 350 }}
+    open={editorOpen} onClose={() => onCloseEditor?.()}>
+    <div className="canvas-subtitle-result-panel">
+      <span>{node.config.mattingTask ? "智能抠像" : subtitleEraseLabel(node.config.subtitleEraseTask!.mode)}</span>
+      {node.config.subtitleEraseTask?.mode === "region" ? <small>{node.config.subtitleEraseTask.locations.length} 个字幕区域</small> : null}
+      {startError ? <ErrorAlert error={startError} /> : null}
+      <button type="button" disabled={starting} onClick={() => onOpenTask((node.config.mattingTask ?? node.config.subtitleEraseTask)!.clientTaskId)}>查看任务</button>
+      {!latestTask && !activeTask ? <button type="button" disabled={starting} onClick={() => onStartGeneration(node.key)}>
+        {starting ? "正在核对…" : "继续或核对"}</button> : null}
+    </div>
+  </CanvasNodeEditorShell>;
+  if (!isVideo && node.config.imageMode === "upscale") return <CanvasNodeEditorShell
+    nodeKey={node.key} kindLabel="图片高清" name={node.name ?? "高清"} compact panelWidth={420} panelGap={16}
+    anchor={{ x: node.x, y: node.y, width: node.measured?.width ?? 350, height: node.measured?.height ?? 350 }}
+    open={editorOpen} onClose={() => onCloseEditor?.()}>
+    <CanvasImageUpscalePanel config={node.config} providers={providerCatalog} inputs={effectiveInputs}
+      busy={starting || activeTask != null} onChange={config => onImageConfigChange(node.key, config)}
+      onGenerate={() => { onSelect(node.key); onStartGeneration(node.key); }}
+      onAddReference={() => { void presetReferenceRef.current?.addFiles(); }} />
+    <CanvasReferenceTools ref={presetReferenceRef} node={node} active={false} headless disabled={submissionBusy} />
+  </CanvasNodeEditorShell>;
   const form = (
-    <div className="video-node-editor__form" aria-busy={submissionBusy}
+    <div className="video-node-editor__form" aria-busy={submissionBusy} inert={(retakeDraft || continuation) && submissionBusy ? true : undefined}
       data-video-camera-muted={isVideo && videoCameraPresetsMuted(node.config.videoMode ?? node.config.seedanceTaskMode) ? "true" : undefined}>
       {/*
         原站 liblib 编辑区（实测 2026-10-22，1707×898 / DPR 1.5）：
@@ -328,11 +507,19 @@ export function CanvasGenNode({
         这里按原站重排；标签行降级为仅供读屏使用（label / description 仍要挂上）。
       */}
       <div className="canvas-gen-node__tool-chips" role="group" aria-label="创作工具">
-        {isVideo ? <CanvasVideoTools node={node} active={editorOpen} inputs={effectiveInputs} linkedEffects={linkedEffects} sessionRef={promptSessionRef} onAnnotateVideo={onAnnotateVideo} onOpenCharacterStudio={() => onOpenCharacterStudio(node.key)} onPromptChange={() => onVideoConfigChange(node.key, { ...node.config })} onEffectsChange={effectVersionIds => onVideoConfigChange(node.key, { ...node.config, effectVersionIds })} /> : <>
-          <CanvasImageTools canvasId={canvasId} node={node} active={editorOpen} inputs={effectiveInputs} linkedStyle={linkedStyle} sessionRef={promptSessionRef} presetTriggerRef={imagePresetTriggerRef} cameraTriggerRef={imageCameraTriggerRef} cameraOpenRequestId={cameraOpenRequestId} providerCatalog={providerCatalog} onChange={config => onImageConfigChange(node.key, config)} />
+        {isVideo ? <CanvasVideoTools node={node} active={editorOpen} inputs={effectiveInputs} linkedEffects={linkedEffects}
+          sessionRef={promptSessionRef} onAnnotateVideo={onAnnotateVideo} onOpenCharacterStudio={() => onOpenCharacterStudio(node.key)}
+          onPromptChange={() => onVideoConfigChange(node.key, { ...node.config })}
+          onEffectsChange={effectVersionIds => onVideoConfigChange(node.key, { ...node.config, effectVersionIds })}
+          onToolPinsChange={pinnedReferenceTools => onVideoConfigChange(node.key, { ...node.config, pinnedReferenceTools })}
+          onUrlMediaChange={supportsVideoUrls ? urlMedia => onVideoConfigChange(node.key, { ...node.config, urlMedia }) : undefined} /> : <>
+          <CanvasImageTools canvasId={canvasId} node={node} active={editorOpen} inputs={effectiveInputs} linkedStyle={linkedStyle} sessionRef={promptSessionRef} presetTriggerRef={imagePresetTriggerRef} cameraTriggerRef={imageCameraTriggerRef} cameraOpenRequestId={cameraOpenRequestId} providerCatalog={providerCatalog} onChange={config => onImageConfigChange(node.key, config)}
+            onStoryboardSelect={scene => onStoryboardPresetSelect(node.key, scene)} />
           {node.config.imageMode !== "upscale" ? <button type="button" className="canvas-gen-node__tool-chip" aria-haspopup="dialog"
             onClick={() => onOpenCharacterStudio(node.key)}><LibTVMediaIcon name="asset-character" size={13} /><span>角色库</span></button> : null}
         </>}
+        {(isVideo ? !continuation && !retakeDraft : node.config.imageMode !== "upscale") ? <CanvasPromptPresets
+          key={node.key} sessionRef={promptSessionRef} /> : null}
       </div>
       {isVideo ? <div className="canvas-video-inputs" hidden={effectiveInputs.length === 0 && !node.config.effectVersionIds?.length}>
         {referenceChips}<div id={`video-effects-${node.key}`} className="canvas-video-effect-references" aria-label="已选特效" />
@@ -353,6 +540,8 @@ export function CanvasGenNode({
               ? `${referenceInputCount} 个参考素材已连接`
               : "输入 @ 引用素材"}
           {isVideo && videoCameraPresetsMuted(node.config.videoMode ?? node.config.seedanceTaskMode) ? "。当前模式下运镜标记暂不参与生成，切换模式后恢复。" : ""}
+          {storyboardInputIssue ? `。${storyboardInputIssue}` : null}
+          {continuation ? "。生成会从选定片段结尾续写。" : null}
         </span>
         {!isVideo && node.config.imageMode !== "upscale" ? <CanvasCameraControlBadge config={node.config} onOpen={() => setCameraOpenRequestId(value => value + 1)} onDisable={() => {
           if (!node.config.cameraControl) return;
@@ -366,26 +555,37 @@ export function CanvasGenNode({
         <div className="canvas-gen-node__prompt-input" hidden={!isVideo && node.config.imageMode === "upscale"}><PromptMentionInput
           nodeKey={node.key}
           candidates={mentionCandidates}
+          markPresentation={markPresentation}
           aliveCanvasNodeKeys={aliveCanvasNodeKeys}
           registerInput={registerPromptInput}
           labelledBy={promptLabelId}
           describedBy={promptHintId}
           expandable={false}
-          autoLink={node.config.autoLink !== false}
-          leadingContent={!isVideo && node.config.imageMode !== "upscale" && node.config.imagePreset ? <CanvasImagePresetBadge config={node.config} active={editorOpen}
+          autoLink={autoLink}
+          autoLinkModel={autoLinkModel}
+          autoLinkCanvasId={canvasId}
+          mixedReferenceOrder={mixedReferenceOrder}
+          leadingContent={continuation ? <CanvasVideoContinuationPrefix nodeKey={node.key} draft={continuation}
+            thumbnail={continuationInput?.previewUrl ? <AutoSizeThumb previewUrl={continuationInput.previewUrl} kind="video" height="16px" maxWidth="16px" /> : null} /> :
+            !isVideo && node.config.imageMode !== "upscale" && node.config.imagePreset ? <CanvasImagePresetBadge config={node.config} active={editorOpen}
             onChange={config => onImageConfigChange(node.key, config)} onReopen={() => imagePresetTriggerRef.current?.click()}
             onClear={() => { onImageConfigChange(node.key, { ...node.config, imagePreset: undefined }); imagePresetTriggerRef.current?.focus({ preventScroll: true }); }} /> : null}
-          placeholder={isVideo ? "描述你想要生成的画面内容，@引用素材" : canvasImagePreset(node.config.imagePreset?.scene)?.placeholder ?? CANVAS_IMAGE_PROMPT_PLACEHOLDER}
+          placeholder={continuation ? CONTINUATION_PLACEHOLDER : retakeDraft ? RETAKE_WHOLE_PLACEHOLDER : isVideo ? "描述你想要生成的画面内容，@引用素材" : canvasImagePreset(node.config.imagePreset?.scene)?.placeholder ?? CANVAS_IMAGE_PROMPT_PLACEHOLDER}
           onSession={handlePromptSession}
         /></div>
       </div>
+      {isVideo && !continuation ? <div className="canvas-video-prompt-count">
+        总字数 {promptText.length}
+      </div> : null}
 
       {startError ? (
         <div aria-label="发起任务失败">
           <ErrorAlert
             id={`generation-start-error-${node.key}`}
             error={startError}
-            hint="检查提示词、素材和模型设置后重试；提交回执不明确时请在历史中核对原任务。"
+            hint={isGenerationMaterialVerificationError(startError)
+              ? undefined
+              : "检查提示词、素材和模型设置后重试；提交回执不明确时请在历史中核对原任务。"}
           />
         </div>
       ) : null}
@@ -405,9 +605,13 @@ export function CanvasGenNode({
               onImportGreenScreenVideo ? () => onImportGreenScreenVideo(node.key) : undefined
             }
             config={node.config}
-            providerCatalog={providerCatalog}
+            providerCatalog={retakeDraft ? providerCatalog.map(provider => ({ ...provider,
+              models: provider.models.filter(model => isSeedance25VideoModel(model.remoteModelId)) })) : continuation ? continuationModelCatalog(providerCatalog) : providerCatalog}
             mediaInputs={effectiveInputs}
-            onChange={(config) => onVideoConfigChange(node.key, config)}
+            promptContents={promptContents}
+            nodeKey={node.key}
+            onChange={(config) => onVideoConfigChange(node.key, retakeDraft ? { ...config, generationCount: 1, videoMode: "edit", seedanceTaskMode: "edit" }
+              : continuation ? { ...config, videoMode: "extend", seedanceTaskMode: "extend" } : config)}
           />
         ) : (
           <div className="canvas-image-model-controls"><ImageNodeSettings
@@ -416,9 +620,7 @@ export function CanvasGenNode({
             advancedHostId={`image-advanced-${node.key}`}
             config={node.config}
             providerCatalog={providerCatalog}
-            hasMediaInputs={linkedStyle || effectiveInputs.some(
-              (input) => input.kind === "image" || input.kind === "video",
-            )}
+            hasMediaInputs={linkedStyle || hasMediaInputs}
             onChange={(config) => onImageConfigChange(node.key, config)}
           /><div id={`image-tools-${node.key}`} className="canvas-image-toolbar-actions canvas-image-creation-tools" /></div>
         )}
@@ -429,19 +631,25 @@ export function CanvasGenNode({
             type="button"
             className={`canvas-gen-node__start${starting ? " is-busy" : ""}`}
             data-canvas-generate=""
-            aria-label={isVideo ? "开始视频生成" : node.config.imageMode === "upscale" ? "开始图片高清" : "开始图片生成"}
-            aria-describedby={startError ? `generation-start-error-${node.key}` : undefined}
+            aria-label={continuation ? continuation.submission ? "核对或继续续写" : "开始智能续写" : retakeDraft ? "开始片段重拍" : isVideo ? "开始视频生成" : node.config.imageMode === "upscale" ? "开始图片高清" : "开始图片生成"}
+            aria-describedby={startError ? `generation-start-error-${node.key}` : storyboardInputIssue ? promptHintId : undefined}
             data-state={starting ? "loading" : undefined}
             title={
               !selectionReady
                 ? `请先选择可用的供应商和${isVideo ? "视频" : "图片"}模型`
                 : isVideo
-                  ? "点击开始视频生成"
+                  ? activeTask ? "提交新的视频生成任务" : "点击开始视频生成"
                   : activeTask
                     ? "提交新的图片生成任务"
                     : "点击开始图片生成"
             }
-            disabled={submissionBusy || !selectionReady}
+            data-tooltip={continuation && !continuationInput ? "源视频已不可用，请重新选择续写片段" : storyboardInputIssue ?? imageCapabilityIssue ?? imageParameterIssue ?? undefined}
+            disabled={submissionBusy || !selectionReady || storyboardInputIssue != null || imageCapabilityIssue != null || imageParameterIssue != null ||
+              (!isVideo && !promptText.trim() && !promptSourceName && !hasMediaInputs &&
+                !libraryResources.length && !node.config.styleReference && !node.config.relight && !node.config.multiAngle) ||
+              (isVideo && !retakeDraft && !continuation && !kling45Draft && !promptText.trim() && !promptSourceName &&
+                !effectiveInputs.length && !libraryResources.length && !node.config.effectVersionIds?.length &&
+                !node.config.urlMedia?.length && !node.config.perTaskUrlMedia?.length)}
             onMouseDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation();
@@ -458,7 +666,7 @@ export function CanvasGenNode({
         </div>
       </div>
       <div id={`${isVideo ? "video" : "image"}-advanced-${node.key}`} hidden={!node.config.advancedOpen} />
-      {starting || activeTask || statusTasks.some(generationTaskNeedsAttention) ? (
+      {!retakeDraft && (starting || activeTask || statusTasks.some(generationTaskNeedsAttention)) ? (
         <MediaNodeTaskStatus kind={node.kind} task={activeTask ?? latestTask ?? null} starting={starting}
           tasks={statusTasks}
           onOpenTask={onOpenTask} />
@@ -472,14 +680,24 @@ export function CanvasGenNode({
       anchor={{
         x: node.x,
         y: node.y,
-        width: node.measured?.width ?? 622,
-        height: node.measured?.height ?? 400,
+        width: node.measured?.width ?? draftImageSize?.width ?? 622,
+        height: node.measured?.height ?? draftImageSize?.height ?? 400,
       }}
       name={node.name ?? descriptor.kindLabel}
+      {...(retakeDraft ? { panelGap: 12, screenGap: true } : !isVideo ? { panelGap: 16, panelWidth: 668 } : {})}
+      headingActions={isVideo ? undefined : <CanvasFilmGuidanceToggle expanded={filmGuidanceOpen} controls={filmGuidanceId}
+        onToggle={() => setFilmGuidanceOpen(value => !value)} />}
+      leading={isVideo ? undefined : <CanvasFilmGuidance id={filmGuidanceId} active={editorOpen} expanded={filmGuidanceOpen}
+        value={node.config.filmGuidance} onApply={filmGuidance => onImageConfigChange(node.key, { ...node.config, filmGuidance })} />}
       open={editorOpen}
       onClose={() => onCloseEditor?.()}
     >
-      {form}
+      {retakeDraft && isVideo ? <div className="canvas-retake-layout">
+        <CanvasVideoRetakeTimeline nodeKey={node.key} draft={retakeDraft} sessionRef={promptSessionRef} promptContents={promptContents}
+          active={editorOpen} disabled={submissionBusy} onChange={retake => onVideoConfigChange(node.key, { ...node.config, retake })} />
+        {form}
+        <CanvasVideoRetakeStatus job={retakeJob.data} error={retakeJob.error} onOpenTask={onOpenTask} providers={providerCatalog} />
+      </div> : form}
     </CanvasNodeEditorShell>
   );
 }
@@ -556,6 +774,7 @@ function CanvasAssetNodeVideoVisual({
   onAspectRatioChange,
   onPixelSize,
   onLoadError,
+  onPlayer,
 }: {
   readonly videoUrl: string | null;
   /** 已保存的原视频路径：静止封面走原生缓存，只在悬浮时播放原文件。 */
@@ -569,18 +788,9 @@ function CanvasAssetNodeVideoVisual({
   readonly onPixelSize: (width: number, height: number) => void;
   /** 视频加载失败（签名过期等）：向上冒泡给节点触发一次性续签。 */
   readonly onLoadError?: () => void;
+  readonly onPlayer?: (player: HTMLVideoElement | null) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const attachVideo = useCallback((video: HTMLVideoElement | null) => {
-    const previous = videoRef.current;
-    if (previous != null && previous !== video) {
-      // ref 在 DOM 移除前清理：主动释放正在解码的来源，不等待浏览器清理脱离的元素。
-      previous.pause();
-      previous.removeAttribute("src");
-      previous.load();
-    }
-    videoRef.current = video;
-  }, []);
   const wasPreviewingRef = useRef(false);
   const previewingRef = useRef(previewing);
   previewingRef.current = previewing;
@@ -599,6 +809,22 @@ function CanvasAssetNodeVideoVisual({
     (localTarget.kind === "local_base64_asset" || primarySrc == null || failedPrimarySrc === primarySrc);
   const fallback = needsLocalPreview && localPreview?.input === primarySrc ? localPreview : null;
   const proxiedVideoUrl = needsLocalPreview && !fallback ? null : fallback?.src ?? primarySrc;
+  const attachVideo = useCallback((video: HTMLVideoElement | null) => {
+    const previous = videoRef.current;
+    videoRef.current = video;
+    onPlayer?.(video);
+    if (previous != null && previous !== video) {
+      // 先摘掉引用，再释放旧解码器，清理事件不能把当前预览标成失败。
+      previous.pause();
+      previous.removeAttribute("src");
+      previous.load();
+    }
+    // StrictMode 会清理 ref 后重挂同一个 DOM；React 不会重新写回被清理的 src。
+    if (video != null && proxiedVideoUrl != null && video.getAttribute("src") !== proxiedVideoUrl) {
+      video.setAttribute("src", proxiedVideoUrl);
+      video.load();
+    }
+  }, [proxiedVideoUrl, onPlayer]);
   const coverReady = proxiedVideoUrl != null && readyVideoUrl === proxiedVideoUrl;
   const videoFailed = proxiedVideoUrl != null ? failedVideoUrl === proxiedVideoUrl
     : needsLocalPreview ? fallback != null : true;
@@ -612,7 +838,7 @@ function CanvasAssetNodeVideoVisual({
   const { containerRef: decoderRef, inView: decoderInView } = useNodeInView<HTMLSpanElement>({
     heavy: true,
   });
-  const needsLocalDecoder = localVideo && (previewing || posterFailed);
+  const needsLocalDecoder = localVideo && (onPlayer != null || previewing || posterFailed);
   const mountVideo = mountMedia && (!localVideo || (needsLocalDecoder && decoderInView));
   const refreshOnError = useRef(onLoadError);
   refreshOnError.current = onLoadError;
@@ -651,6 +877,7 @@ function CanvasAssetNodeVideoVisual({
   };
 
   useEffect(() => {
+    if (onPlayer) return;
     const video = videoRef.current;
     if (video == null) return;
     if (previewing) {
@@ -672,7 +899,7 @@ function CanvasAssetNodeVideoVisual({
         }
       }).catch(() => undefined);
     }
-  }, [previewing, mountVideo, proxiedVideoUrl, localVideo]);
+  }, [previewing, mountVideo, proxiedVideoUrl, localVideo, onPlayer]);
 
   return (
     <span className="media-frame-host" ref={needsLocalDecoder ? decoderRef : undefined}>
@@ -719,7 +946,7 @@ function CanvasAssetNodeVideoVisual({
                   onPixelSize(video.videoWidth, video.videoHeight);
                 }
                 coverTimeRef.current =
-                  !localVideo && Number.isFinite(video.duration) && video.duration > 0
+                  !onPlayer && !localVideo && Number.isFinite(video.duration) && video.duration > 0
                     ? video.duration / 2
                     : 0;
               }}
@@ -730,7 +957,11 @@ function CanvasAssetNodeVideoVisual({
                   seekToCover(event.currentTarget);
                 }
               }}
-              onError={() => markVideoFailed(proxiedVideoUrl)}
+              onError={(event) => {
+                if (videoRef.current === event.currentTarget && event.currentTarget.getAttribute("src") === proxiedVideoUrl) {
+                  markVideoFailed(proxiedVideoUrl);
+                }
+              }}
             />
           ) : null}
         </>
@@ -792,6 +1023,7 @@ export function CanvasAssetNode({
   onPreview,
   onSaveToLibrary,
   onPrepareVideo,
+  onReplaceMedia,
 }: {
   readonly node: AssetNodeData;
   readonly edgeCount: number;
@@ -822,12 +1054,14 @@ export function CanvasAssetNode({
   /** 兼容调用方的云端连接信息；目标范围与判重在保存操作中处理。 */
   readonly targetCloudProviderConnectionId?: string | null;
   readonly onPrepareVideo?: ((key: string) => void) | undefined;
+  readonly onReplaceMedia?: ((key: string, mode: "local" | "history") => void) | undefined;
 }) {
   const typeLabel = ASSET_KIND_LABELS[node.kind];
   const awaitingCloudId = node.source !== "local" && isReviewTaskId(node.assetId);
   const isVideo = node.kind === "video";
   const mediaCard = node.kind === "image" || isVideo;
   const [previewing, setPreviewing] = useState(false);
+  const [framePlayer, setFramePlayer] = useState<HTMLVideoElement | null>(null);
   const [pixelSize, setPixelSize] = useState<{ width: number; height: number } | null>(null);
   const [loadedImageUrl, setLoadedImageUrl] = useState<string | null>(null);
   const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
@@ -899,7 +1133,7 @@ export function CanvasAssetNode({
   }, [localMediaUrl, node.videoUrl, attemptMediaRefresh]);
   return (
     <div
-      className={`canvas-asset-node${mediaCard ? " canvas-asset-node--media canvas-node-preview" : ""}${node.assetGroupId ? " is-grouped" : ""}${dragging ? " is-dragging" : ""}`}
+      className={`canvas-asset-node${mediaCard ? " canvas-asset-node--media canvas-node-preview" : ""}${node.parentId ? " is-grouped" : ""}${dragging ? " is-dragging" : ""}`}
       style={{ ...dimensions }}
       data-connection-target={node.key}
       onMouseDown={(event) =>
@@ -915,15 +1149,22 @@ export function CanvasAssetNode({
       {mediaCard ? <CanvasMediaNodeTitle kind={node.kind} title={node.name} pixelSize={pixelSize}
         processing={awaitingCloudId} /> : null}
       {isVideo ? <CanvasVideoFrameCrop nodeKey={node.key} /> : null}
+      {isVideo ? <CanvasVideoContinuation nodeKey={node.key} /> : null}
+      {isVideo ? <CanvasVideoSubtitleErase nodeKey={node.key} /> : null}
+      {isVideo ? <CanvasVideoMatting nodeKey={node.key} /> : null}
       <span
         className={`canvas-asset-node__visual${onPreview ? " canvas-asset-node__preview-button" : ""}`}
         ref={visualRef}
         onClick={(event) => {
-          if (onPreview) {
+          if (onPreview && (node.kind === "audio" || event.detail === 0)) {
             event.stopPropagation();
             onPreview(node.key);
           }
         }}
+        onDoubleClick={onPreview && node.kind !== "audio" ? (event) => {
+          event.stopPropagation();
+          onPreview(node.key);
+        } : undefined}
         onKeyDown={
           onPreview
             ? (event) => {
@@ -943,7 +1184,7 @@ export function CanvasAssetNode({
           onPreview
             ? node.kind === "audio"
               ? "点击试听音频"
-              : "点击放大查看原图或视频"
+              : "单击选中 · 双击放大查看原图或视频"
             : undefined
         }
       >
@@ -957,6 +1198,7 @@ export function CanvasAssetNode({
             onAspectRatioChange={(aspectRatio) => onAspectRatioChange(node.key, aspectRatio)}
             onPixelSize={(width, height) => setPixelSize({ width, height })}
             onLoadError={() => attemptMediaRefresh(localMediaUrl)}
+            onPlayer={setFramePlayer}
           />
         ) : node.kind === "image" ? (
           <>
@@ -997,6 +1239,25 @@ export function CanvasAssetNode({
           </span>
         ) : null}
       </span>
+      {onReplaceMedia && isRealAsset && !awaitingCloudId ? (
+        <div className="canvas-video-asset-replace nodrag nopan" onMouseDown={event => event.stopPropagation()}>
+          <CanvasNodeActionsMenu label="替换素材" tooltip="替换素材" triggerClassName="canvas-video-node-history__trigger"
+            icon={<LibTVMediaIcon name="swap" size={18} />}>
+            <button type="button" onClick={() => onReplaceMedia(node.key, "local")}><LibTVMediaIcon name="upload" size={18} />本地上传</button>
+            <button type="button" onClick={() => onReplaceMedia(node.key, "history")}><LibTVMediaIcon name="library-q4-history" size={18} />选择生成历史</button>
+          </CanvasNodeActionsMenu>
+          {isVideo ? <button type="button" className="canvas-video-node-history__trigger" aria-label="节点历史" data-tooltip="当前节点无历史版本" disabled>
+            <LibTVMediaIcon name="library-q4-history" size={18} />
+          </button> : null}
+        </div>
+      ) : null}
+      {isVideo && !awaitingCloudId ? <>
+        <CanvasVideoPostProductionToolbar nodeKey={node.key}>
+          <CanvasVideoFileActions source={node.assetId ? assetNodeReferenceTarget(node) : null} name={node.name}
+            onPreview={onPreview ? () => { framePlayer?.pause(); onPreview(node.key); } : undefined} />
+        </CanvasVideoPostProductionToolbar>
+        <CanvasVideoTransport nodeKey={node.key} player={framePlayer} />
+      </> : null}
       {!mediaCard ? <span className="canvas-asset-node__header">
         <span className="canvas-asset-node__identity">
           <AssetKindIcon kind={node.kind} />
@@ -1025,7 +1286,7 @@ export function CanvasAssetNode({
           </button>
         </CanvasNodeActionsMenu>
       ) : null}
-      {onSaveToLibrary && !awaitingCloudId ? (
+      {onSaveToLibrary && !awaitingCloudId && !(mediaCard && node.kind === "image") ? (
         <CanvasMediaSaveMenu
           triggerLabel={`保存素材：${node.name}`}
           onSave={(destination) => onSaveToLibrary(node.key, destination)}
@@ -1119,13 +1380,7 @@ export function CanvasOutputLightbox({
             playsInline
           />
         ) : node.mediaType === "audio" ? (
-          <audio
-            className="history-lightbox__media"
-            src={mediaSrc}
-            aria-label={mediaName}
-            controls
-            autoPlay
-          />
+          <CanvasOutputAudioPlayer key={mediaSrc} src={toMediaProxyUrl(mediaSrc) ?? mediaSrc} path={finalPath} name={mediaName} />
         ) : (
           <img
             className="history-lightbox__media"
@@ -1137,6 +1392,29 @@ export function CanvasOutputLightbox({
       </div>
     </div>,
     document.body,
+  );
+}
+
+function CanvasOutputAudioPlayer({ src, path, name }: { src: string; path: string | null; name: string }) {
+  const playerRef = useRef<HTMLAudioElement>(null);
+  const [duration, setDuration] = useState<number | null>(null);
+  const wave = useQuery({
+    queryKey: ["canvas-output-waveform", path],
+    queryFn: () => path ? readCanvasAudioWaveform(path) : null,
+    enabled: Boolean(path),
+    retry: false,
+    staleTime: 60_000,
+  });
+  return (
+    <section className="canvas-output-audio-player" aria-label={name}>
+      <h2>{name}</h2>
+      <audio ref={playerRef} hidden preload="metadata" src={src} onLoadedMetadata={event => {
+        const seconds = event.currentTarget.duration;
+        if (Number.isFinite(seconds) && seconds > 0) setDuration(seconds);
+      }} />
+      <CanvasAudioWaveform playerRef={playerRef} duration={duration} peaks={wave.data?.peaks ?? []}
+        loading={Boolean(path && wave.isPending)} waveError={null} cutPoints={[]} trim={null} />
+    </section>
   );
 }
 
@@ -1323,6 +1601,7 @@ export function CanvasOutputNode({
   const isAudio = node.mediaType === "audio";
   const mediaLabel = isVideo ? "视频" : isAudio ? "音频" : "图片";
   const [previewing, setPreviewing] = useState(false);
+  const [framePlayer, setFramePlayer] = useState<HTMLVideoElement | null>(null);
   const [pixelSize, setPixelSize] = useState<{ width: number; height: number } | null>(null);
   const [copied, setCopied] = useState(false);
   const [resuming, setResuming] = useState(false);
@@ -1348,7 +1627,8 @@ export function CanvasOutputNode({
   const canUseAsGenerationReference = outputNodeReferenceTarget(node) != null;
   const canConnectToComposer = isVideo && hasArtifact;
   const dimensions = outputNodeDimensions(node);
-  const taskTypeLabel = isTextResult
+  const breakdownOutput = node.origin === "shot_breakdown";
+  const taskTypeLabel = breakdownOutput ? "逐帧拉片" : isTextResult
     ? "智能扩写"
     : isAudio
       ? "音频处理"
@@ -1376,6 +1656,9 @@ export function CanvasOutputNode({
   const failedSaveResult = results.find((result) =>
     ["failed", "interrupted", "local_missing", "conflict"].includes(result.saveStatus),
   );
+  const failedSource = failedSaveResult?.source;
+  const canResumeAudioSave = isAudio && task?.status === "succeeded" && failedSource != null &&
+    typeof failedSource === "object" && "kind" in failedSource && failedSource.kind === "url";
   // 后端其实已经落盘、但卡片还没拿到本地路径的结果：事件漏投时卡片会短暂停在
   // 「正在保存本地副本」，而后端的任务详情里 finalPath 已经写好。补发逻辑会自动补齐，
   // 这里先把真实情况显示出来，避免让用户误以为保存卡死。
@@ -1440,17 +1723,18 @@ export function CanvasOutputNode({
     }
   }, [failedDetail]);
 
-  // 手动重试保存失败的生成结果（图片/视频）：走后端 resume_generation_result 命令，
+  // 手动重试保存已有结果：走后端 resume_generation_result 命令，
   // 内部复用指数退避重试下载 + 校验 + 原子落盘；成功后后端 emit generation:result-saved
   // 事件，前端结果卡片自动刷新为已保存状态。
   const handleResumeSave = useCallback(async () => {
     if (failedSaveResult == null || resuming) return;
     setResuming(true);
     try {
-      await resumeGenerationResult({
+      const saved = await resumeGenerationResult({
         taskId: node.taskId,
         resultIndex: failedSaveResult.resultIndex,
       });
+      if (saved.saveStatus !== "succeeded") throw saved.error ?? new Error("产物仍未保存到本机。");
       toast.success("已重新保存到本机");
     } catch (error) {
       // 完整原文只进日志；用户看到的是提过摘要的一句话。
@@ -1490,7 +1774,7 @@ export function CanvasOutputNode({
     return () => window.clearTimeout(copyResetTimerRef.current);
   }, []);
   const metaLine =
-    node.origin === "long_video"
+    breakdownOutput ? `逐帧拉片 · 本地${mediaLabel}` : node.origin === "long_video"
       ? "超长视频成片 · 本地视频"
       : node.origin === "ai_media"
       ? `AI 媒体处理 · 本地${mediaLabel}`
@@ -1523,10 +1807,30 @@ export function CanvasOutputNode({
   if (onUploadToLocal) availableSaveDestinations.push("local");
   if (onUploadToCloud) availableSaveDestinations.push("cloud");
   if (onUploadToObjectStorage) availableSaveDestinations.push("object_storage");
+  const retrySaveButton = (
+    <button
+      type="button"
+      className="canvas-output-node__copy"
+      aria-label="重试保存到本机"
+      disabled={resuming}
+      onMouseDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation();
+        void handleResumeSave();
+      }}
+    >
+      <Icon name={resuming ? "circle-notch" : "arrow-clockwise"} className={resuming ? "spin-icon" : ""} aria-hidden="true" size="xs" />
+      {resuming ? "正在保存…" : "重试保存"}
+    </button>
+  );
+
+  if (isCompactAudioOutput(node) && node.finalPath) {
+    return <CanvasSeparatedAudioNode node={node} onRename={onRename} onPreview={onPreview} onNodeDragStart={onNodeDragStart} />;
+  }
 
   return (
     <div
-      className={`canvas-asset-node canvas-asset-node--output canvas-asset-node--output--${node.mediaType}${mediaCard ? " canvas-asset-node--media canvas-node-preview" : ""}${isFailed ? " canvas-asset-node--output--failed" : ""}${node.assetGroupId ? " is-grouped" : ""}${dragging ? " is-dragging" : ""}`}
+      className={`canvas-asset-node canvas-asset-node--output canvas-asset-node--output--${node.mediaType}${mediaCard ? " canvas-asset-node--media canvas-node-preview" : ""}${isFailed ? " canvas-asset-node--output--failed" : ""}${node.parentId ? " is-grouped" : ""}${dragging ? " is-dragging" : ""}`}
       style={{ ...dimensions }}
       aria-busy={
         !(isTextResult && node.textContent != null) && (isRunning || isSaving || showSaveOverlay)
@@ -1554,13 +1858,13 @@ export function CanvasOutputNode({
           <span className="canvas-output-node__state canvas-output-node__state--saved">
             <Icon name="text-t" aria-hidden="true" size="sm" />
             <span className="canvas-output-node__status">
-              {isSaving ? "智能扩写完成 · 等待文本保存" : "智能扩写完成"}
+              {breakdownOutput ? "拉片分析" : isSaving ? "智能扩写完成 · 等待文本保存" : "智能扩写完成"}
             </span>
             <button
               type="button"
               className="canvas-output-node__copy"
-              aria-label="复制扩写正文"
-              title="复制扩写正文"
+              aria-label={breakdownOutput ? "复制拉片分析" : "复制扩写正文"}
+              title={breakdownOutput ? "复制拉片分析" : "复制扩写正文"}
               onMouseDown={(event) => event.stopPropagation()}
               onClick={(event) => {
                 event.stopPropagation();
@@ -1575,7 +1879,7 @@ export function CanvasOutputNode({
               {copied ? "已复制" : "复制"}
             </button>
           </span>
-          <pre className="canvas-output-node__text" aria-label="智能扩写正文" tabIndex={0}>
+          <pre className="canvas-output-node__text" aria-label={breakdownOutput ? "拉片分析正文" : "智能扩写正文"} tabIndex={0}>
             {node.textContent}
           </pre>
           <span className="canvas-asset-node__identity">
@@ -1585,7 +1889,7 @@ export function CanvasOutputNode({
             </span>
           </span>
           <span className="canvas-asset-node__meta">
-            智能扩写 · 文本产物 · {isPreviewOnly ? "正在保存本地副本" : "已保存到本机"}
+            {breakdownOutput ? "逐帧拉片 · 随画布保存" : `智能扩写 · 文本产物 · ${isPreviewOnly ? "正在保存本地副本" : "已保存到本机"}`}
           </span>
         </>
       ) : mediaSrc != null ? (
@@ -1595,24 +1899,31 @@ export function CanvasOutputNode({
               void onRename(node.key, name).catch((error: unknown) => toast.error(`改名失败：${backendErrorMessage(error)}`));
             } : undefined} /> : null}
           {isVideo ? <CanvasVideoFrameCrop nodeKey={node.key} /> : null}
+          {isVideo ? <CanvasVideoContinuation nodeKey={node.key} /> : null}
+          {isVideo ? <CanvasVideoSubtitleErase nodeKey={node.key} /> : null}
+      {isVideo ? <CanvasVideoMatting nodeKey={node.key} /> : null}
           <button
             type="button"
             ref={previewButtonRef}
             className="canvas-asset-node__visual canvas-asset-node__preview-button"
             aria-label={`全屏浏览产物：${node.name ?? mediaLabel}`}
-            title="拖动移动卡片 · 点击全屏浏览源媒体"
+            title="单击选中 · 拖动移动卡片 · 双击全屏浏览源媒体"
             onClick={(event) => {
-              // 指针点按由拖动结束的激活回调处理（捕获层接管了 mouseup）；
-              // 这里保留键盘 Enter/Space 激活路径。
+              if (event.detail === 0) {
+                event.stopPropagation();
+                onPreview(node.key);
+              }
+            }}
+            onDoubleClick={(event) => {
               event.stopPropagation();
               onPreview(node.key);
             }}
           >
-            {mediaCard && node.origin === "generation" ? <span className="canvas-media-ai-badge">AI 生成</span> : null}
             {isVideo ? (
               <CanvasAssetNodeVideoVisual
                 videoUrl={mediaSrc}
                 finalPath={node.finalPath}
+                onPlayer={setFramePlayer}
                 previewing={previewing}
                 isRealAsset
                 mountMedia={previewInView}
@@ -1647,6 +1958,13 @@ export function CanvasOutputNode({
               />
             )}
           </button>
+          {isVideo && hasArtifact ? <>
+            <CanvasVideoPostProductionToolbar nodeKey={node.key}>
+              <CanvasVideoFileActions source={node.finalPath ?? outputNodeReferenceTarget(node)} name={node.name}
+                onPreview={() => { framePlayer?.pause(); onPreview(node.key); }} />
+            </CanvasVideoPostProductionToolbar>
+            <CanvasVideoTransport nodeKey={node.key} player={framePlayer} />
+          </> : null}
           {!mediaCard ? <span className="canvas-asset-node__identity">
             <AssetKindIcon kind={node.mediaType} />
             <span
@@ -1726,31 +2044,7 @@ export function CanvasOutputNode({
             </div>
           ) : null}
           {isPreviewOnly && failedSaveResult != null ? (
-            <span className="canvas-output-node__actions">
-              <button
-                type="button"
-                className="canvas-output-node__copy"
-                aria-label="重试保存到本机"
-                disabled={resuming}
-                onMouseDown={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  void handleResumeSave();
-                }}
-              >
-                {resuming ? (
-                  <>
-                    <Icon name="circle-notch" className="spin-icon" aria-hidden="true" size="xs" />
-                    正在保存…
-                  </>
-                ) : (
-                  <>
-                    <Icon name="arrow-clockwise" aria-hidden="true" size="xs" />
-                    重试保存
-                  </>
-                )}
-              </button>
-            </span>
+            <span className="canvas-output-node__actions">{retrySaveButton}</span>
           ) : null}
         </>
       ) : isFailed ? (
@@ -1777,9 +2071,16 @@ export function CanvasOutputNode({
               {copied ? "已复制" : "复制错误"}
             </button>
           </span>
-          <pre className="canvas-output-node__error" aria-label="完整原始返回" tabIndex={0}>
-            {failedDetail ?? "正在读取原始返回…"}
-          </pre>
+          {canResumeAudioSave ? (
+            <div className="canvas-output-node__error">
+              <p>音频已生成，保存到本机时出错。可重试下载原产物。</p>
+              {retrySaveButton}
+            </div>
+          ) : (
+            <pre className="canvas-output-node__error" aria-label="完整原始返回" tabIndex={0}>
+              {failedDetail ?? "正在读取原始返回…"}
+            </pre>
+          )}
           <span className="canvas-asset-node__meta">{metaLine}</span>
         </>
       ) : (
@@ -1842,28 +2143,88 @@ export function CanvasOutputNode({
             {node.uploadedToLocal ? "已保存到素材库" : "保存到素材库"}
           </button> : null}
           {hasLocalArtifact && isDesktopRuntime() ? (
-            <button
-              type="button"
-              disabled={exporting}
-              onClick={() => {
-                setExporting(true);
-                void exportArtifactToDesktop(
-                  node.finalPath!,
-                  artifactFileName(node.name ?? "产物", node.finalPath!),
-                )
-                  .then((path) => {
-                    if (path) toast.success("产物已导出");
-                  })
-                  .catch((error: unknown) => {
-                    // 完整原文只进日志；用户看到的是提过摘要的一句话。
-                    frontendLog("error", `[canvas] 导出产物失败: ${formatRawBackendError(error)}`);
-                    toast.error(`导出失败：${backendErrorMessage(error)}`);
-                  })
-                  .finally(() => setExporting(false));
-              }}
-            >
-              {node.mediaType === "image" ? (exporting ? "下载中…" : "下载图片") : (exporting ? "导出中…" : "按名称导出")}
-            </button>
+            node.mediaType === "image" ? (
+              <>
+                {IMAGE_EXPORT_FORMATS.map((entry) => (
+                  <button
+                    key={entry.format}
+                    type="button"
+                    disabled={exporting}
+                    onClick={() => {
+                      setExporting(true);
+                      void exportArtifactWithResult(
+                        node.finalPath!,
+                        artifactFileName(node.name ?? "产物", node.finalPath!),
+                        { mediaKind: "image", format: entry.format },
+                      )
+                        .then((result) => {
+                          if (result) toast.success(exportSuccessToastMessage(result, "image"));
+                        })
+                        .catch((error: unknown) => {
+                          frontendLog("error", `[canvas] 导出图片失败: ${formatRawBackendError(error)}`);
+                          toast.error(`导出失败：${backendErrorMessage(error)}`);
+                        })
+                        .finally(() => setExporting(false));
+                    }}
+                  >
+                    {exporting ? "下载中…" : entry.label}
+                  </button>
+                ))}
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={exporting}
+                  onClick={() => {
+                    const mediaKind = node.mediaType === "video" ? "video" : node.mediaType === "audio" ? "audio" : "other";
+                    const options: ExportMediaDialogOptions = { mediaKind, format: "original" };
+                    setExporting(true);
+                    void exportArtifactWithResult(
+                      node.finalPath!,
+                      artifactFileName(node.name ?? "产物", node.finalPath!),
+                      options,
+                    )
+                      .then((result) => {
+                        if (result) toast.success(exportSuccessToastMessage(result, mediaKind));
+                      })
+                      .catch((error: unknown) => {
+                        // 完整原文只进日志；用户看到的是提过摘要的一句话。
+                        frontendLog("error", `[canvas] 导出产物失败: ${formatRawBackendError(error)}`);
+                        toast.error(`导出失败：${backendErrorMessage(error)}`);
+                      })
+                      .finally(() => setExporting(false));
+                  }}
+                >
+                  {exporting ? "导出中…" : "按名称导出"}
+                </button>
+                {node.mediaType === "video" ? (
+                  <button
+                    type="button"
+                    disabled={exporting}
+                    onClick={() => {
+                      const standard = VIDEO_GIF_PRESETS[0]!;
+                      setExporting(true);
+                      void exportArtifactWithResult(
+                        node.finalPath!,
+                        artifactFileName(node.name ?? "视频", node.finalPath!),
+                        { mediaKind: "video", format: "gif", gifOptions: standard.options },
+                      )
+                        .then((result) => {
+                          if (result) toast.success(exportSuccessToastMessage(result, "video"));
+                        })
+                        .catch((error: unknown) => {
+                          frontendLog("error", `[canvas] 视频导出 GIF 失败: ${formatRawBackendError(error)}`);
+                          toast.error(`导出 GIF 失败：${backendErrorMessage(error)}`);
+                        })
+                        .finally(() => setExporting(false));
+                    }}
+                  >
+                    {exporting ? "导出中…" : "导出 GIF（标准）"}
+                  </button>
+                ) : null}
+              </>
+            )
           ) : null}
           {onOpenHistory && node.mediaType !== "image" ? (
             <button type="button" onClick={() => onOpenHistory(node.taskId)}>
@@ -2161,22 +2522,22 @@ function referenceAssetIdentity(
 /**
  * 生成节点的有效参考素材列表：直连素材可解绑，随提示词继承的素材标明来源。
  *
- * 清单按槽位位置逐行展开：某个位置上的素材被解绑或删除后，其余素材不整体上移，
- * 该位置留一行「空位」，新素材连进来就填回这个空位；用户仍可主动调整直连素材顺序。
- * 每行的编号是该素材实际被提交的序号（即请求体里的「图片N」）；空位没有素材，用「—」占位。
+ * 角标取素材在同一条可见清单中的位置。提示词引用使用单独的媒体类型编号。
  */
 export function GenerationInputChips({
   inputs,
+  mediaRoles,
+  continuation,
   imageOnly = false,
-  positions,
   onUnlink,
   onInsertReference,
-  reorderableKeys,
   onReorder,
+  onReveal,
 }: {
   readonly inputs: readonly (ConnectedAssetInput | InheritedAssetInput)[];
+  readonly mediaRoles?: Readonly<Record<string, string>> | undefined;
+  readonly continuation?: VideoContinuationDraft | undefined;
   readonly imageOnly?: boolean;
-  readonly positions?: ReadonlyMap<string, number>;
   readonly onUnlink: (edgeId: string) => void;
   /**
    * 把某个参考素材插进提示词（原站 liblib 的 @ 按钮就在参考瓦片上）。
@@ -2184,87 +2545,104 @@ export function GenerationInputChips({
    */
   readonly onInsertReference?:
     ((input: ConnectedAssetInput | InheritedAssetInput) => void) | undefined;
-  readonly reorderableKeys?: ReadonlySet<string>;
   readonly onReorder?: (sourceKey: string, targetKey: string) => void;
+  readonly onReveal?: ((key: string) => void) | undefined;
 }) {
   const [dragSourceKey, setDragSourceKey] = useState<string | null>(null);
-  const pointerDragRef = useRef<{
-    pointerId: number;
-    sourceKey: string;
-    x: number;
-    y: number;
-  } | null>(null);
+  const referencePreview = useReferenceMediaPreview();
+  const pointerDragRef = useRef<AbortController | null>(null);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
-  if (inputs.length === 0) return null;
   const reorderableOrder = inputs
-    .filter((input) => !("promptNodeKey" in input) && (reorderableKeys?.has(input.key) ?? true))
+    .filter((input) => !("promptNodeKey" in input))
     .map((input) => input.key);
   const clearPointerDrag = () => {
+    pointerDragRef.current?.abort();
     pointerDragRef.current = null;
     setDragSourceKey(null);
     setDropTargetKey(null);
   };
-  const dropKeyAt = (source: HTMLElement, x: number, y: number) => {
-    const target = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-media-input-key]");
-    const key = target?.dataset["mediaInputKey"];
-    return target && source.parentElement?.contains(target) && key && reorderableOrder.includes(key)
-      ? key
-      : null;
+  useEffect(() => () => pointerDragRef.current?.abort(), []);
+  useEscapeHandler({
+    canHandle: () => pointerDragRef.current !== null,
+    handle: () => clearPointerDrag(),
+  }, dragSourceKey !== null);
+  if (inputs.length === 0) return null;
+
+  const dropKeyAt = (list: HTMLElement, x: number, y: number) => {
+    const hit = document.elementFromPoint(x, y);
+    if (!hit || (!list.contains(hit) && hit !== list.parentElement)) return null;
+    const tile = hit.closest<HTMLElement>("[data-media-input-key]");
+    if (tile) return tile.classList.contains("is-reorderable") ? tile.dataset["mediaInputKey"] ?? null : null;
+
+    // The strip wraps. Resolve gaps against the actual tile rectangles, including at reduced zoom.
+    const dropSlop = 8;
+    let nearest: string | null = null;
+    let best = Infinity;
+    for (const candidate of list.querySelectorAll<HTMLElement>(".node-media-chip.is-reorderable")) {
+      const rect = candidate.getBoundingClientRect();
+      if (!rect.width || !rect.height) continue;
+      const distance = Math.hypot(Math.max(rect.left - x, 0, x - rect.right),
+        Math.max(rect.top - y, 0, y - rect.bottom));
+      if (distance <= dropSlop && distance < best) {
+        best = distance;
+        nearest = candidate.dataset["mediaInputKey"] ?? null;
+      }
+    }
+    return nearest;
   };
-  // 每个素材落在哪一行：直连素材按槽位位置落座——被解绑/删除的素材留下空槽，位置留着，
-  // 其余素材不顶上来，新连线填回空槽后拿回原来的位置。没有槽位记录的素材（随提示词继承、
-  // 旧文档残留连线）接在最后一行之后，不会插进前面的空槽（那会让它的编号小于后面的素材）。
-  const rowByIndex = new Map<number, number>();
-  let nextRow = 0;
-  inputs.forEach((input, index) => {
-    const position = positions?.get(input.key);
-    const row = position != null && position >= 0 ? position : nextRow;
-    rowByIndex.set(row, index);
-    nextRow = Math.max(nextRow, row + 1);
-  });
-  // 修复落行冲突：前面的素材占了空槽后，后面素材的槽位号可能与它相同
-  // （例如槽位表 [A, B, C] 删掉 B 后，C 仍在槽位 2，而新素材填回槽位 1）。
-  // 从后往前让位，保证清单自上而下的顺序与提交顺序一致。
-  const rowOrder = [...rowByIndex.keys()].sort((left, right) => right - left);
-  const claimed = new Set<number>();
-  for (const row of rowOrder) {
-    let target = row;
-    while (claimed.has(target)) target += 1;
-    const index = rowByIndex.get(row)!;
-    rowByIndex.delete(row);
-    rowByIndex.set(target, index);
-    claimed.add(target);
+  function startPointerDrag(event: ReactPointerEvent<HTMLLIElement>, sourceKey: string) {
+    event.stopPropagation();
+    const source = event.currentTarget;
+    const list = source.parentElement;
+    if (!list || !event.isPrimary || event.button !== 0 || pointerDragRef.current ||
+      (event.target instanceof Element && event.target.closest("button"))) return;
+    event.preventDefault();
+    source.focus({ preventScroll: true });
+    referencePreview.hide();
+
+    const { pointerId, clientX, clientY } = event;
+    const drag = new AbortController();
+    pointerDragRef.current = drag;
+    const options = { capture: true, signal: drag.signal };
+    let moved = false;
+    const sourceIsCurrent = () => source.isConnected && source.classList.contains("is-reorderable");
+    const pastThreshold = (next: PointerEvent) => Math.hypot(next.clientX - clientX, next.clientY - clientY) >= 4;
+
+    // The document owns the gesture so crossing a gap or losing WebView pointer capture keeps delivering events.
+    document.addEventListener("pointermove", (next) => {
+      if (next.pointerId !== pointerId) return;
+      if (next.buttons === 0 || !sourceIsCurrent()) {
+        clearPointerDrag();
+        return;
+      }
+      if (!moved) {
+        if (!pastThreshold(next)) return;
+        moved = true;
+        setDragSourceKey(sourceKey);
+      }
+      const targetKey = dropKeyAt(list, next.clientX, next.clientY);
+      setDropTargetKey(targetKey === sourceKey ? null : targetKey);
+    }, options);
+    document.addEventListener("pointerup", (next) => {
+      if (next.pointerId !== pointerId) return;
+      const targetKey = sourceIsCurrent() && (moved || pastThreshold(next))
+        ? dropKeyAt(list, next.clientX, next.clientY) : null;
+      clearPointerDrag();
+      if (targetKey && targetKey !== sourceKey) onReorder?.(sourceKey, targetKey);
+    }, options);
+    document.addEventListener("pointercancel", (next) => {
+      if (next.pointerId === pointerId) clearPointerDrag();
+    }, options);
+    window.addEventListener("blur", clearPointerDrag, { signal: drag.signal });
   }
-  const lastRow = rowOrder.length ? Math.max(...claimed) : -1;
-  // 末尾的空槽不渲染：只剩一条连线时解绑不该在清单里留下常驻空行。
-  const rowCount = Math.max(inputs.length, lastRow + 1);
-  // 编号即实际提交顺序：inputs 已由 canvasInputs 按槽位排好序，就是交给生成请求的顺序。
-  // 槽位号只负责落行位置，不参与编号——空槽不占编号，避免与请求体的「图片N」错位。
-  const orderByIndex = new Map(inputs.map((input, index) => [input.key, index + 1]));
   return (
-    <ol className="node-media-inputs" aria-label="生成参考素材，按传入顺序排列">
-      {Array.from({ length: rowCount }, (_, row) => {
-        const index = rowByIndex.get(row);
-        if (index == null) {
-          // 空位没有素材，也就没有提交编号：只标出位置，编号留给填进来的素材。
-          return (
-            <li
-              key={`empty-slot:${row}`}
-              className="node-media-chip is-empty-slot"
-              aria-label={`参考素材第 ${row + 1} 位为空位`}
-              title={`第 ${row + 1} 位空着：新连接的素材会填回这个位置`}
-            >
-              <span className="node-media-chip__order" aria-hidden="true">
-                —
-              </span>
-              <span className="node-media-chip__name">空位 · 新连线填回此处</span>
-            </li>
-          );
-        }
-        const input = inputs[index]!;
+    <><ol className="node-media-inputs" aria-label="生成参考素材，按传入顺序排列">
+      {inputs.map((input, index) => {
         const inherited = "promptNodeKey" in input;
         const isOutput = !inherited && input.sourceLabel === "产物";
-        const orderNumber = orderByIndex.get(input.key)!;
+        const orderNumber = index + 1;
+        const role = mediaRoles?.[input.key];
+        const frameLabel = role === "first_frame" ? "首帧" : role === "last_frame" ? "尾帧" : role === "middle_frame" ? "关键帧" : null;
         const reorderIndex = reorderableOrder.indexOf(input.key);
         const canReorder = onReorder != null && reorderIndex >= 0 && reorderableOrder.length > 1;
         const previousKey = reorderIndex > 0 ? reorderableOrder[reorderIndex - 1] : null;
@@ -2286,19 +2664,29 @@ export function GenerationInputChips({
                 : null;
         return (
           <li
-            key={inherited ? `inherited:${input.promptNodeKey}:${input.key}` : input.edgeId}
+            key={inherited ? `inherited:${input.promptNodeKey}:${input.key}` : input.key}
             className={`node-media-chip${!imageOnly && inherited ? " is-inherited" : ""}${!imageOnly && isOutput ? " is-output" : ""}${canReorder ? " is-reorderable nodrag nopan" : ""}${dragSourceKey === input.key ? " is-dragging" : ""}${dropTargetKey === input.key ? " is-drop-target" : ""}`}
             data-media-input-key={input.key}
-            data-tooltip={input.name}
+            data-tooltip={onReveal ? "双击可聚焦至节点" : undefined}
+            onDoubleClick={onReveal ? event => { event.stopPropagation(); referencePreview.hide(); onReveal(input.key); } : undefined}
+            onPointerEnter={event => { if (event.pointerType !== "touch" && !pointerDragRef.current) referencePreview.show(event.currentTarget,
+              { key: input.key, name: input.name, kind: input.kind, url: input.previewUrl, assetId: identity?.assetId }); }}
+            onPointerLeave={referencePreview.hide}
+            onFocus={event => referencePreview.show(event.currentTarget,
+              { key: input.key, name: input.name, kind: input.kind, url: input.previewUrl, assetId: identity?.assetId })}
+            onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) referencePreview.hide(); }}
             draggable={false}
             /*
              * 原站 liblib 的参考缩略图是 48×48 方块，靠拖拽排序，没有上移/下移按钮；
              * 编辑层里那两个按钮因此隐藏了，键盘排序改由方块自身承担
-             * （方块可聚焦，↑ / ↓ 调整顺序）。排序使用指针捕获，避免 Windows
+             * （方块可聚焦，↑ / ↓ 调整顺序）。排序使用指针事件，避免 Windows
              * WebView2 的原生文件拖放接管 HTML5 拖放；本机文件拖入仍保持原路径。
              */
-            tabIndex={canReorder ? 0 : undefined}
+            tabIndex={0}
             onKeyDown={(event) => {
+              if (onReveal && event.target === event.currentTarget && event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                event.preventDefault(); event.stopPropagation(); referencePreview.hide(); onReveal(input.key); return;
+              }
               if (!canReorder || event.target !== event.currentTarget || event.nativeEvent.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return;
               if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
               event.preventDefault();
@@ -2307,41 +2695,15 @@ export function GenerationInputChips({
               if (target == null) return;
               onReorder?.(input.key, target);
             }}
-            onPointerDown={canReorder ? (event) => {
-              event.stopPropagation();
-              if (event.button !== 0 || (event.target instanceof Element && event.target.closest("button"))) return;
-              event.preventDefault();
-              event.currentTarget.focus();
-              event.currentTarget.setPointerCapture(event.pointerId);
-              pointerDragRef.current = { pointerId: event.pointerId, sourceKey: input.key, x: event.clientX, y: event.clientY };
-            } : undefined}
-            onPointerMove={canReorder ? (event) => {
-              const drag = pointerDragRef.current;
-              if (!drag || drag.pointerId !== event.pointerId || Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 4) return;
-              setDragSourceKey(drag.sourceKey);
-              const targetKey = dropKeyAt(event.currentTarget, event.clientX, event.clientY);
-              setDropTargetKey(targetKey === drag.sourceKey ? null : targetKey);
-            } : undefined}
-            onPointerUp={canReorder ? (event) => {
-              const drag = pointerDragRef.current;
-              if (!drag || drag.pointerId !== event.pointerId) return;
-              const moved = Math.hypot(event.clientX - drag.x, event.clientY - drag.y) >= 4;
-              const targetKey = dropKeyAt(event.currentTarget, event.clientX, event.clientY);
-              clearPointerDrag();
-              if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-              if (moved && targetKey && targetKey !== drag.sourceKey) onReorder?.(drag.sourceKey, targetKey);
-            } : undefined}
-            onPointerCancel={canReorder ? clearPointerDrag : undefined}
-            onLostPointerCapture={canReorder ? clearPointerDrag : undefined}
+            onPointerDown={canReorder ? (event) => startPointerDrag(event, input.key) : undefined}
             onMouseDown={canReorder ? (event) => event.stopPropagation() : undefined}
             onDragStart={(event) => event.preventDefault()}
           >
             <span
-              className="node-media-chip__order"
-              aria-label={`参考素材传入顺序 ${orderNumber}`}
-              title={`第 ${orderNumber} 个传入生成请求的参考素材`}
+              className={`node-media-chip__order${frameLabel ? " node-media-chip__order--frame" : ""}`}
+              aria-label={frameLabel ?? `第 ${orderNumber} 项，${ASSET_KIND_LABELS[input.kind]}`}
             >
-              {orderNumber}
+              {frameLabel ?? orderNumber}
             </span>
             <AutoSizeThumb
               previewUrl={input.previewUrl}
@@ -2352,6 +2714,9 @@ export function GenerationInputChips({
               height="2.5rem"
               maxWidth="7rem"
             />
+            {continuation?.sourceNodeKey === input.key ? <span className="canvas-video-continuation-input-duration">
+              {(continuation.endSeconds - continuation.startSeconds).toFixed(1)}s
+            </span> : null}
             {/* 原站瓦片右下角是 @ 按钮：把这份参考插进提示词。 */}
             {onInsertReference && (!inherited || imageOnly) ? (
               <button
@@ -2389,6 +2754,6 @@ export function GenerationInputChips({
           </li>
         );
       })}
-    </ol>
+    </ol>{referencePreview.layer}</>
   );
 }

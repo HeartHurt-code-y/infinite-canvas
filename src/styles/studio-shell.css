@@ -49,16 +49,8 @@ button:active:focus-visible,
 }
 
 .workspace-header .brand-mark {
-  align-items: center;
-  justify-content: center;
   width: var(--size-brand);
   height: var(--size-brand);
-  padding: 0;
-  color: var(--color-brand-ink);
-  background: var(--color-brand);
-  border: var(--rule-thin) solid var(--color-brand);
-  border-radius: var(--radius-control);
-  box-shadow: var(--shadow-inset);
 }
 
 .workspace-header .brand-name {
@@ -97,60 +89,6 @@ button:active:focus-visible,
   color: var(--nt-text-muted);
   white-space: nowrap;
   font-size: var(--text-sm);
-}
-
-.workspace-header__navigation .canvas-tabs {
-  gap: var(--space-2xs);
-  background: none;
-}
-
-.canvas-tabs .canvas-tabs__list {
-  gap: var(--space-2xs);
-}
-
-/*
- * 画布切换 chip：按原站 liblib 顶栏的「画布 1 ⌄」规格
- * （h-8 / 圆角 8 / px-2 / 13px 常规字重 / 名称最长 160px / hover 画布控件底色）。
- */
-.canvas-tabs .canvas-tabs__item {
-  min-width: 0;
-  max-width: 10rem;
-  background: none;
-  border-color: var(--color-transparent);
-  border-radius: 8px;
-}
-
-.canvas-tabs .canvas-tabs__item--active {
-  background: none;
-  border-color: var(--color-transparent);
-  box-shadow: none;
-}
-
-.canvas-tabs .canvas-tabs__tab {
-  min-height: var(--size-ll-topnav-btn);
-  padding: 0 var(--space-xs);
-  color: var(--nt-text-muted);
-  font-size: var(--text-sm);
-  font-weight: 400;
-  border-radius: 8px;
-}
-
-.canvas-tabs .canvas-tabs__tab[aria-selected="true"] {
-  color: var(--canvas-controls-text);
-  font-weight: 400;
-}
-
-.canvas-tabs .canvas-tabs__switcher {
-  color: var(--color-text-3);
-}
-
-.canvas-tabs .canvas-tabs__create {
-  min-height: var(--size-control-small);
-  padding-inline: var(--space-xs);
-  border-color: var(--color-transparent);
-  color: var(--color-text-2);
-  font-size: var(--text-sm);
-  font-weight: 400;
 }
 
 .workspace-header .header-actions {
@@ -454,12 +392,6 @@ button:active:focus-visible,
   box-shadow: var(--shadow-raised);
 }
 
-.canvas-stage .canvas-viewport-dock button:not([aria-pressed="true"]) {
-  color: var(--color-text-2);
-  border-radius: var(--radius-control);
-  transition: none;
-}
-
 /*
  * 说明气泡的视觉规格原先挂在 `.workspace-shell [data-tooltip]::after` 上，
  * 现已改由 `src/components/TooltipLayer.css` 统一提供（渲染到 body 上，
@@ -590,9 +522,6 @@ button:active:focus-visible,
 @media (pointer: coarse) {
   .workspace-header .header-icon,
   .workspace-header .canvas-add-node-trigger,
-  .canvas-tabs .canvas-tabs__create,
-  .canvas-tabs .canvas-tabs__tab,
-  .canvas-tabs .canvas-tabs__switcher,
   .asset-panel .square-action {
     min-width: var(--size-control-touch);
     min-height: var(--size-control-touch);

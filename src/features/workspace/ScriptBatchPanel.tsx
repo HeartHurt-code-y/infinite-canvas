@@ -5,8 +5,9 @@ import { generationClient, isDesktopRuntime, toMediaSrc, type GenerationTaskProg
 import { toMediaProxyUrl } from "../../lib/mediaProxy";
 import { modelParameterCapabilities, resolvedParameterValue, type ModelParameterValue } from "../../lib/modelCapabilities";
 import { isImageGenerationModel, isVideoGenerationModel, type ScreenplayNodeData } from "./workspaceModel";
-import type { ScriptBatchFrame, ScriptBatchKind, ScriptBatchStartRequest } from "./scriptGeneratorModel";
+import { scriptMediaPrompt, type ScriptBatchFrame, type ScriptBatchKind, type ScriptBatchStartRequest } from "./scriptGeneratorModel";
 import type { StoryboardFilmSource } from "./storyboardProject";
+import { ScriptReviewDialog } from "./ScriptReviewDialog";
 
 const ACTIVE_STATUSES = new Set(["created", "submitting", "retry_wait", "queued", "running"]);
 const STATUS_LABELS: Readonly<Record<string, string>> = {
@@ -18,7 +19,7 @@ function frameKey(frame: ScriptBatchFrame): string {
   return frame.kind === "canvas" ? `node:${frame.sourceKey}` : `result:${frame.taskId}#${frame.resultIndex}`;
 }
 
-export function ScriptBatchPanel({ canvasId, node, active, running, providerCatalog, connectedMedia, onUpdate, onStart, onResume, onFilm }: {
+export function ScriptBatchPanel({ canvasId, node, active, running, providerCatalog, connectedMedia, onUpdate, onStart, onResume, onFilm, onLocate }: {
   readonly canvasId: string;
   readonly node: ScreenplayNodeData;
   readonly active: boolean;
@@ -29,6 +30,7 @@ export function ScriptBatchPanel({ canvasId, node, active, running, providerCata
   readonly onStart: (key: string, request: ScriptBatchStartRequest) => void;
   readonly onResume: (key: string, batchId: string) => void;
   readonly onFilm?: (sources: readonly StoryboardFilmSource[]) => Promise<void>;
+  readonly onLocate?: (keys: readonly string[]) => void;
 }) {
   const state = node.config.scriptGenerator;
   const batches = useMemo(() => state?.batches ?? [], [state?.batches]);
@@ -36,12 +38,13 @@ export function ScriptBatchPanel({ canvasId, node, active, running, providerCata
   const [selectedModelByKind, setSelectedModelByKind] = useState<Record<ScriptBatchKind, string>>({ image: "", video: "" });
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(() => new Set());
   const [paramsByModel, setParamsByModel] = useState<Record<string, Record<string, ModelParameterValue>>>({});
-  const [useFrames, setUseFrames] = useState(true);
+  const [useFrames, setUseFrames] = useState(false);
   const [useShotDuration, setUseShotDuration] = useState(true);
+  const [shotDurations, setShotDurations] = useState<Record<string, string>>({});
   const [details, setDetails] = useState<Record<string, GenerationTaskProgress>>({});
   const [loadError, setLoadError] = useState<unknown>(null);
   const [reload, setReload] = useState(0);
-  const [approval, setApproval] = useState<string | null>(null);
+  const [configuring, setConfiguring] = useState(false);
   const [filmChoices, setFilmChoices] = useState<Readonly<Record<string, string>>>({});
   const [filmError, setFilmError] = useState<unknown>(null);
   const [openingFilm, setOpeningFilm] = useState(false);
@@ -125,7 +128,7 @@ export function ScriptBatchPanel({ canvasId, node, active, running, providerCata
   const selected = shots.filter((shot) => !excluded.has(shot.id));
   const invalid = selected.filter((shot) => shot.unresolvedAssetRefs?.length ||
     (shot.assetIds ?? []).some((id) => !state?.assets.some((asset) => asset.id === id)) ||
-    !(kind === "image" ? shot.imagePrompt.trim() : (shot.videoPrompt || shot.imageToVideoPrompt).trim()));
+    !scriptMediaPrompt(shot, kind, useFrames));
   const imageResults = batches.filter((batch) => batch.kind === "image").flatMap((batch) => batch.items.flatMap((item) => {
     const detail = details[item.taskId];
     return (detail?.results ?? []).filter((result) => result.mediaType === "image" && result.saveStatus === "succeeded" && result.finalPath)
@@ -146,23 +149,37 @@ export function ScriptBatchPanel({ canvasId, node, active, running, providerCata
     return generated.length === 1 ? generated[0]?.frame : undefined;
   };
   const missingFrames = kind === "video" && useFrames ? selected.filter((shot) => !frameFor(shot.id)) : [];
+  const durationCapability = kind === "video"
+    ? capabilities.find(capability => /^(duration|duration_seconds|seconds)$/.test(capability.key)) : undefined;
+  const perShotDuration = useShotDuration && !!durationCapability &&
+    (durationCapability.type === "number" || durationCapability.type === "integer" ||
+      durationCapability.options.some(option => Number.isFinite(Number.parseFloat(String(option.value)))));
+  const invalidDurations = perShotDuration ? selected.filter(shot => {
+    const seconds = Number((shotDurations[shot.id] ?? shot.duration).trim().replace(/\s*(?:秒|s)$/i, ""));
+    return !Number.isFinite(seconds) || seconds <= 0;
+  }) : [];
   const setParam = (key: string, value: ModelParameterValue) => setParamsByModel((current) => ({
     ...current, [chosenValue]: { ...(current[chosenValue] ?? {}), [key]: value },
   }));
-  const pendingRequest = (): ScriptBatchStartRequest | null => {
-    if (!chosenModel || !selected.length || invalid.length || missingFrames.length) return null;
+  const canSubmit = !!chosenModel && selected.length > 0 && !invalid.length && !missingFrames.length && !invalidDurations.length && !running;
+  function submitBatch(action: ScriptBatchStartRequest["action"]) {
+    if (!canSubmit || !chosenModel) return;
     const frames: Record<string, ScriptBatchFrame> = {};
     if (kind === "video" && useFrames) for (const shot of selected) {
       const frame = frameFor(shot.id);
       if (frame) frames[shot.id] = frame;
     }
-    return { kind, shotIds: selected.map(shot => shot.id), providerId: chosenModel.provider.provider.id,
-      modelDefinitionId: chosenModel.model.definitionId, parameters, frames, useShotDuration };
-  };
-  const request = pendingRequest();
-  const fingerprint = request ? JSON.stringify([request, selected, state?.assets, connectedMedia, node.config.materials]) : null;
-  const confirmed = fingerprint !== null && approval === fingerprint;
-  const filmRows = onFilm && kind === "video" ? selected.map(shot => {
+    setConfiguring(false);
+    onStart(node.key, { action, kind, shotIds: selected.map(shot => shot.id), providerId: chosenModel.provider.provider.id,
+      modelDefinitionId: chosenModel.model.definitionId, parameters, frames, useShotDuration: perShotDuration, shotDurations });
+  }
+  function configureBatch(next: ScriptBatchKind) {
+    setKind(next);
+    setExcluded(new Set());
+    setShotDurations({});
+    setConfiguring(true);
+  }
+  const filmRows = onFilm ? shots.map(shot => {
     const shotNumber = shots.indexOf(shot) + 1;
     const choices = batches.filter(batch => batch.kind === "video").flatMap(batch =>
       batch.items.filter(item => item.shotId === shot.id && details[item.taskId]?.summary.status === "succeeded")
@@ -180,74 +197,88 @@ export function ScriptBatchPanel({ canvasId, node, active, running, providerCata
     const saved = filmChoices[shot.id];
     const choice = saved ? choices.find(item => item.value === saved) : choices.length === 1 ? choices[0] : undefined;
     return { shot, shotNumber, choices, choice };
-  }) : [];
+  }).filter(row => row.choices.length) : [];
 
   return <section className="canvas-script-batch" aria-label="批量生成与结果">
     <div className="canvas-script-editor__section-head"><strong>批量生成与结果</strong><span>每个镜头对应独立任务，结果按镜头归集。</span></div>
     <div className="canvas-script-editor__actions">
-      <button type="button" aria-pressed={kind === "image"} disabled={running} onClick={() => setKind("image")}>批量生图</button>
-      <button type="button" aria-pressed={kind === "video"} disabled={running} onClick={() => setKind("video")}>批量生视频</button>
-      <button type="button" disabled={running || !shots.length} onClick={() => setExcluded(new Set())}>全选镜头</button>
-      <button type="button" disabled={running || !shots.length} onClick={() => setExcluded(new Set(shots.map((shot) => shot.id)))}>取消全选</button>
+      <button type="button" disabled={running || !shots.length} onClick={() => configureBatch("image")}>批量生图</button>
+      {state?.variant !== "legacy" ? <button type="button" disabled={running || !shots.length}
+        onClick={() => configureBatch("video")}>批量生视频</button> : null}
     </div>
-    <CanvasSelect ariaLabel={kind === "image" ? "批量生图模型" : "批量生视频模型"} value={chosenValue}
-      options={models.map((entry) => ({ value: entry.value, label: `${entry.provider.provider.displayName} · ${entry.model.displayName}` }))}
-      disabled={running || !models.length} onChange={(value) => setSelectedModelByKind((current) => ({ ...current, [kind]: value }))} />
-    {!models.length ? <p>请先在设置中配置可用的{kind === "image" ? "图片" : "视频"}模型。</p> : null}
-    {capabilities.length ? <details><summary>模型参数</summary><div className="canvas-script-batch__parameters">
-      {capabilities.map((capability) => <label key={capability.key}>{capability.label}
-        {capability.options.length ? <CanvasSelect ariaLabel={capability.label} value={String(resolvedParameterValue(capability, parameters))}
-          options={capability.options.map((option) => ({ value: String(option.value), label: option.label }))} disabled={running}
-          onChange={(value) => { const option = capability.options.find((entry) => String(entry.value) === value); if (option) setParam(capability.key, option.value); }} />
-          : capability.type === "boolean" ? <input type="checkbox" disabled={running}
-              checked={Boolean(resolvedParameterValue(capability, parameters))} onChange={(event) => setParam(capability.key, event.target.checked)} />
-            : <input type={capability.type === "integer" || capability.type === "number" ? "number" : "text"} disabled={running}
-                value={String(resolvedParameterValue(capability, parameters))} onChange={(event) => {
-                  const value = event.currentTarget.value;
-                  if (capability.type === "integer" || capability.type === "number") { if (value !== "" && Number.isFinite(Number(value))) setParam(capability.key, Number(value)); }
-                  else setParam(capability.key, value);
-                }} />}
-      </label>)}
-    </div></details> : null}
-    {kind === "video" ? <div className="canvas-script-editor__actions">
-      <label><input type="checkbox" checked={useFrames} disabled={running} onChange={(event) => setUseFrames(event.target.checked)} /> 使用分镜图作为首帧</label>
-      <label><input type="checkbox" checked={useShotDuration} disabled={running} onChange={(event) => setUseShotDuration(event.target.checked)} /> 使用每镜时长</label>
-    </div> : null}
-    <div className="canvas-script-batch__shots">{shots.map((shot, index) => {
-      const choices = choicesFor(shot.id);
-      const selectedFrame = frameFor(shot.id);
-      const saved = state?.frameSelections?.[shot.id];
-      const options = [{ value: "", label: saved && !selectedFrame ? "已选首帧不可用，请重新选择" : "选择首帧" },
-        ...choices.map((choice) => ({ value: frameKey(choice.frame), label: choice.label }))];
-      return <div className="canvas-script-batch__shot" key={shot.id}>
-        <label><input type="checkbox" checked={!excluded.has(shot.id)} disabled={running} onChange={(event) => setExcluded((current) => {
-          const next = new Set(current); if (event.target.checked) next.delete(shot.id); else next.add(shot.id); return next;
-        })} /> 镜头 {index + 1}</label>
-        <span>{shot.plot || "未填写画面描述"}</span>
-        {kind === "video" && useFrames ? <CanvasSelect ariaLabel={`镜头 ${index + 1} 首帧`} value={selectedFrame ? frameKey(selectedFrame) : ""}
-          options={options} disabled={running} onChange={(value) => {
-            const chosen = choices.find((choice) => frameKey(choice.frame) === value)?.frame;
-            onUpdate((config) => {
-              if (!config.scriptGenerator) return config;
-              const selections = { ...(config.scriptGenerator.frameSelections ?? {}) };
-              if (chosen) selections[shot.id] = chosen; else delete selections[shot.id];
-              return { ...config, scriptGenerator: { ...config.scriptGenerator, frameSelections: selections } };
-            });
-          }} /> : null}
-      </div>;
-    })}</div>
-    {invalid.length ? <p>有 {invalid.length} 个已选镜头缺少提示词或需要核对资产关联。</p> : null}
-    {missingFrames.length ? <p>有 {missingFrames.length} 个已选镜头需要选择已保存的首帧。</p> : null}
-    {confirmed ? <div className="canvas-script-editor__actions">
-      <span>将提交 {selected.length} 个任务，按 {chosenModel?.model.displayName} 的实际用量计费。</span>
-      <button type="button" disabled={running || !request} onClick={() => {
-        if (!request) return;
-        setApproval(null);
-        onStart(node.key, request);
-      }}>确认生成</button>
-      <button type="button" onClick={() => setApproval(null)}>取消</button>
-    </div> : <button type="button" disabled={running || !request}
-      onClick={() => setApproval(fingerprint)}>{running ? "处理中…" : kind === "image" ? "批量生成分镜图" : "批量生成视频"}</button>}
+    {!shots.length ? <p>添加镜头后可创建分镜组。</p> : null}
+    {configuring ? <ScriptReviewDialog title={kind === "image" ? "批量制作分镜图" : "批量制作视频"}
+      onClose={() => setConfiguring(false)} actions={<>
+        <button type="button" disabled={!canSubmit} onClick={() => submitBatch("generate")}>立即生成 {selected.length} 镜</button>
+        <button type="button" className="canvas-script-batch-dialog__primary" disabled={!canSubmit} onClick={() => submitBatch("create")}>
+          {kind === "image" ? "创建分镜组" : "创建视频组"}
+        </button>
+      </>}>
+      <div className="canvas-script-editor__actions">
+        <button type="button" disabled={running || !shots.length} onClick={() => setExcluded(new Set())}>全选镜头</button>
+        <button type="button" disabled={running || !shots.length} onClick={() => setExcluded(new Set(shots.map((shot) => shot.id)))}>取消全选</button>
+        <span role="status">已选 {selected.length} / {shots.length} 镜</span>
+      </div>
+      <CanvasSelect ariaLabel={kind === "image" ? "批量生图模型" : "批量生视频模型"} value={chosenValue}
+        options={models.map((entry) => ({ value: entry.value, label: `${entry.provider.provider.displayName} · ${entry.model.displayName}` }))}
+        disabled={running || !models.length} onChange={(value) => setSelectedModelByKind((current) => ({ ...current, [kind]: value }))} />
+      {!models.length ? <p>请先在设置中配置可用的{kind === "image" ? "图片" : "视频"}模型。</p> : null}
+      {capabilities.length ? <details><summary>模型参数</summary><div className="canvas-script-batch__parameters">
+        {capabilities.map((capability) => <label key={capability.key}>{capability.label}
+          {capability.options.length ? <CanvasSelect ariaLabel={capability.label} value={String(resolvedParameterValue(capability, parameters))}
+            options={capability.options.map((option) => ({ value: String(option.value), label: option.label }))} disabled={running}
+            onChange={(value) => { const option = capability.options.find((entry) => String(entry.value) === value); if (option) setParam(capability.key, option.value); }} />
+            : capability.type === "boolean" ? <input type="checkbox" disabled={running}
+                checked={Boolean(resolvedParameterValue(capability, parameters))} onChange={(event) => setParam(capability.key, event.target.checked)} />
+              : <input type={capability.type === "integer" || capability.type === "number" ? "number" : "text"} disabled={running}
+                  value={String(resolvedParameterValue(capability, parameters))} onChange={(event) => {
+                    const value = event.currentTarget.value;
+                    if (capability.type === "integer" || capability.type === "number") { if (value !== "" && Number.isFinite(Number(value))) setParam(capability.key, Number(value)); }
+                    else setParam(capability.key, value);
+                  }} />}
+        </label>)}
+      </div></details> : null}
+      {kind === "video" ? <div className="canvas-script-editor__actions">
+        <label><input type="checkbox" checked={useFrames} disabled={running} onChange={(event) => setUseFrames(event.target.checked)} /> 使用分镜图作为首帧</label>
+        {durationCapability ? <label><input type="checkbox" checked={useShotDuration} disabled={running}
+          onChange={event => setUseShotDuration(event.target.checked)} /> 使用每镜时长</label> : null}
+      </div> : null}
+      <div className="canvas-script-batch__shots">{shots.map((shot, index) => {
+        const choices = choicesFor(shot.id);
+        const selectedFrame = frameFor(shot.id);
+        const saved = state?.frameSelections?.[shot.id];
+        const options = [{ value: "", label: saved && !selectedFrame ? "已选首帧不可用，请重新选择" : "选择首帧" },
+          ...choices.map((choice) => ({ value: frameKey(choice.frame), label: choice.label }))];
+        return <div className="canvas-script-batch__shot" key={shot.id}>
+          <label><input type="checkbox" checked={!excluded.has(shot.id)} disabled={running} onChange={(event) => setExcluded((current) => {
+            const next = new Set(current); if (event.target.checked) next.delete(shot.id); else next.add(shot.id); return next;
+          })} /> 镜头 {index + 1}</label>
+          <details>
+            <summary>{shot.plot || "未填写画面描述"}</summary>
+            <p>{scriptMediaPrompt(shot, kind, useFrames) || "尚未填写该镜头的生成提示词。"}</p>
+          </details>
+          {perShotDuration ? <label>时长（秒）<input aria-label={`镜头 ${index + 1} 时长`} inputMode="decimal"
+            value={shotDurations[shot.id] ?? shot.duration} disabled={running || excluded.has(shot.id)}
+            onChange={event => {
+              const value = event.currentTarget.value;
+              setShotDurations(current => ({ ...current, [shot.id]: value }));
+            }} /></label> : null}
+          {kind === "video" && useFrames ? <CanvasSelect ariaLabel={`镜头 ${index + 1} 首帧`} value={selectedFrame ? frameKey(selectedFrame) : ""}
+            options={options} disabled={running} onChange={(value) => {
+              const chosen = choices.find((choice) => frameKey(choice.frame) === value)?.frame;
+              onUpdate((config) => {
+                if (!config.scriptGenerator) return config;
+                const selections = { ...(config.scriptGenerator.frameSelections ?? {}) };
+                if (chosen) selections[shot.id] = chosen; else delete selections[shot.id];
+                return { ...config, scriptGenerator: { ...config.scriptGenerator, frameSelections: selections } };
+              });
+            }} /> : null}
+        </div>;
+      })}</div>
+      {invalid.length ? <p>有 {invalid.length} 个已选镜头缺少提示词或需要核对资产关联。</p> : null}
+      {missingFrames.length ? <p>有 {missingFrames.length} 个已选镜头需要选择已保存的首帧。</p> : null}
+      {invalidDurations.length ? <p>有 {invalidDurations.length} 个已选镜头的时长无效。</p> : null}
+    </ScriptReviewDialog> : null}
     {onFilm && filmRows.some(row => row.choices.length) ? <div className="canvas-script-batch__film">
       <div className="canvas-script-editor__section-head">
         <strong>剪辑成片</strong><span>按当前分镜表顺序使用已保存的片段，进入时间轴后可调整。</span>
@@ -270,8 +301,13 @@ export function ScriptBatchPanel({ canvasId, node, active, running, providerCata
     {batches.length ? <button type="button" onClick={() => setReload((value) => value + 1)}>刷新任务与结果</button> : null}
     {batches.slice().reverse().map((batch) => <details key={batch.id} className="canvas-script-batch__run" open>
       <summary>{batch.kind === "image" ? "生图" : "生视频"} · {batch.modelLabel} · {new Date(batch.createdAt).toLocaleString()} · {batch.items.length} 镜</summary>
-      {batch.items.some((item) => item.phase !== "submitted") ? <button type="button" disabled={running}
-        onClick={() => onResume(node.key, batch.id)}>继续或核对未完成提交</button> : null}
+      {onLocate && batch.items.some(item => item.nodeKey) ? <button type="button"
+        onClick={() => onLocate(batch.items.flatMap(item => item.nodeKey ? [item.nodeKey] : []))}>查看画布分组</button> : null}
+      {batch.items.some(item => item.phase === "prepared" || item.phase === "submitting" || item.phase === "uncertain")
+        ? <button type="button" disabled={running} onClick={() => onResume(node.key, batch.id)}>
+          {batch.items.some(item => item.phase === "submitting" || item.phase === "uncertain")
+            ? "继续或核对未完成提交" : "生成已创建的镜头"}
+        </button> : null}
       {batch.items.map((item) => {
         const detail = details[item.taskId];
         const currentIndex = shots.findIndex((shot) => shot.id === item.shotId);

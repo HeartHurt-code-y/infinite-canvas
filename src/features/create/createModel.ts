@@ -1,12 +1,9 @@
 /*
  * 创作台（独立入口 · 极简模式）的纯逻辑层。
  *
- * 这一层只做三件事，不碰 React：
- *   1. 入口判定：同一个前端产物既可以是画布工作台，也可以是独立的极简创作台。
- *   2. 状态机：把后端任务状态翻译成「界面上该显示哪一种形态」。
- *   3. 展示口径：提示词、比例、分辨率在卡片与工具条上怎么写。
+ * 这一层把任务状态、提示词和参数转换成创作台的展示数据。
  *
- * 视觉与交互规格来自对即梦 AI 创作页的逆向（见 docs/或分析归档）：
+ * 视觉与交互规格来自对原站 AI 创作页的逆向（见 docs/或分析归档）：
  *   - 底部固定浮坞：参考图条 + 提示词 + 参数工具条 + 圆形提交钮；
  *   - 结果流用骨架占位（最多 4 张），成功后再换成成品；
  *   - 失败时给的是「发生了什么 + 接下来怎么办」，而不是原始 payload。
@@ -14,40 +11,12 @@
  * 不复用被逆向方的任何端点或签名。
  */
 import type { GenerationOperation, GenerationTaskStatus } from "../../lib/backend";
-import type { ModelParameterCapability, ModelParameterValue } from "../../lib/modelCapabilities";
+import { moyuKlingLongSkill, type ModelParameterCapability, type ModelParameterValue } from "../../lib/modelCapabilities";
 
-/* ── 入口 ───────────────────────────────────────────────────────────── */
-
-/** URL 查询参数：`?view=create` 直达创作台（浏览器预览与开发都用它）。 */
-export const CREATE_ENTRY_PARAM = "view";
-/** URL 查询参数的取值。 */
-export const CREATE_ENTRY_VALUE = "create";
-/** 独立窗口的标签名：Tauri 窗口 label 为 create 时同样进入创作台。 */
-export const CREATE_WINDOW_LABEL = "create";
 /** 创作台专用的画布标识：任务历史按它归档，独立于任何一张画布文档。 */
 export const CREATE_CANVAS_ID = "create-surface";
 /** 创作台专用的来源节点标识。 */
 export const CREATE_SOURCE_NODE_ID = "create-surface";
-
-export type AppEntry = "studio" | "create";
-
-/**
- * 判定当前应该进入哪个入口。
- *
- * 优先级：URL 查询参数 > hash > Tauri 窗口标签。
- * 三条通道都要留：开发态走 localhost:1420 只能靠 URL；打包后没有地址栏，
- * 独立窗口只能靠 label；而浏览器里手动改 hash 是最快的调试入口。
- */
-export function resolveAppEntry(
-  location: { readonly search: string; readonly hash: string },
-  windowLabel: string | null,
-): AppEntry {
-  const params = new URLSearchParams(location.search);
-  if (params.get(CREATE_ENTRY_PARAM) === CREATE_ENTRY_VALUE) return "create";
-  if (location.hash.replace(/^#/, "") === CREATE_ENTRY_VALUE) return "create";
-  if (windowLabel === CREATE_WINDOW_LABEL) return "create";
-  return "studio";
-}
 
 /* ── 创作类型 ───────────────────────────────────────────────────────── */
 
@@ -60,7 +29,7 @@ export interface CreateModeDescriptor {
   readonly supportsReference: boolean;
 }
 
-export type CreateModeId = "image" | "video" | "text" | "speech";
+export type CreateModeId = "image" | "video" | "text" | "speech" | "music";
 
 /** 兜底模式：模式表被改动或传入未知值时，仍要有一个能用的操作。 */
 const FALLBACK_MODE: CreateModeDescriptor = {
@@ -70,16 +39,12 @@ const FALLBACK_MODE: CreateModeDescriptor = {
   supportsReference: true,
 };
 
-/**
- * 创作类型只保留本项目后端真正支持的四种。
- * 即梦有七种（还有音乐、数字人、动作模仿），那些要么没有对应后端能力，
- * 要么属于另一个子系统，硬凑只会做出一个点了就报错的下拉。
- */
 export const CREATE_MODES: readonly CreateModeDescriptor[] = [
   { id: "image", label: "图片生成", operation: "text_to_image", supportsReference: true },
   { id: "video", label: "视频生成", operation: "video_generation", supportsReference: true },
   { id: "text", label: "文本生成", operation: "text_generation", supportsReference: false },
   { id: "speech", label: "音频生成", operation: "speech_generation", supportsReference: false },
+  { id: "music", label: "音乐生成", operation: "speech_generation", supportsReference: false },
 ];
 
 export function createModeById(id: CreateModeId): CreateModeDescriptor {
@@ -92,7 +57,7 @@ export function createModeById(id: CreateModeId): CreateModeDescriptor {
 /**
  * 一条生成记录在界面上的四种形态。
  *
- * 对齐即梦创作页的 `standardBodyVariant`：成功 → 成品；失败 → 报错条；
+ * 对齐原站创作页的 `standardBodyVariant`：成功 → 成品；失败 → 报错条；
  * 其余 → 生成中。排队单独成形态，因为排队与生成中的文案不同。
  */
 export type CreateRecordVariant = "media" | "failed" | "loading" | "relax-queue";
@@ -159,7 +124,7 @@ export function isLiveStatus(status: GenerationTaskStatus | null | undefined): b
 /**
  * 创作台的固定文案。
  *
- * 这些句子取自即梦创作页实测到的真实反馈文案，它们解决的是同一类问题：
+ * 这些句子取自原站创作页实测到的真实反馈文案，它们解决的是同一类问题：
  * 用户在等结果的时候，需要知道「系统还在动」「还要等多久」「失败了我该做什么」。
  */
 export const CREATE_COPY = {
@@ -204,7 +169,7 @@ export const CREATE_COPY = {
 /**
  * 普通浮坞的占位文案（**按创作类型分档**）。
  *
- * 即梦活体实测（2026-10-22，登录态）：
+ * 原站活体实测（2026-10-22，登录态）：
  *   · 图片档 `?type=image`：
  *     「上传参考图、输入文字或【主体】，描述你想生成的图片。」
  *     —— 芯片是「主体」，点开是那块 240 宽的主体选择器。
@@ -218,13 +183,14 @@ export const CREATE_COPY = {
 export interface ComposerPlaceholder {
   /** 芯片之前的文案。 */
   readonly before: string;
-  /** 芯片上的文字（即梦：图片档「主体」、视频档「参考内容」）。 */
+  /** 芯片上的文字（原站：图片档「主体」、视频档「参考内容」）。 */
   readonly chip: string;
   /** 芯片之后的文案。 */
   readonly after: string;
 }
 
 export const COMPOSER_PLACEHOLDER: Readonly<Record<CreateModeId, ComposerPlaceholder>> = {
+  music: { before: "描述您想要的音乐", chip: "", after: "" },
   image: {
     before: "上传参考图、输入文字或",
     chip: "主体",
@@ -237,10 +203,9 @@ export const COMPOSER_PLACEHOLDER: Readonly<Record<CreateModeId, ComposerPlaceho
       "，自由组合图、文、音、视频多元素，定义精彩互动。例如：@图片1 模仿 @视频1 的动作，音色参考 @音频1。",
   },
   text: {
-    before: "上传最多12个参考素材、输入文字或",
+    before: "说说你想写什么，也可以添加",
     chip: "参考内容",
-    after:
-      "，自由组合图、文、音、视频多元素，定义精彩互动。例如：@图片1 模仿 @视频1 的动作，音色参考 @音频1。",
+    after: "作为写作资料。",
   },
   speech: {
     before: "上传最多12个参考素材、输入文字或",
@@ -266,7 +231,7 @@ export interface AspectRatioDescriptor {
 /**
  * 比例档位。
  *
- * 取自即梦创作页实测的比例单选组：智能 + 8 个固定比例。
+ * 取自原站创作页实测的比例单选组：智能 + 8 个固定比例。
  * 「智能」交还给后端决定（intelligent_ratio），不由前端猜。
  */
 export const CREATE_ASPECT_RATIOS: readonly AspectRatioDescriptor[] = [
@@ -284,7 +249,7 @@ export const CREATE_ASPECT_RATIOS: readonly AspectRatioDescriptor[] = [
 /**
  * 比例 → 像素的参考表。
  *
- * 来自即梦 Seedream 4.5 的 `resolution_map`（实测抓包）。用途只有一个：
+ * 来自原站 Seedream 4.5 的 `resolution_map`（实测抓包）。用途只有一个：
  * 当后端只给了比例、没有给具体像素时，用它把「2K · 16:9」显示成
  * 「2K · 2560×1440」这样的确切尺寸，让用户在提交前就知道会拿到什么。
  *
@@ -379,7 +344,7 @@ export interface ParameterGroup {
 /**
  * 分组标题。
  *
- * 取自即梦参数面板的实测文案（实测面板标题为「选择比例 / 样片分辨率 /
+ * 取自原站参数面板的实测文案（实测面板标题为「选择比例 / 样片分辨率 /
  * 选择生成数量」，时长在独立面板里叫「选择视频生成时长」）。
  */
 const GROUP_TITLES: Record<ParameterGroupId, string> = {
@@ -391,12 +356,22 @@ const GROUP_TITLES: Record<ParameterGroupId, string> = {
   other: "其他参数",
 };
 
-const ABILITY_KEYS = new Set(["action", "task_type", "omni_reference_task_type"]);
+const ABILITY_KEYS = new Set(["action", "task_type", "omni_reference_task_type", "result_type"]);
 const RATIO_KEYS = new Set(["ratio", "aspect_ratio"]);
-const RESOLUTION_KEYS = new Set(["resolution", "quality", "size"]);
-const COUNT_KEYS = new Set(["n"]);
-/** 时长单独成组：即梦把它放在独立控件上，不与比例/分辨率混在同一块面板里。 */
-const DURATION_KEYS = new Set(["duration"]);
+const RESOLUTION_KEYS = new Set(["resolution", "long_resolution", "quality", "size"]);
+const COUNT_KEYS = new Set(["n", "series_amount"]);
+/** 时长单独成组：原站把它放在独立控件上，不与比例/分辨率混在同一块面板里。 */
+export const VIDEO_DURATION_KEYS = ["duration", "duration_seconds", "durationSeconds"] as const;
+const DURATION_KEYS = new Set<string>(VIDEO_DURATION_KEYS);
+
+export function videoDurationValue(parameters?: Readonly<Record<string, ModelParameterValue>>): number | undefined {
+  for (const key of VIDEO_DURATION_KEYS) {
+    const value = parameters?.[key];
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    if (typeof value === "string" && /^-?\d+$/.test(value)) return Number(value);
+  }
+  return undefined;
+}
 
 /**
  * 把模型声明的参数能力分组。
@@ -441,7 +416,7 @@ export function groupCapabilities(
 /**
  * 「生成数量」按钮的摘要。
  *
- * 即梦把数量做成工具条上**独立**的一个按钮（实测图片生成档）：
+ * 原站把数量做成工具条上**独立**的一个按钮（实测图片生成档）：
  * 触发器 55×32、文案「2张」，右侧还带单价「3/张」（单价属于账户侧信息，
  * 本项目没有对应概念，故不渲染）。
  * 浮层是 320×97 的独立 popover，里面 8 个数字磁贴。
@@ -462,7 +437,7 @@ export function summarizeCount(
 }
 
 /**
- * 当前取值的可读摘要，落在参数按钮上（对应即梦的「智能比例 2K 2」）。
+ * 当前取值的可读摘要，落在参数按钮上（对应原站的「智能比例 2K 2」）。
  *
  * `exclude` 里的键会被跳过：时长有自己的控件，混进来会让这一行变长。
  */
@@ -477,7 +452,7 @@ export function summarizeParameters(
 /**
  * 参数摘要的**分段**。
  *
- * 即梦的参数按钮不是一串文字，而是「图标 + 智能比例 + 圆点 + 2K」：
+ * 原站的参数按钮不是一串文字，而是「图标 + 智能比例 + 圆点 + 2K」：
  * 圆点是 `.divider-OobeV4`（3×3、底 rgba(255,255,255,.2)、左右各 6px），
  * 把比例与分辨率分开。所以这里返回数组，由组件按段渲染。
  */
@@ -498,29 +473,7 @@ export function summarizeParameterParts(
 }
 
 /**
- * 参数摘要里**有没有** AI 能力标记（即梦那枚蓝色 ✦）。
- *
- * 即梦给「新模型 / 新能力」挂标记（截图里是「智能比例 · 2K ✦」）。
- * 我们的模型目录没有这层产品配置，只对语义明确是 AI 能力的选项打标
- * （能力目录里的 `aiMark`），所以这里查当前取值落在哪个带标记的选项上。
- */
-export function hasAiMark(
-  capabilities: readonly ModelParameterCapability[],
-  values: Readonly<Record<string, ModelParameterValue>>,
-  exclude: ReadonlySet<string> = new Set(),
-): boolean {
-  for (const capability of capabilities) {
-    if (exclude.has(capability.key)) continue;
-    const value = values[capability.key];
-    if (value == null) continue;
-    const option = capability.options.find((item) => item.value === value);
-    if (option?.aiMark === true) return true;
-  }
-  return false;
-}
-
-/**
- * 时长控件上的摘要（对应即梦的「5s」）。
+ * 时长控件上的摘要（对应原站的「5s」）。
  *
  * 走模型声明的选项文案；没有选项时退回裸值。
  */
@@ -528,9 +481,9 @@ export function summarizeDuration(
   capabilities: readonly ModelParameterCapability[],
   values: Readonly<Record<string, ModelParameterValue>>,
 ): string {
-  const duration = capabilities.find((capability) => capability.key === "duration");
+  const duration = capabilities.find((capability) => DURATION_KEYS.has(capability.key));
   if (!duration) return "";
-  const value = values["duration"] ?? duration.defaultValue;
+  const value = values[duration.key] ?? duration.defaultValue;
   const option = duration.options.find((item) => item.value === value);
   if (option) return option.label;
   return typeof value === "number" ? `${value} 秒` : String(value);
@@ -542,7 +495,7 @@ export function summarizeDuration(
  * 创作类型 → 该类型下可用的生成操作。
  *
  * 图片类型同时容纳文生图与图生图：挂了参考素材就走图生图，
- * 所以只支持图生图的模型也必须出现在模型列表里（即梦的「全能参考」同理）。
+ * 所以只支持图生图的模型也必须出现在模型列表里（原站的「全能参考」同理）。
  */
 export function modeOperations(mode: CreateModeId): readonly GenerationOperation[] {
   if (mode === "image") return ["text_to_image", "image_to_image"];
@@ -584,7 +537,7 @@ export function mergeParameterValues(
 /**
  * 记录流分组标题。
  *
- * 对齐即梦源码（`js/async/AIGeneratedRecord-2.922b2d02a3.js` 模块 `60454`）：
+ * 对齐原站源码（`js/async/AIGeneratedRecord-2.922b2d02a3.js` 模块 `60454`）：
  *
  * ```js
  * l = Math.floor((今天00:00 - 记录那天00:00) / 864e5)
@@ -597,7 +550,7 @@ export function mergeParameterValues(
  * 三个容易对错的点：
  *   1. 有「2天前」这一档，本地原先直接跳到绝对日期；
  *   2. 月份是 **1..12 的纯数字**（`web_month_jan` = "1" … `web_month_dec` = "12"）；
- *   3. 绝对日期**不带年份**（即梦实测「12月26日」「1月6日」）。
+ *   3. 绝对日期**不带年份**（原站实测「12月26日」「1月6日」）。
  */
 export function groupDayLabel(timestampMs: number, nowMs: number): string {
   const day = new Date(timestampMs);
@@ -627,7 +580,7 @@ function firstStringValue(
 /**
  * 从任务详情里取出「这次用了什么参数」，做成抬头上的短标签。
  *
- * 即梦的记录抬头是「提示词 · 模型 · 比例 · 分辨率」。模型名已经有了，
+ * 原站的记录抬头是「提示词 · 模型 · 比例 · 分辨率」。模型名已经有了，
  * 缺的是比例与分辨率——它们只能从任务详情里的 `logicalRequest.parameters` 取，
  * 那是提交当时的快照，换模型改参数都不会改写历史记录。
  *
@@ -644,12 +597,24 @@ export function describeRecordParameters(detail: {
   const values = parameters as Record<string, unknown>;
 
   const labels: string[] = [];
+  const longSkill = moyuKlingLongSkill(values);
+  if (longSkill) {
+    const resolution = firstStringValue(values, ["size", "long_resolution"]) ?? "1k";
+    labels.push(longSkill === "webpage" ? "网页长图" : "电商详情页",
+      normalizeResolutionKey(resolution)?.toUpperCase() ?? resolution);
+    if (longSkill === "ecommerce") {
+      const lengths: Readonly<Record<string, string>> = { short: "短图", medium: "中图", long: "长图" };
+      const length = firstStringValue(values, ["length"]) ?? "medium";
+      labels.push(lengths[length] ?? length);
+    }
+    return labels;
+  }
   const ratio = firstStringValue(values, ["ratio", "aspect_ratio"]);
   if (ratio) labels.push(ratio === "auto" ? "智能比例" : ratio);
   const resolution = firstStringValue(values, ["resolution", "quality", "size"]);
   if (resolution) {
     /*
-     * 分辨率统一大写后缀：即梦的界面写「720P」「2K」，
+     * 分辨率统一大写后缀：原站的界面写「720P」「2K」，
      * 而模型能力表里存的是「720p」「2k」。不归一的话，同一个档位
      * 在参数按钮上显示 720P、在记录抬头上显示 720p，看着像两个档。
      */

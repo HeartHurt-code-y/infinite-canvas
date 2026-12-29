@@ -1,0 +1,60 @@
+/* 跨首页与画布 TV Director 复用的技能编辑 / 导入弹窗样式 */
+.home-skill-detail-layer { position: fixed; z-index: 600; inset: 0; display: grid; place-items: center; padding: 24px; }
+.home-skill-detail-backdrop { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; background: rgba(0,0,0,.55); cursor: default; }
+.home-skill-detail__close { position: absolute; top: 14px; right: 16px; display: grid; width: 28px; height: 28px; padding: 0; place-items: center; border: 0; border-radius: 8px; background: transparent; color: rgba(255,255,255,.65); cursor: pointer; }
+.home-skill-detail__close:hover { background: rgba(255,255,255,.08); color: #fff; }
+.home-skill-detail__add { height: 36px; padding: 0 18px; border: 0; border-radius: 10px; background: #fff; color: #000; font-size: 13px; font-weight: 500; cursor: pointer; }
+.home-skill-detail__add:disabled { background: rgba(255,255,255,.1); color: rgba(255,255,255,.55); cursor: default; }
+.home-skill-detail__mode-switch { display: flex; width: fit-content; align-items: center; gap: 2px; margin: 0 0 8px auto; padding: 2px; border: 0.5px solid rgba(255,255,255,.1); border-radius: 8px; background: #262626; }
+.home-skill-detail__mode-switch button { display: grid; width: 26px; height: 24px; padding: 0; place-items: center; border: 0; border-radius: 6px; background: transparent; color: rgba(255,255,255,.45); cursor: pointer; }
+.home-skill-detail__mode-switch button[aria-pressed="true"] { background: rgba(255,255,255,.14); color: #fff; }
+
+.home-skill-editor { position: relative; z-index: 1; display: flex; width: min(720px, 100%); max-height: calc(100dvh - 48px); flex-direction: column; overflow: hidden; border: 0.5px solid rgba(255,255,255,.14); border-radius: 20px; background: #1e1e1e; color: #fff; box-shadow: 0 24px 80px rgba(0,0,0,.6); }
+.home-skill-editor__header { position: relative; display: flex; align-items: center; justify-content: space-between; padding: 18px 24px; border-bottom: 0.5px solid rgba(255,255,255,.08); }
+.home-skill-editor__header h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.home-skill-editor__import { display: flex; flex-direction: column; gap: 16px; padding: 20px 24px 28px; }
+.home-skill-editor__import-tabs { display: flex; gap: 6px; padding: 4px; border-radius: 10px; background: rgba(255,255,255,.05); }
+.home-skill-editor__import-tabs button { display: inline-flex; flex: 1; height: 34px; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 8px; background: transparent; color: rgba(255,255,255,.65); font-size: 13px; cursor: pointer; }
+.home-skill-editor__import-tabs button[aria-selected="true"] { background: rgba(255,255,255,.12); color: #fff; }
+.home-skill-editor__import-panel { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 18px; border: 0.5px dashed rgba(255,255,255,.16); border-radius: 14px; background: rgba(255,255,255,.02); }
+.home-skill-editor__import-panel p { margin: 0; color: rgba(255,255,255,.68); font-size: 13px; line-height: 1.6; }
+.home-skill-editor__import-panel input { width: 100%; height: 36px; padding: 0 12px; border: 0.5px solid rgba(255,255,255,.16); border-radius: 10px; background: rgba(255,255,255,.05); color: #fff; font-size: 13px; outline: none; }
+.home-skill-editor__body { display: flex; flex: 1; flex-direction: column; gap: 14px; padding: 18px 24px; overflow: auto; }
+.home-skill-editor__field { display: flex; flex-direction: column; gap: 6px; }
+.home-skill-editor__label { display: flex; align-items: center; justify-content: space-between; color: rgba(255,255,255,.82); font-size: 13px; }
+.home-skill-editor__label em { color: #ff8e8e; font-style: normal; }
+.home-skill-editor__label small { color: rgba(255,255,255,.42); font-size: 11px; }
+.home-skill-editor__field input,
+.home-skill-editor__field textarea { width: 100%; padding: 9px 12px; border: 0.5px solid rgba(255,255,255,.14); border-radius: 10px; background: rgba(255,255,255,.04); color: #fff; font-size: 13px; line-height: 1.5; outline: none; }
+.home-skill-editor__field input:focus,
+.home-skill-editor__field textarea:focus { border-color: rgba(255,255,255,.38); }
+.home-skill-editor__toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.home-skill-editor__formats { display: flex; align-items: center; gap: 4px; }
+.home-skill-editor__formats button { min-width: 28px; height: 26px; padding: 0 6px; border: 0.5px solid rgba(255,255,255,.1); border-radius: 6px; background: rgba(255,255,255,.04); color: rgba(255,255,255,.78); font-size: 12px; cursor: pointer; }
+.home-skill-editor__formats button:hover:not(:disabled) { background: rgba(255,255,255,.12); color: #fff; }
+.home-skill-editor__toolbar .home-skill-detail__mode-switch { margin: 0; }
+.home-skill-editor__textarea { min-height: 220px; resize: vertical; font-family: var(--font-mono, monospace); font-size: 12px; }
+.home-skill-editor__preview { min-height: 220px; max-height: 360px; overflow: auto; padding: 14px 16px; border: 0.5px solid rgba(255,255,255,.12); border-radius: 10px; background: rgba(255,255,255,.03); }
+.home-skill-editor__preview .markdown-view { color: rgba(255,255,255,.78); font-size: 13px; line-height: 1.65; }
+.home-skill-editor__preview .markdown-view > :first-child { margin-top: 0; }
+.home-skill-editor__preview .markdown-view > :last-child { margin-bottom: 0; }
+.home-skill-editor__files { padding: 10px 12px; border: 0.5px solid rgba(255,255,255,.1); border-radius: 10px; background: rgba(255,255,255,.03); font-size: 12px; }
+.home-skill-editor__files summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; color: rgba(255,255,255,.8); }
+.home-skill-editor__files summary button { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border: 0.5px solid rgba(255,255,255,.14); border-radius: 6px; background: rgba(255,255,255,.06); color: #fff; font-size: 11px; cursor: pointer; }
+.home-skill-editor__files ul { max-height: 140px; overflow: auto; margin: 8px 0 0; padding-left: 18px; color: rgba(255,255,255,.6); line-height: 1.7; }
+.home-skill-editor__warn { margin: -6px 0 0; color: #f1bb77; font-size: 12px; }
+.home-skill-editor__error { margin: 0 24px 8px; padding: 8px 12px; border: 0.5px solid rgba(255,107,107,.35); border-radius: 8px; background: rgba(255,107,107,.1); color: #ffb4b4; font-size: 12px; }
+.home-skill-editor__footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 24px 18px; border-top: 0.5px solid rgba(255,255,255,.08); }
+.home-skill-editor__toggle { display: inline-flex; align-items: center; gap: 8px; color: rgba(255,255,255,.78); font-size: 13px; cursor: pointer; }
+.home-skill-editor__footer-actions { display: flex; align-items: center; gap: 8px; }
+.home-skill-editor__btn { height: 36px; padding: 0 14px; border: 0.5px solid rgba(255,255,255,.14); border-radius: 10px; background: rgba(255,255,255,.05); color: rgba(255,255,255,.9); font-size: 13px; cursor: pointer; }
+.home-skill-editor__btn:hover:not(:disabled) { background: rgba(255,255,255,.11); }
+.home-skill-editor__btn:disabled { opacity: .45; cursor: default; }
+.home-skill-confirm-layer { z-index: 650; }
+.home-skill-confirm { position: relative; z-index: 1; display: flex; width: min(420px, 100%); flex-direction: column; gap: 14px; padding: 24px; border: 0.5px solid rgba(255,255,255,.14); border-radius: 16px; background: #1e1e1e; color: #fff; box-shadow: 0 24px 60px rgba(0,0,0,.55); }
+.home-skill-confirm h3 { margin: 0; font-size: 16px; font-weight: 600; }
+.home-skill-confirm p { margin: 0; color: rgba(255,255,255,.7); font-size: 13px; line-height: 1.6; }
+.home-skill-confirm__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.home-skill-confirm__danger { height: 36px; padding: 0 16px; border: 0; border-radius: 10px; background: #d94646; color: #fff; font-size: 13px; font-weight: 500; cursor: pointer; }
+.home-skill-confirm__danger:hover:not(:disabled) { background: #c53b3b; }
+.home-skill-confirm__danger:disabled { opacity: .5; cursor: default; }

@@ -15,10 +15,15 @@
  * 报文反复穿过 IPC 边界，界面会卡住、生成键也解不开。
  *
  * 轮询节奏是刻意压短的：提交后 1.2 秒起，以 1.5 秒为基准递增到 6 秒封顶。
- * 依据是即梦创作页的实测——它声明的轮询配置是 30 秒，实际客户端却按
+ * 依据是原站创作页的实测——它声明的轮询配置是 30 秒，实际客户端却按
  * 5~13 秒在轮。用户等一张图的那几十秒里，多等 20 秒是能被感知的。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ATLASCLOUD_ADAPTER_ID, isMusicAudioSchema } from "../../lib/providerAdapters";
+import { videoModelCapabilities } from "../../lib/canvasModelCapabilities";
+import { canvasVideoModeValue, compileCanvasVideoMode } from "../../lib/canvasVideoMode";
+import { frontendLog, subscribeBackendEvent } from "../../lib/ipc";
+import { generationResultSavedEventSchema, generationStateChangedEventSchema } from "../../lib/backendSchemas";
 import type {
   ExplicitMediaInput,
   GenerationOperation,
@@ -27,8 +32,17 @@ import type {
   MediaLibraryKind,
   ModelOperationSchema,
   PromptSegment,
+  StartGenerationCommand,
 } from "../../lib/backend";
-import { generationClient, loadGenerationModelCatalog, textGenerationClient } from "../../lib/backend";
+import {
+  backendErrorMessage,
+  generationClient,
+  inferMediaKindFromName,
+  loadGenerationModelCatalog,
+  providerSettingsClient,
+  subscribeProviderCatalogChanged,
+  textGenerationClient,
+} from "../../lib/backend";
 import {
   generationParameters,
   modelParameterCapabilities,
@@ -42,10 +56,27 @@ import {
   describeRecordParameters,
   isLiveStatus,
 } from "./createModel";
+import { AGENT_DRAFT_PREFIX, AGENT_PLAN_PREFIX, agentMediaSteps, agentTurnId, isAgentPlanningStep, readAgentRequest, recordedAgentPlan, type CreateAgentMediaStep, type CreateAgentPlan, type CreateAgentRequest } from "./createAgentPlan";
+
+export async function waitForSavedCreateAudio(taskId: string, timeoutMs: number, timeoutMessage: string): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const progress = await generationClient.getProgress(taskId);
+    const saved = progress.results.find(item => item.mediaType === "audio" && item.saveStatus === "succeeded" && item.finalPath);
+    if (saved?.finalPath) return saved.finalPath;
+    const saving = progress.results.some(item => item.saveStatus === "pending" || item.saveStatus === "writing");
+    if (!isLiveStatus(progress.summary.status) && !saving) {
+      throw new Error(backendErrorMessage(progress.finalError ?? progress.results[0]?.error ?? "音频任务未保存产物。"));
+    }
+    await new Promise<void>(resolve => window.setTimeout(resolve, 1_500));
+  }
+  throw new Error(timeoutMessage);
+}
 
 export interface CreateModelOption {
   readonly providerConnectionId: string;
   readonly providerName: string;
+  readonly adapterId?: string;
   readonly modelDefinitionId: string;
   readonly remoteModelId: string;
   readonly displayName: string;
@@ -57,7 +88,7 @@ export interface CreateResultItem {
   readonly taskId: string;
   readonly resultIndex: number;
   readonly mediaType: string;
-  /** 本地落盘路径；优先用它显示，失败时回退到远端地址。 */
+  /** 本地落盘路径。视频播放器只读取落盘后的文件。 */
   readonly finalPath: string | null;
   /** 远端产物地址（供应商返回的原始链接）。 */
   readonly remoteUrl: string | null;
@@ -69,8 +100,15 @@ export interface CreateRecord {
   readonly taskId: string;
   readonly status: GenerationTaskStatus;
   readonly prompt: string;
+  readonly submittedPrompt?: string;
   readonly modelName: string;
+  readonly modelDefinitionId: string;
+  readonly providerConnectionId?: string | null;
+  readonly providerName?: string | undefined;
+  readonly parameters: Readonly<Record<string, ModelParameterValue>>;
   readonly operation: GenerationOperation;
+  readonly sourceNodeId: string;
+  readonly outputName: string | null;
   readonly createdAt: number;
   readonly results: readonly CreateResultItem[];
   /**
@@ -79,13 +117,19 @@ export interface CreateRecord {
    * 文本生成没有媒体产物，正文就是交付物；媒体任务这里是 null。
    */
   readonly textOutput: string | null;
+  readonly agentRequest?: CreateAgentRequest;
+  readonly agentSuggestions?: readonly string[];
+  readonly agentOutputType?: CreateAgentPlan["type"] | undefined;
+  readonly agentStepCount?: number | undefined;
+  readonly agentMediaSteps?: readonly CreateAgentMediaStep[] | undefined;
+  readonly canCancelUpstream?: boolean | undefined;
   readonly error: unknown;
   /** 本次任务应有的产物数（来自提交时的数量参数），用于生成中占位。 */
   readonly expectedCount: number;
   /**
    * 这次提交用的参数摘要（比例、分辨率、数量…）。
    *
-   * 即梦的记录抬头就是「提示词 · 模型 · 比例 · 分辨率」，没有它就只有提示词和
+   * 原站的记录抬头就是「提示词 · 模型 · 比例 · 分辨率」，没有它就只有提示词和
    * 模型两项。值来自任务详情里的 logicalRequest.parameters——那是提交时的快照，
    * 换模型改参数后历史记录也不会被改写。
    */
@@ -101,13 +145,15 @@ export interface CreateRecord {
 }
 
 export interface CreateReference {
+  readonly sharedProductionAssetId?: string;
   /**
    * 参考素材的来源。
    *
-   * 三种来源对应后端三种合法 target：
+   * 对应后端的显式媒体目标：
    *   - `local_file`         本机文件（文件选择器选出来的）
    *   - `asset`              云端素材库素材（必须带 providerConnectionId）
    *   - `local_base64_asset` 本机 Base64 素材库素材
+   *   - `local_result`      已保存的生成产物
    *
    * 之前这里只有「路径」一种形状，于是云端素材根本进不了创作台：后端只认
    * 素材身份（assetId + providerConnectionId），拿签名 URL 去请求会绕过凭据
@@ -129,11 +175,34 @@ export interface CreateReference {
   readonly assetId?: string;
   /** `asset` 专有：云端素材所属的供应商连接。 */
   readonly providerConnectionId?: string;
+  readonly generationTaskId?: string;
+  readonly resultIndex?: number;
+  readonly role?: string;
   /** 缩略图地址；用于参考条上那张小卡。 */
   readonly previewUrl?: string | null;
 }
 
-export type CreateReferenceKind = "local_file" | "asset" | "local_base64_asset";
+export type CreateReferenceKind = "local_file" | "asset" | "local_base64_asset" | "local_result";
+
+export function createReferenceDisplayName(name: string): string {
+  const extension = name.lastIndexOf(".");
+  return extension > 0 && inferMediaKindFromName(name) ? name.slice(0, extension) : name;
+}
+
+function displayedAgentRequestPrompt(request: CreateAgentRequest, references: readonly CreateReference[]): string {
+  if (!request.promptContents || !request.referenceInfo) return request.prompt;
+  const bindings = new Map(request.referenceInfo.filter(binding => binding.type === "reference-resource")
+    .map(binding => [binding.id, binding]));
+  return request.promptContents.map(part => {
+    if (part.type === "text") return part.text;
+    if (part.type === "skill") return "";
+    if (part.type === "subject") return `@${part.name}`;
+    const binding = bindings.get(part.resourceId);
+    const index = binding?.inputIndices[0];
+    const asset = index === undefined ? undefined : references[index - 1];
+    return asset ? `@${createReferenceDisplayName(asset.name)}` : binding?.name ?? "";
+  }).join("");
+}
 
 /**
  * 参考素材 → 后端的显式媒体目标。
@@ -141,6 +210,10 @@ export type CreateReferenceKind = "local_file" | "asset" | "local_base64_asset";
  * 形状必须与 `MediaReferenceTarget` 的判别联合一一对应，不能自造字段。
  */
 export function referenceTargetOf(reference: CreateReference): MediaReferenceTarget {
+  if (reference.kind === "local_result" && reference.generationTaskId && reference.resultIndex !== undefined) {
+    return { kind: "local_result", generationTaskId: reference.generationTaskId,
+      resultIndex: reference.resultIndex, mediaType: reference.mediaType };
+  }
   if (reference.kind === "asset" && reference.assetId && reference.providerConnectionId) {
     return {
       kind: "asset",
@@ -172,6 +245,45 @@ export function referenceRoleOf(mediaType: MediaLibraryKind): string {
   return "reference_image";
 }
 
+export function buildCreateExplicitMedia(references: readonly CreateReference[]): ExplicitMediaInput[] {
+  const positions = { image: 0, video: 0, audio: 0 };
+  return references.map((reference, index) => ({
+    target: referenceTargetOf(reference),
+    role: reference.role ?? referenceRoleOf(reference.mediaType),
+    displayNameSnapshot: reference.name,
+    typePosition: ++positions[reference.mediaType],
+    contentIndex: index + 1,
+  }));
+}
+
+export function buildCreateVideoInputs(
+  model: CreateModelOption,
+  references: readonly CreateReference[],
+): Pick<StartGenerationCommand, "explicitMedia" | "videoTaskType"> {
+  if (!references.length) return {};
+  const policy = videoModelCapabilities(model.adapterId ?? "", model.remoteModelId);
+  const inputs = references.map((reference, index) => ({ key: String(index), kind: reference.mediaType }));
+  const roles = Object.fromEntries(references.flatMap((reference, index) =>
+    reference.role ? [[String(index), reference.role]] : []));
+  const onlyImages = inputs.every(input => input.kind === "image");
+  const useTwoFrames = onlyImages && inputs.length === 2 && policy?.modes.includes("first_last_frame")
+    && (policy.veo === "3" || !policy.modes.includes("reference"));
+  const frameRoles = Object.values(roles);
+  const mode = frameRoles.includes("last_frame")
+    ? policy?.modes.includes("last_frame") && !frameRoles.includes("first_frame") ? "last_frame" : "first_last_frame"
+    : frameRoles.includes("first_frame") ? "first_frame"
+      : frameRoles.includes("base_video") ? "edit"
+        : useTwoFrames ? "first_last_frame" : canvasVideoModeValue("auto", inputs, policy);
+  if (mode === "reference") return { explicitMedia: buildCreateExplicitMedia(references) };
+  const compiled = compileCanvasVideoMode(mode, inputs, roles, policy);
+  return {
+    videoTaskType: compiled.taskMode,
+    explicitMedia: buildCreateExplicitMedia(references.map((reference, index) => ({
+      ...reference, role: reference.role ?? compiled.mediaRoles[String(index)] ?? referenceRoleOf(reference.mediaType),
+    }))),
+  };
+}
+
 /**
  * 从任务详情的 logicalRequest 把参考素材还原出来。
  *
@@ -195,7 +307,7 @@ function referencesOfDetail(detail: { readonly logicalRequest?: unknown }): read
   if (Array.isArray(media)) {
     for (const item of media) {
       const reference = referenceFromTarget(item?.target, item?.displayNameSnapshot ?? "");
-      if (reference) references.push(reference);
+      if (reference) references.push({ ...reference, ...(item.role ? { role: item.role } : {}) });
     }
     return references;
   }
@@ -218,6 +330,12 @@ function referenceFromTarget(target: unknown, name: string): CreateReference | n
   const mediaType = record["mediaType"];
   if (typeof mediaType !== "string") return null;
   const kindOfMedia = mediaType as MediaLibraryKind;
+  if (kind === "local_result") {
+    const generationTaskId = record["generationTaskId"];
+    const resultIndex = record["resultIndex"];
+    if (typeof generationTaskId !== "string" || typeof resultIndex !== "number") return null;
+    return { kind, name, mediaType: kindOfMedia, generationTaskId, resultIndex };
+  }
   if (kind === "asset") {
     const assetId = record["assetId"];
     const providerConnectionId = record["providerConnectionId"];
@@ -239,6 +357,7 @@ function referenceFromTarget(target: unknown, name: string): CreateReference | n
 
 export interface CreateSession {
   readonly models: readonly CreateModelOption[];
+  readonly atlasProviderId: string | null;
   readonly modelsLoading: boolean;
   readonly modelsError: unknown;
   readonly records: readonly CreateRecord[];
@@ -247,6 +366,7 @@ export interface CreateSession {
   readonly submitting: boolean;
   readonly submitError: unknown;
   readonly submit: (input: CreateSubmitInput) => Promise<void>;
+  readonly submitSpecial: (start: () => Promise<string>) => Promise<void>;
   /**
    * 取消在途任务。
    *
@@ -268,6 +388,16 @@ export interface CreateSubmitInput {
   readonly prompt: string;
   readonly references: readonly CreateReference[];
   readonly parameters: Readonly<Record<string, ModelParameterValue>>;
+  readonly independentImageCount?: number;
+  readonly sourceNodeId?: string;
+}
+
+function recordedParameters(logical: unknown): Record<string, ModelParameterValue> {
+  if (!logical || typeof logical !== "object" || !("parameters" in logical)) return {};
+  const values = logical.parameters;
+  if (!values || typeof values !== "object") return {};
+  return Object.fromEntries(Object.entries(values).filter((entry): entry is [string, ModelParameterValue] =>
+    ["string", "boolean", "number"].includes(typeof entry[1])));
 }
 
 /** 结果记录里的远端地址：后端在不同供应商下给的形状不统一，这里只认 URL 字符串。 */
@@ -350,10 +480,25 @@ function pollDelayMs(attempt: number): number {
   return Math.min(6000, 1500 + attempt * 750);
 }
 
-export function useCreateSession(): CreateSession {
+function recordTextOutput(sourceNodeId: string, raw: string | null) {
+  if (sourceNodeId.startsWith(AGENT_DRAFT_PREFIX)) return { textOutput: null };
+  if (!sourceNodeId.startsWith(AGENT_PLAN_PREFIX)) return { textOutput: raw };
+  const plan = recordedAgentPlan(raw);
+  return { textOutput: plan?.response ?? raw, agentOutputType: plan?.type,
+    agentSuggestions: plan?.suggestions ?? [], agentStepCount: plan?.steps?.length,
+    agentMediaSteps: plan ? agentMediaSteps(plan) : undefined };
+}
+
+const noAdditionalHistory: readonly string[] = [];
+
+export function useCreateSession(canvasId = CREATE_CANVAS_ID, sourceNodeId = CREATE_SOURCE_NODE_ID,
+  additionalHistory: readonly string[] = noAdditionalHistory): CreateSession {
   const [models, setModels] = useState<readonly CreateModelOption[]>([]);
+  const [atlasProviderId, setAtlasProviderId] = useState<string | null>(null);
+  const submittingRef = useRef(false);
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsError, setModelsError] = useState<unknown>(null);
+  const modelRequest = useRef(0);
   const [records, setRecords] = useState<readonly CreateRecord[]>([]);
   /*
    * 「现在」的时间基准。渲染期不能调 Date.now()（渲染必须是纯函数），
@@ -365,6 +510,8 @@ export function useCreateSession(): CreateSession {
   const [submitError, setSubmitError] = useState<unknown>(null);
   const [cancelError, setCancelError] = useState<unknown>(null);
   const liveTasks = useRef(new Set<string>());
+  const knownTasks = useRef(new Set<string>());
+  const refreshSequence = useRef(0);
   /** 轮询退避计数：任务全部结束后归零。 */
   const pollAttempt = useRef(0);
 
@@ -373,58 +520,95 @@ export function useCreateSession(): CreateSession {
    * 副作用里同步改状态会多触发一轮渲染（React 官方明确不建议）。
    */
   const loadModels = useCallback(async () => {
+    const request = ++modelRequest.current;
     try {
       /*
        * 模型目录一次拿齐：服务端同时下发「模型 + 该模型声明的参数能力表」。
        * 参数范围与枚举因此由服务端说了算，前端只按声明渲染，
        * 不再自己按模型名推断（也不必分三次查询再拼装）。
        */
-      const catalog = await loadGenerationModelCatalog();
-      const options: CreateModelOption[] = catalog
-        .filter((model) => model.operations.length > 0)
-        .map((model) => ({
+      const [catalog, providers] = await Promise.all([
+        loadGenerationModelCatalog(),
+        providerSettingsClient.listProviderConnections(),
+      ]);
+      if (request !== modelRequest.current) return;
+      const active = new Map(providers.filter(provider => provider.enabled && !provider.paused)
+        .map(provider => [provider.id, provider]));
+      const options: CreateModelOption[] = catalog.flatMap((model) => {
+        const provider = active.get(model.providerConnectionId);
+        if (!provider) return [];
+        return [{
           providerConnectionId: model.providerConnectionId,
           providerName: model.providerDisplayName,
+          adapterId: provider.adapterId,
           modelDefinitionId: model.modelDefinitionId,
           remoteModelId: model.remoteModelId,
           displayName: model.displayName,
           operations: model.operations,
           operationSchema: model.operationSchema,
-        }));
+        }];
+      });
       setModels(options);
+      setAtlasProviderId(providers.find(provider => provider.adapterId === ATLASCLOUD_ADAPTER_ID &&
+        provider.enabled && !provider.paused)?.id ?? null);
       setModelsError(null);
     } catch (error) {
-      setModelsError(error);
+      if (request === modelRequest.current) setModelsError(error);
     } finally {
-      setModelsLoading(false);
+      if (request === modelRequest.current) setModelsLoading(false);
     }
   }, []);
 
   const refresh = useCallback(async () => {
+    const sequence = ++refreshSequence.current;
     try {
-      const page = await generationClient.list({ canvasId: CREATE_CANVAS_ID, limit: 50 });
-      const details = await Promise.all(page.items.map((item) => generationClient.getProgress(item.id)));
-      const next: CreateRecord[] = details.map((detail) => {
-        const summary = detail.summary;
+      const page = await generationClient.list({ canvasId, limit: 50 });
+      const ids = [...new Set([...page.items.map(item => item.id), ...additionalHistory])];
+      const details = await Promise.allSettled(ids.map(id => generationClient.getProgress(id)));
+      if (sequence !== refreshSequence.current) return;
+      const reviewed = new Set(page.items.filter(item => item.sourceNodeId.startsWith(AGENT_PLAN_PREFIX)).map(item => agentTurnId(item.sourceNodeId)));
+      const next = details.flatMap((response): CreateRecord[] => {
+        if (response.status !== "fulfilled") return [];
+        const detail = response.value, summary = detail.summary;
+        const draft = summary.sourceNodeId.startsWith(AGENT_DRAFT_PREFIX);
+        if (draft && reviewed.has(agentTurnId(summary.sourceNodeId))) return [];
+        const rawPrompt = promptOfDetail(detail);
+        const parameters = recordedParameters(detail.logicalRequest);
+        const displayPrompt = parameters["create_prompt"] ?? parameters["create_script"];
+        const references = referencesOfDetail(detail);
+        const agent = isAgentPlanningStep(summary.sourceNodeId) ? readAgentRequest(rawPrompt, references) : undefined;
         const expected = countExpected(detail);
-        return {
+        return [{
           taskId: summary.id,
           status: summary.status,
-          prompt: promptOfDetail(detail),
+          canCancelUpstream: summary.canCancelUpstream,
+          prompt: agent ? displayedAgentRequestPrompt(agent, references)
+            : typeof displayPrompt === "string" ? displayPrompt : rawPrompt || summary.outputName || "",
+          submittedPrompt: rawPrompt,
           modelName: summary.remoteModelIdSnapshot ?? summary.modelDefinitionId,
+          modelDefinitionId: summary.modelDefinitionId,
+          providerConnectionId: summary.providerConnectionId ?? null,
+          providerName: summary.providerDisplayNameSnapshot,
+          parameters,
           operation: summary.operation,
+          sourceNodeId: summary.sourceNodeId,
+          outputName: summary.outputName ?? null,
           createdAt: summary.createdAt,
           results: toResultItems(detail),
-          textOutput: detail.textOutput?.optimizedPrompt ?? null,
+          ...recordTextOutput(summary.sourceNodeId, detail.textOutput?.optimizedPrompt ?? detail.textOutput?.rawModelOutput ?? null),
+          ...(agent ? { agentRequest: agent } : {}),
           error: detail.finalError ?? null,
           expectedCount: expected,
           parameterLabels: describeRecordParameters(detail),
-          references: referencesOfDetail(detail),
-        };
+          references,
+        }];
       });
       next.sort((left, right) => right.createdAt - left.createdAt);
-      setRecords(next);
+      const missing = new Set(ids.filter((_, index) => details[index]?.status !== "fulfilled"));
+      setRecords(previous => [...next, ...previous.filter(record => missing.has(record.taskId))]
+        .sort((left, right) => right.createdAt - left.createdAt));
       setNow(Date.now());
+      knownTasks.current = new Set(ids);
       for (const item of next) {
         if (isLiveStatus(item.status)) liveTasks.current.add(item.taskId);
         else liveTasks.current.delete(item.taskId);
@@ -432,7 +616,35 @@ export function useCreateSession(): CreateSession {
     } catch {
       // 列表刷新失败不打断界面：已有记录继续可用，下一轮再试。
     }
-  }, []);
+  }, [additionalHistory, canvasId]);
+
+  useEffect(() => {
+    let active = true;
+    let pending: number | undefined;
+    const read = () => {
+      if (!active || pending !== undefined) return;
+      pending = window.setTimeout(() => {
+        pending = undefined;
+        void refresh();
+      }, 100);
+    };
+    const stopState = subscribeBackendEvent("generation:state-changed", generationStateChangedEventSchema, payload => {
+      if (!knownTasks.current.has(payload.taskId) && !liveTasks.current.has(payload.taskId)) return;
+      setRecords(previous => previous.map(record => record.taskId === payload.taskId
+        ? { ...record, status: payload.status, error: payload.error,
+          canCancelUpstream: payload.status === "queued" && record.canCancelUpstream } : record));
+      if (payload.status === "queued" || !isLiveStatus(payload.status)) read();
+    });
+    const stopSaved = subscribeBackendEvent("generation:result-saved", generationResultSavedEventSchema, payload => {
+      if (knownTasks.current.has(payload.taskId) || liveTasks.current.has(payload.taskId)) read();
+    });
+    return () => {
+      active = false;
+      window.clearTimeout(pending);
+      stopState();
+      stopSaved();
+    };
+  }, [refresh]);
 
   useEffect(() => {
     /*
@@ -443,13 +655,18 @@ export function useCreateSession(): CreateSession {
       void loadModels();
       void refresh();
     }, 0);
-    return () => window.clearTimeout(timer);
+    const unsubscribe = subscribeProviderCatalogChanged(() => { void loadModels(); });
+    return () => {
+      window.clearTimeout(timer);
+      modelRequest.current += 1;
+      unsubscribe();
+    };
   }, [loadModels, refresh]);
 
   /*
    * 在途任务单独轮询。
    *
-   * 节奏刻意压短：起始 1.5 秒，每轮 +0.75 秒，上限 6 秒。依据是即梦创作页的
+   * 节奏刻意压短：起始 1.5 秒，每轮 +0.75 秒，上限 6 秒。依据是原站创作页的
    * 实测——它声明的轮询配置是 30 秒，实际客户端却按 5~13 秒在轮。用户等一张图
    * 的那几十秒里，多等 20 秒是能被感知的。
    *
@@ -475,8 +692,9 @@ export function useCreateSession(): CreateSession {
                   ? {
                       ...record,
                       status: detail.summary.status,
+                      canCancelUpstream: detail.summary.canCancelUpstream,
                       results: toResultItems(detail),
-                      textOutput: detail.textOutput?.optimizedPrompt ?? null,
+                      ...recordTextOutput(record.sourceNodeId, detail.textOutput?.optimizedPrompt ?? detail.textOutput?.rawModelOutput ?? null),
                       error: detail.finalError ?? null,
                       expectedCount: countExpected(detail),
                     }
@@ -504,11 +722,32 @@ export function useCreateSession(): CreateSession {
     };
   }, [records, refresh]);
 
-  const submit = useCallback(
-    async (input: CreateSubmitInput) => {
+  const runSubmission = useCallback(
+    async (start: () => Promise<void>) => {
+      if (submittingRef.current) return;
+      submittingRef.current = true;
       setSubmitting(true);
       setSubmitError(null);
       try {
+        await start();
+      } catch (error) {
+        frontendLog("warn", `[create] 提交创作任务失败：${backendErrorMessage(error)}`);
+        setSubmitError(error);
+      } finally {
+        submittingRef.current = false;
+        setSubmitting(false);
+      }
+    },
+    [],
+  );
+
+  const submitSpecial = useCallback((start: () => Promise<string>) => runSubmission(async () => {
+    liveTasks.current.add(await start());
+    await refresh();
+  }), [refresh, runSubmission]);
+
+  const submit = useCallback(
+    (input: CreateSubmitInput) => runSubmission(async () => {
         /*
          * 文本生成不走媒体任务管线。
          *
@@ -519,8 +758,8 @@ export function useCreateSession(): CreateSession {
          */
         if (input.operation === "text_generation") {
           const taskId = await textGenerationClient.start({
-            canvasId: CREATE_CANVAS_ID,
-            sourceNodeId: CREATE_SOURCE_NODE_ID,
+            canvasId,
+            sourceNodeId: input.sourceNodeId ?? sourceNodeId,
             providerConnectionId: input.model.providerConnectionId,
             modelDefinitionId: input.model.modelDefinitionId,
             userPrompt: input.prompt,
@@ -543,36 +782,48 @@ export function useCreateSession(): CreateSession {
           input.parameters,
           input.references.length > 0,
         );
+        if (input.operation === "speech_generation" && isMusicAudioSchema(input.model.operationSchema)) {
+          parameters["audio_tool"] = "music";
+          parameters["music_input"] = input.parameters["music_input"] === "lyrics" ? "lyrics" : "instrumental";
+        }
         const promptSegments: PromptSegment[] = [{ kind: "text", text: input.prompt }];
-        const explicitMedia: ExplicitMediaInput[] = input.references.map((reference, index) => ({
-          target: referenceTargetOf(reference),
-          role: referenceRoleOf(reference.mediaType),
-          displayNameSnapshot: reference.name,
-          // 同类序号（「图片1」「图片2」）与全局序号（content 数组顺序）都要给：
-          // 前者决定提示词里的 @ 编号，后者决定素材进模型的先后。
-          typePosition: index + 1,
-          contentIndex: index + 1,
-        }));
+        const media = input.operation === "video_generation" ? buildCreateVideoInputs(input.model, input.references)
+          : { explicitMedia: buildCreateExplicitMedia(input.references) };
         const command = {
-          canvasId: CREATE_CANVAS_ID,
-          sourceNodeId: CREATE_SOURCE_NODE_ID,
+          canvasId,
+          sourceNodeId: input.sourceNodeId ?? sourceNodeId,
           operation: input.operation,
           providerConnectionId: input.model.providerConnectionId,
           modelDefinitionId: input.model.modelDefinitionId,
           prompt: promptSegments,
           parameters,
-          ...(explicitMedia.length > 0 ? { explicitMedia } : {}),
+          ...media,
         };
-        const taskId = await generationClient.start(command);
-        liveTasks.current.add(taskId);
+        const count = input.independentImageCount ?? 1;
+        if (!Number.isInteger(count) || count < 1 || count > 8)
+          throw new Error("请选择 1 到 8 张图片。");
+        if (input.independentImageCount === undefined) {
+          liveTasks.current.add(await generationClient.start(command));
+        } else {
+          // The native model returns one image per request. Give each submission
+          // its own stable task ID; a failed receipt is never retried automatically.
+          const ids = Array.from({ length: count }, () => crypto.randomUUID());
+          const attempts = await Promise.allSettled(ids.map(async clientTaskId => {
+            const id = await generationClient.start({ ...command, clientTaskId });
+            liveTasks.current.add(id);
+          }));
+          const failures = attempts.filter(attempt => attempt.status === "rejected");
+          await refresh();
+          if (failures.length > 0) {
+            const sample = failures[0];
+            if (failures.length === count && sample?.status === "rejected") throw sample.reason;
+            throw new Error(`${count - failures.length} 张已收到任务回执，另有 ${failures.length} 张未收到回执。请先核对任务记录后再重新生成。`);
+          }
+          return;
+        }
         await refresh();
-      } catch (error) {
-        setSubmitError(error);
-      } finally {
-        setSubmitting(false);
-      }
-    },
-    [refresh],
+    }),
+    [canvasId, refresh, runSubmission, sourceNodeId],
   );
 
   const cancel = useCallback(
@@ -584,6 +835,7 @@ export function useCreateSession(): CreateSession {
         await refresh();
       } catch (error) {
         // 取消失败要看得见：可能是任务已经结束（竞态），也可能是真的没取消掉。
+        frontendLog("warn", `[create] 取消创作任务失败: taskId=${taskId}, ${backendErrorMessage(error)}`);
         setCancelError(error);
         await refresh();
       }
@@ -594,6 +846,7 @@ export function useCreateSession(): CreateSession {
   return useMemo(
     () => ({
       models,
+      atlasProviderId,
       modelsLoading,
       modelsError,
       records,
@@ -601,6 +854,7 @@ export function useCreateSession(): CreateSession {
       submitting,
       submitError,
       submit,
+      submitSpecial,
       cancel,
       cancelError,
       refresh,
@@ -608,6 +862,7 @@ export function useCreateSession(): CreateSession {
     }),
     [
       models,
+      atlasProviderId,
       modelsLoading,
       modelsError,
       records,
@@ -615,6 +870,7 @@ export function useCreateSession(): CreateSession {
       submitting,
       submitError,
       submit,
+      submitSpecial,
       cancel,
       cancelError,
       refresh,
@@ -629,8 +885,11 @@ function countExpected(detail: { readonly logicalRequest?: unknown }): number {
   if (request && typeof request === "object") {
     const parameters = (request as Record<string, unknown>)["parameters"];
     if (parameters && typeof parameters === "object") {
-      const n = (parameters as Record<string, unknown>)["n"];
-      if (typeof n === "number" && n > 0) return Math.trunc(n);
+      const values = parameters as Record<string, unknown>;
+      if (values["result_type"] === "webpage" || values["result_type"] === "ecommerce"
+        || values["skill"] === "webpage" || values["skill"] === "ecommerce") return 1;
+      const count = values["result_type"] === "series" ? values["series_amount"] : values["n"];
+      if (typeof count === "number" && count > 0) return Math.trunc(count);
     }
   }
   return 0;

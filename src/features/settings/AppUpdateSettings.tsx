@@ -2,6 +2,7 @@ import { Icon } from "../../components/Icon";
 import { ErrorAlert } from "../../components/ErrorAlert";
 import { useEffect } from "react";
 import { isDesktopRuntime } from "../../lib/backend";
+import { usePartnerBuild } from "../../lib/canvasLicense";
 import {
   checkForAppUpdate,
   dismissAvailableAppUpdate,
@@ -16,6 +17,11 @@ import {
 } from "../../lib/appUpdate";
 
 export function AppUpdateSettings() {
+  const partnerBuild = usePartnerBuild();
+  return partnerBuild ? <p>合作版安装包由合作方提供。</p> : <DesktopAppUpdateSettings />;
+}
+
+function DesktopAppUpdateSettings() {
   const snapshot = useAppUpdate();
 
   useEffect(() => {
@@ -33,7 +39,7 @@ export function AppUpdateSettings() {
           <strong id="app-update-settings-title">应用升级</strong>
           <p>
             新版本可以直接安装，不必手动卸载。画布、密钥和素材库在用户数据目录，升级不会清掉。
-            首次安装包含完整本地引擎；后续更新会在后台复用已有资源，只下载变化的文件和较小的程序包，检测到新版本后自动安装并重启应用。
+            首次安装包含完整本地引擎；后续更新会在后台复用已有资源，只下载变化的文件和较小的程序包，下载完成后点击“重启并更新”即可完成安装。
           </p>
         </div>
         <span className="tos-status-badge" data-state={badge.state}>
@@ -151,7 +157,9 @@ function actionButtons(snapshot: AppUpdateState, desktop: boolean) {
           ? "正在安装…"
           : snapshot.recoveryAction === "restart-only"
             ? "仅重启应用"
-            : "重试安装并重启"}
+            : snapshot.recoveryAction === "retry-install"
+              ? "重试安装并重启"
+              : "重启并更新"}
       </button>
     );
   }

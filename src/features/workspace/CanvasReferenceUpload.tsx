@@ -6,12 +6,13 @@ import { registerFloatingLayer, unregisterFloatingLayer, useFloatingLayerParentI
 import { useDismissOnOutside, useFloatingLayerAnchor } from "../create/useFloatingLayerAnchor";
 import { CanvasReferenceAssetPicker } from "./CanvasFeatureAssetPicker";
 import { CanvasReferenceLibraryContext } from "./canvasReferenceLibrary";
+import { registerReferenceSlot, type ReferenceSlot } from "./canvasMcpControls";
 import type { AssetItem, AssetKind } from "./workspaceModel";
 import "./CanvasAllFeaturesDialog.css";
 import "./CanvasReferenceUpload.css";
 
 export function CanvasReferenceUpload({
-  active, disabled, busy, kinds, icon, onOpen, onLocalUpload, onChooseAsset,
+  active, disabled, busy, kinds, icon, onOpen, onLocalUpload, onChooseAsset, onAttach,
 }: {
   readonly active: boolean;
   readonly disabled: boolean;
@@ -21,9 +22,13 @@ export function CanvasReferenceUpload({
   readonly onOpen: () => void;
   readonly onLocalUpload: () => void;
   readonly onChooseAsset: (asset: AssetItem) => void;
+  readonly onAttach: ReferenceSlot["attach"];
 }) {
   const library = useContext(CanvasReferenceLibraryContext);
   const trigger = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (active && trigger.current) return registerReferenceSlot(trigger.current, { accepts: kinds, attach: onAttach });
+  }, [active, kinds, onAttach]);
   const scrim = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const titleId = useId();

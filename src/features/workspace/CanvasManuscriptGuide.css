@@ -1,0 +1,76 @@
+.canvas-manuscript-guide {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-tooltip, 600);
+  pointer-events: none;
+}
+
+.canvas-manuscript-guide__header {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  padding: 8px 9px 8px 14px;
+  transform: translateX(-50%);
+  border: 1px solid #363636;
+  border-radius: 17px;
+  background: #242424;
+  color: #f4f4f4;
+  box-shadow: 0 4px 12px #0008;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.canvas-manuscript-guide button {
+  pointer-events: auto;
+  cursor: pointer;
+  border: 0;
+  border-radius: 16px;
+  padding: 5px 14px;
+  font: inherit;
+}
+
+.canvas-manuscript-guide__header button { background: #3a3a3a; color: #ccc; }
+.canvas-manuscript-guide__outline {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 2px solid #48dcfa;
+  border-radius: 12px;
+  box-shadow: 0 0 0 4px #48dcfa30;
+}
+
+.canvas-manuscript-guide__bubble {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: min(250px, calc(100vw - 24px));
+  padding: 13px 15px;
+  transform: translate(12px, 68px);
+  border-radius: 16px;
+  background: #38d4ee;
+  color: #111;
+  box-shadow: 0 5px 16px #0005;
+  font-size: 13px;
+}
+
+.canvas-manuscript-guide__bubble::before {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  transform: rotate(45deg);
+  background: inherit;
+  content: "";
+}
+.canvas-manuscript-guide__bubble[data-side="right"]::before { top: calc(50% - 7px); left: -5px; }
+.canvas-manuscript-guide__bubble[data-side="left"]::before { top: calc(50% - 7px); right: -5px; }
+.canvas-manuscript-guide__bubble[data-side="above"]::before { bottom: -5px; left: calc(50% - 7px); }
+.canvas-manuscript-guide__bubble[data-side="below"]::before { top: -5px; left: calc(50% - 7px); }
+.canvas-manuscript-guide__bubble:not([data-side])::before { display: none; }
+.canvas-manuscript-guide__bubble p { margin: 0; line-height: 1.55; }
+.canvas-manuscript-guide__progress { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; }
+.canvas-manuscript-guide__progress span { color: #164852; }
+.canvas-manuscript-guide .canvas-manuscript-guide__bubble button { background: #232323; color: #fff; }

@@ -1,7 +1,7 @@
 import { Icon } from "../../components/Icon";
 import { ErrorAlert } from "../../components/ErrorAlert";
 import { ImeTextarea } from "../../components/ImeTextField";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toMediaProxyUrl } from "../../lib/mediaProxy";
 import {
@@ -454,12 +454,14 @@ export function AssetGroupCreateDialog({
   /** "local" = 新建本地素材分组（本机 SQLite，与云端互不影响）。 */
   readonly scope?: "cloud" | "local";
   readonly onClose: () => void;
-  readonly onCreate: (name: string) => void;
+  readonly onCreate: (name: string) => void | Promise<void>;
   readonly busy: boolean;
 }) {
+  const errorId = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [name, setName] = useState("");
+  const [creationError, setCreationError] = useState<unknown>(null);
   const trimmed = name.trim();
   const canCreate = trimmed.length > 0 && !busy;
 
@@ -526,9 +528,16 @@ export function AssetGroupCreateDialog({
 
       <div className="asset-group-dialog__body">
         <form
-          onSubmit={(event) => {
+          onSubmit={async (event) => {
             event.preventDefault();
-            if (canCreate) onCreate(trimmed);
+            if (!canCreate) return;
+            setCreationError(null);
+            try {
+              await onCreate(trimmed);
+            } catch (error) {
+              setCreationError(error);
+              inputRef.current?.focus();
+            }
           }}
         >
           <label htmlFor="asset-group-name">
@@ -542,10 +551,15 @@ export function AssetGroupCreateDialog({
             maxLength={64}
             required
             autoComplete="off"
+            aria-describedby={creationError != null ? errorId : undefined}
             placeholder="例如：客户 A 品牌物料"
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              setName(event.target.value);
+              setCreationError(null);
+            }}
           />
           <span className="asset-group-dialog__counter">{name.length} / 64</span>
+          {creationError != null && <ErrorAlert id={errorId} label="创建分组失败" error={creationError} />}
           <span className="asset-group-dialog__hint">
             {scope === "local"
               ? "目标素材库：本地素材库"

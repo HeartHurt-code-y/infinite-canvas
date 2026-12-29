@@ -12,12 +12,13 @@ import { LibTVMediaIcon } from "./LibTVMediaIcon";
 import { generationInputMentionCandidate, type ConnectedAssetInput, type InheritedAssetInput } from "./workspaceModel";
 import "./VideoStoryboardPanel.css";
 
-export function VideoStoryboardPanel({ initial, document: sourceDocument, totalSeconds, durationCapability, unavailableReason, mode, inputs, onSave, onClose }: {
+export function VideoStoryboardPanel({ initial, document: sourceDocument, totalSeconds, durationCapability, unavailableReason, mode, inputs, autoLink, onSave, onClose }: {
   readonly initial?: VideoStoryboardConfig | undefined;
   readonly document: PromptContentDocumentV1;
   readonly totalSeconds: number;
   readonly durationCapability?: ModelParameterCapability | undefined;
   readonly unavailableReason?: string | null | undefined;
+  readonly autoLink: boolean;
   readonly mode?: CanvasVideoMode | undefined;
   readonly inputs: readonly (ConnectedAssetInput | InheritedAssetInput)[];
   readonly onSave: (config: VideoStoryboardConfig, totalSeconds: number) => void;
@@ -95,7 +96,7 @@ export function VideoStoryboardPanel({ initial, document: sourceDocument, totalS
             {errors[shot.id] ? <span role="alert" className="canvas-video-storyboard__shot-error">{errors[shot.id]}</span> : null}
             {editable && shots.length > 1 ? <button type="button" aria-label={"删除镜头 " + (index + 1)} onClick={() => { setShots(items => items.filter(item => item.id !== shot.id)); changed(); }}><LibTVMediaIcon name="trash" size={16} /></button> : null}
           </header>
-          {editable ? <div className="canvas-video-storyboard__prompt" data-invalid={errors[shot.id] ? "true" : undefined}><PromptMentionInput nodeKey={shot.id} candidates={candidates} registerInput={register} labelledBy={"shot-title-" + shot.id} expandable={false} placeholder="描述这个镜头的画面、动作与运镜，输入 @ 引用素材" onTextChange={() => { changed(); setErrors(current => { if (!current[shot.id]) return current; const next = { ...current }; delete next[shot.id]; return next; }); }} /></div>
+          {editable ? <div className="canvas-video-storyboard__prompt" data-invalid={errors[shot.id] ? "true" : undefined}><PromptMentionInput nodeKey={shot.id} candidates={candidates} autoLink={autoLink} registerInput={register} labelledBy={"shot-title-" + shot.id} expandable={false} placeholder="描述这个镜头的画面、动作与运镜，输入 @ 引用素材" onTextChange={() => { changed(); setErrors(current => { if (!current[shot.id]) return current; const next = { ...current }; delete next[shot.id]; return next; }); }} /></div>
             : <textarea aria-labelledby={"shot-title-" + shot.id} disabled readOnly value={storyboardPromptText(snapshot(shot))} placeholder="描述这个镜头的画面、动作与运镜" />}
         </section>)}
         {editable && shots.length < 6 ? <button type="button" className="canvas-video-storyboard__add" onClick={() => { const shot = { id: crypto.randomUUID(), duration: 2, document: emptyStoryboardDocument() }; documents.current.set(shot.id, shot.document); setShots(items => [...items, shot]); changed(); }}><LibTVMediaIcon name="plus-s" size={12} />镜头</button> : null}

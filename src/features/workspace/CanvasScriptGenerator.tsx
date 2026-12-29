@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { CanvasSelect } from "../../components/CanvasSelect";
 import { ErrorAlert } from "../../components/ErrorAlert";
 import type { ProviderCatalogEntry } from "../../lib/backend";
@@ -8,8 +9,11 @@ import {
   scriptDocument,
   scriptSourceSignature,
   scriptTableFingerprint,
+  scriptTotalSeconds,
   replaceScriptTable,
   restoreScriptTaskOutput,
+  SCRIPT_TARGET_MAX_SECONDS,
+  validScriptTargetSeconds,
   type ScriptAsset,
   type ScriptBatchStartRequest,
   type ScriptGeneratorState,
@@ -20,6 +24,7 @@ import { isTextGenerationModel, type ScreenplayNodeConfig, type ScreenplayNodeDa
 import "./CanvasScriptGenerator.css";
 import { ScriptHistoryRecovery } from "./ScriptHistoryRecovery";
 import { ScriptBatchPanel } from "./ScriptBatchPanel";
+import { ScriptReviewDialog } from "./ScriptReviewDialog";
 import type { StoryboardFilmSource } from "./storyboardProject";
 
 type ConfigUpdate = (update: (config: ScreenplayNodeConfig) => ScreenplayNodeConfig) => void;
@@ -67,15 +72,17 @@ function ShotAssetBindings({ shot, assets, running, onChange }: {
   </details>;
 }
 
-export function CanvasScriptTryActions({ onStory, onCharacter, onManual }: {
+export function CanvasScriptTryActions({ onStory, onCharacter, onManual, onVideo }: {
   readonly onStory: () => void;
   readonly onCharacter: () => void;
-  readonly onManual: () => void;
+  readonly onManual?: (() => void) | undefined;
+  readonly onVideo?: (() => void) | undefined;
 }) {
   const actions = [
     { label: "剧本生成分镜脚本", icon: "text-align-center" as const, run: onStory },
+    ...(onVideo ? [{ label: "视频参考生成分镜脚本", icon: "menu-q4-video" as const, run: onVideo }] : []),
     { label: "角色生成分镜脚本", icon: "perspnal-n" as const, run: onCharacter },
-    { label: "自己编写分镜脚本", icon: "text-file" as const, run: onManual },
+    ...(onManual ? [{ label: "自己编写分镜脚本", icon: "text-file" as const, run: onManual }] : []),
   ];
   return (
     <div className="canvas-text-try canvas-text-try--compact canvas-script-try">
@@ -95,6 +102,38 @@ export function CanvasScriptTryActions({ onStory, onCharacter, onManual }: {
       </div>
     </div>
   );
+}
+
+export function CanvasLegacyScriptResult({ state, running, onRegenerate, onStoryboard, onExport }: {
+  readonly state: ScriptGeneratorState;
+  readonly running: boolean;
+  readonly onRegenerate: () => void;
+  readonly onStoryboard: () => void;
+  readonly onExport: () => void;
+}) {
+  const [creative, setCreative] = useState(false);
+  return <div className="canvas-legacy-script-result nodrag nopan nowheel">
+    <div className="canvas-legacy-script-result__tools">
+      <button type="button" disabled={running} onClick={onRegenerate}>重新生成</button>
+      <button type="button" onClick={onStoryboard}>生成故事板</button>
+      <button type="button" onClick={onExport}>导出 CSV</button>
+    </div>
+    <div className="canvas-legacy-script-result__views" role="group" aria-label="镜头视图">
+      <button type="button" aria-pressed={!creative} onClick={() => setCreative(false)}>表格</button>
+      <button type="button" aria-pressed={creative} onClick={() => setCreative(true)}>创意</button>
+    </div>
+    <div className="canvas-legacy-script-result__scroll" tabIndex={0} role="region" aria-label="分镜预览">
+      {creative ? state.shots.map((shot, index) => <article key={shot.id}>
+        <strong>镜头 {index + 1} · {shot.duration} 秒</strong>
+        <p>{shot.plot}</p>
+      </article>) : <table>
+        <thead><tr><th scope="col">镜号</th>{SHOT_FIELDS.map(([, label]) => <th key={label} scope="col">{label}</th>)}</tr></thead>
+        <tbody>{state.shots.map((shot, index) => <tr key={shot.id}>
+          <th scope="row">{index + 1}</th>{SHOT_FIELDS.map(([field]) => <td key={field}>{shot[field]}</td>)}
+        </tr>)}</tbody>
+      </table>}
+    </div>
+  </div>;
 }
 
 export function scriptModelOptions(catalog: readonly ProviderCatalogEntry[]) {
@@ -147,9 +186,24 @@ export function ScriptReferenceToolbar({ node, inputs, running, onPick, onRemove
   </>;
 }
 
+export function ScriptTargetDuration({ seconds, disabled, onChange }: {
+  readonly seconds: number | undefined;
+  readonly disabled: boolean;
+  readonly onChange: (value: number | undefined) => void;
+}) {
+  return <label className="canvas-script-editor__target">目标总时长（秒）
+    <input type="number" min={1} max={SCRIPT_TARGET_MAX_SECONDS} step={1} placeholder="自动"
+      value={seconds ?? ""} disabled={disabled} aria-invalid={seconds != null && !validScriptTargetSeconds(seconds)}
+      onChange={event => {
+        const value = event.currentTarget.value;
+        onChange(value === "" ? undefined : Number(value));
+      }} />
+  </label>;
+}
+
 export function CanvasScriptEditor({ canvasId, node, active, running, batchRunning, error, providerCatalog, sourceInputs, connectedMedia,
   onUpdate, onRun, onPick, onPickAsset, onRemoveMaterial, onUnlink, onExport, onCreateMedia, onCreateAsset, onSmartCompose, onStartBatch, onResumeBatch,
-  onFilm }: {
+  onFilm, onLocateBatch, initialStoryboard = false }: {
   readonly node: ScreenplayNodeData;
   readonly canvasId: string;
   readonly active: boolean;
@@ -166,16 +220,24 @@ export function CanvasScriptEditor({ canvasId, node, active, running, batchRunni
   readonly onPickAsset: (key: string, assetId: string) => void;
   readonly onRemoveMaterial: (key: string, id: string) => void;
   readonly onUnlink: (edgeId: string) => void;
-  readonly onExport: (key: string) => Promise<void>;
+  readonly onExport: (key: string, format?: "csv") => Promise<void>;
   readonly onCreateMedia: (key: string, shotId: string, kind: "image" | "video") => void;
   readonly onCreateAsset: (key: string, assetId: string) => void;
   readonly onSmartCompose: (key: string, shotIds: readonly string[]) => void;
   readonly onStartBatch: (key: string, request: ScriptBatchStartRequest) => void;
   readonly onResumeBatch: (key: string, batchId: string) => void;
   readonly onFilm?: (sources: readonly StoryboardFilmSource[]) => Promise<void>;
+  readonly onLocateBatch?: (keys: readonly string[]) => void;
+  readonly initialStoryboard?: boolean;
 }) {
+  const [shotView, setShotView] = useState<"table" | "creative">("table");
+  const [showStoryboard, setShowStoryboard] = useState(initialStoryboard);
+  const [filter, setFilter] = useState("");
+  const [hiddenFields, setHiddenFields] = useState<readonly ShotField[]>([]);
+  const [composeSelection, setComposeSelection] = useState<ReadonlySet<string> | null>(null);
   const state = node.config.scriptGenerator;
   if (!state) return null;
+  const legacy = state.variant === "legacy";
   const updateState = (update: (current: ScriptGeneratorState) => ScriptGeneratorState) => {
     onUpdate((current) => {
       if (!current.scriptGenerator) return current;
@@ -203,26 +265,59 @@ export function CanvasScriptEditor({ canvasId, node, active, running, batchRunni
   const modelOptions = options.some((option) => option.value === selectedModel) ? options : [
     { value: selectedModel, label: node.config.modelSelection.modelDefinitionId || "请选择文本模型" }, ...options,
   ];
-  const hasInput = Boolean(node.config.composer.trim() || sourceInputs.some((input) => input.document.trim()) ||
+  const hasInput = Boolean(node.config.composer.trim() || state.sourceDocument?.trim() || sourceInputs.some((input) => input.document.trim()) ||
     connectedMedia.length || node.config.materials?.length);
   const canUndoReplacement = Boolean(state.previous && state.previous.afterFingerprint === scriptTableFingerprint(state.shots, state.assets));
+  const targetSeconds = state.targetSeconds;
+  const targetInvalid = targetSeconds != null && !validScriptTargetSeconds(targetSeconds);
+  const totalSeconds = scriptTotalSeconds(state.shots);
   const needsBindingReview = (shot: ScriptShot) => Boolean(shot.unresolvedAssetRefs?.length ||
     (shot.assetIds ?? []).some((id) => !state.assets.some((asset) => asset.id === id)));
   const isComposable = (shot: ScriptShot) => canCompose(shot) && !needsBindingReview(shot);
+  const composableShots = state.shots.filter(isComposable);
+  const composedSelection = composeSelection ? composableShots.filter(shot => composeSelection.has(shot.id)) : [];
   const pendingBindings = state.shots.filter(needsBindingReview).length;
-  const compositionChunks = Math.ceil(state.shots.filter(isComposable).length / 20);
+  const compositionChunks = Math.ceil(composedSelection.length / 20);
   const stepIndex = SCRIPT_STEPS.findIndex(([step]) => step === state.step);
   const previousStep = SCRIPT_STEPS[stepIndex - 1];
   const nextStep = SCRIPT_STEPS[stepIndex + 1];
+  const confirming = legacy || state.step === "confirm-shots";
+  const tableFields = legacy ? SHOT_FIELDS.filter(([field]) => !hiddenFields.includes(field)) : SHOT_FIELDS;
+  const query = filter.trim().toLowerCase();
+  const visibleShots = state.shots.map((shot, index) => ({ shot, index })).filter(({ shot, index }) =>
+    !legacy || !query || String(index + 1) === query || SHOT_FIELDS.some(([field]) => shot[field].toLowerCase().includes(query)),
+  );
+  const readiness: Record<ScriptStep, [number, number]> = {
+    "confirm-shots": [state.shots.filter(canCompose).length, state.shots.length],
+    "prepare-assets": [state.assets.filter(asset => asset.reference).length, state.assets.length],
+    "compose-prompts": [state.shots.filter(shot => shot.imagePrompt.trim() &&
+      (shot.videoPrompt.trim() || shot.imageToVideoPrompt.trim())).length, state.shots.length],
+  };
+
+  function composeSelected(smart: boolean) {
+    if (running || !composedSelection.length) return;
+    const ids = new Set(composedSelection.map(shot => shot.id));
+    setComposeSelection(null);
+    if (smart) {
+      onSmartCompose(node.key, [...ids]);
+    } else {
+      updateState(current => replaceScriptTable(current, current.shots.map(shot =>
+        ids.has(shot.id) && canCompose(shot) && !shot.unresolvedAssetRefs?.length &&
+        (shot.assetIds ?? []).every(id => current.assets.some(asset => asset.id === id))
+          ? composeScriptShot(shot, current.assets) : shot)));
+    }
+  }
 
   return (
     <div className="canvas-script-editor nodrag nowheel nopan">
-      <nav className="canvas-script-editor__steps" aria-label="分镜制作步骤">
+      {!legacy ? <nav className="canvas-script-editor__steps" aria-label="分镜制作步骤">
         {SCRIPT_STEPS.map(([step, label]) => <button type="button" key={step} aria-current={state.step === step ? "step" : undefined}
-          onClick={() => setStep(step)}>{label}</button>)}
-      </nav>
+          onClick={() => setStep(step)}>{label}
+          {readiness[step][1] ? <small>{readiness[step][0]} / {readiness[step][1]} 就绪</small> : null}
+        </button>)}
+      </nav> : null}
       {error ? <ErrorAlert error={error} hint="检查模型、输入和参考素材后再试。原有分镜会保留。" /> : null}
-      <details className="canvas-script-editor__generation">
+      {!legacy ? <details className="canvas-script-editor__generation">
         <summary>生成设置与历史</summary>
         <div className="canvas-script-editor__generation-body">
           <div className="canvas-script-editor__settings">
@@ -238,7 +333,10 @@ export function CanvasScriptEditor({ canvasId, node, active, running, batchRunni
               }} />
             <button type="button" disabled={running || !node.config.currentDocument.trim()}
               onClick={() => { void onExport(node.key); }}>导出 Markdown</button>
+            <ScriptTargetDuration seconds={targetSeconds} disabled={running}
+              onChange={targetSeconds => updateState(current => ({ ...current, targetSeconds }))} />
           </div>
+          {targetInvalid ? <span role="status">请输入 1–{SCRIPT_TARGET_MAX_SECONDS} 之间的整数秒。</span> : null}
           <div className="canvas-script-editor__references">
             <ScriptReferenceToolbar node={node} inputs={[...sourceInputs, ...connectedMedia]}
               running={running} onPick={onPick} onRemove={onRemoveMaterial} onUnlink={onUnlink} />
@@ -253,7 +351,7 @@ export function CanvasScriptEditor({ canvasId, node, active, running, batchRunni
           </label>
           <div className="canvas-script-editor__run">
             <span>{state.shots.length ? "再次生成会替换当前表格，可撤回上一次生成。" : "也可以直接添加镜头并手写。"}</span>
-            <button type="button" disabled={running || !hasInput || !options.some((option) => option.value === selectedModel)}
+            <button type="button" disabled={running || targetInvalid || !hasInput || !options.some((option) => option.value === selectedModel)}
               onClick={() => onRun(node.key)}>{running ? "正在生成…" : state.shots.length ? "重新生成分镜" : "生成分镜"}</button>
           </div>
           <ScriptHistoryRecovery canvasId={canvasId} nodeKey={node.key} running={running} onRestore={(detail) => {
@@ -266,8 +364,15 @@ export function CanvasScriptEditor({ canvasId, node, active, running, batchRunni
             });
           }} />
         </div>
-      </details>
-      {state.step === "prepare-assets" ? <section className="canvas-script-editor__section">
+      </details> : null}
+      {!legacy && state.step === "compose-prompts" && state.shots.length ? <div className="canvas-script-editor__actions">
+        <button type="button" disabled={running || !composableShots.length}
+          onClick={() => setComposeSelection(new Set(composableShots.map(shot => shot.id)))}>批量合成提示词</button>
+      </div> : null}
+      {(legacy ? showStoryboard : state.step === "compose-prompts" || state.batches?.length) ? <ScriptBatchPanel canvasId={canvasId} node={node} active={active} running={batchRunning ?? false} providerCatalog={providerCatalog}
+        connectedMedia={connectedMedia} onUpdate={onUpdate} onStart={onStartBatch} onResume={onResumeBatch}
+        {...(onFilm ? { onFilm } : {})} {...(onLocateBatch ? { onLocate: onLocateBatch } : {})} /> : null}
+      {!legacy && state.step === "prepare-assets" ? <section className="canvas-script-editor__section">
         <div className="canvas-script-editor__section-head"><strong>角色、场景和道具</strong><span>添加参考图后，在镜头行中明确关联资产。</span></div>
         {([ ["character", "角色"], ["scene", "场景"], ["prop", "道具"] ] as const).map(([kind, label]) => (
           <section className="canvas-script-editor__asset-group" key={kind}>
@@ -321,16 +426,44 @@ export function CanvasScriptEditor({ canvasId, node, active, running, batchRunni
           </section>
         ))}
       </section> : <section className="canvas-script-editor__section">
-        <div className="canvas-script-editor__section-head"><strong>{state.step === "confirm-shots" ? "镜头列表" : "逐镜提示词"}</strong><span>{state.shots.length} 个镜头</span></div>
-        {state.step === "compose-prompts" ? <p className="canvas-script-editor__stale">合成会替换当前提示词，可撤回上一次替换。智能合成调用所选文本模型，按供应商计费；全部合成将分 {compositionChunks || 0} 次请求。</p> : null}
-        {state.step === "compose-prompts" && pendingBindings ? <p className="canvas-script-editor__stale">{pendingBindings} 个镜头的资产关联需要核对；批量合成会先跳过这些镜头。</p> : null}
-        {state.step === "confirm-shots" ? <div className="canvas-script-editor__table-scroll" role="region" aria-label="镜头表，可横向滚动" tabIndex={0}>
+        <div className="canvas-script-editor__section-head">
+          <strong>{confirming ? "镜头列表" : "逐镜提示词"} · {state.shots.length} 个镜头
+            {state.shots.length ? ` · ${totalSeconds == null ? "有无效时长" : `合计 ${totalSeconds} 秒`}` : ""}
+            {validScriptTargetSeconds(targetSeconds) ? ` · 目标 ${targetSeconds} 秒` : ""}
+          </strong>
+          {state.shots.length ? <div className="canvas-script-editor__actions">
+            {confirming ? <div className="canvas-script-editor__actions" role="group" aria-label="镜头视图">
+              <button type="button" aria-pressed={shotView === "table"} onClick={() => setShotView("table")}>表格</button>
+              <button type="button" aria-pressed={shotView === "creative"} onClick={() => setShotView("creative")}>创意</button>
+            </div> : null}
+            <button type="button" onClick={() => { void onExport(node.key, "csv"); }}>导出 CSV</button>
+            {confirming ? <button type="button" aria-expanded={legacy ? showStoryboard : undefined}
+              onClick={() => legacy ? setShowStoryboard(current => !current) : setStep("compose-prompts")}>生成故事板</button> : null}
+          </div> : null}
+        </div>
+        {legacy && state.shots.length ? <div className="canvas-script-editor__actions">
+          {shotView === "table" ? <details className="canvas-script-editor__bindings">
+            <summary>字段</summary>
+            {SHOT_FIELDS.map(([field, label]) => <label key={field}>
+              <input type="checkbox" checked={!hiddenFields.includes(field)}
+                onChange={event => {
+                  const visible = event.currentTarget.checked;
+                  setHiddenFields(current => visible ? current.filter(item => item !== field) : [...current, field]);
+                }} />{label}
+            </label>)}
+          </details> : null}
+          <label>筛选 <input type="search" aria-label="筛选镜头" placeholder="镜号或镜头内容"
+            value={filter} onChange={event => setFilter(event.currentTarget.value)} /></label>
+        </div> : null}
+        {!confirming && state.step === "compose-prompts" ? <p className="canvas-script-editor__stale">合成会替换所选镜头的提示词，可撤回上一次替换。</p> : null}
+        {!confirming && state.step === "compose-prompts" && pendingBindings ? <p className="canvas-script-editor__stale">{pendingBindings} 个镜头的资产关联需要核对；批量合成会先跳过这些镜头。</p> : null}
+        {confirming && shotView === "table" ? <div className="canvas-script-editor__table-scroll" role="region" aria-label="镜头表，可横向滚动" tabIndex={0}>
           <table className="canvas-script-editor__table">
             <caption className="sr-only">可编辑的分镜镜头表</caption>
-            <thead><tr><th scope="col">镜号</th>{SHOT_FIELDS.map(([, label]) => <th scope="col" key={label}>{label}</th>)}<th scope="col">关联资产</th><th scope="col">操作</th></tr></thead>
-            <tbody>{state.shots.map((shot, index) => <tr key={shot.id}>
+            <thead><tr><th scope="col">镜号</th>{tableFields.map(([, label]) => <th scope="col" key={label}>{label}</th>)}<th scope="col">关联资产</th><th scope="col">操作</th></tr></thead>
+            <tbody>{visibleShots.map(({ shot, index }) => <tr key={shot.id}>
               <th scope="row">{index + 1}</th>
-              {SHOT_FIELDS.map(([field, label]) => <td key={field}>
+              {tableFields.map(([field, label]) => <td key={field}>
                 <textarea aria-label={`镜头 ${index + 1} ${label}`} value={shot[field]} disabled={running}
                   onChange={(event) => updateShot(shot.id, field, event.target.value)} />
               </td>)}
@@ -346,7 +479,7 @@ export function CanvasScriptEditor({ canvasId, node, active, running, batchRunni
               </div></td>
             </tr>)}</tbody>
           </table>
-        </div> : state.shots.map((shot, index) => <article className="canvas-script-editor__shot" key={shot.id}>
+        </div> : visibleShots.map(({ shot, index }) => <article className="canvas-script-editor__shot" key={shot.id}>
           <div className="canvas-script-editor__shot-head"><strong>镜头 {index + 1}</strong>
             <div className="canvas-script-editor__actions">
               <button type="button" disabled={running || index === 0} onClick={() => moveShot(shot.id, -1)}>上移</button>
@@ -357,16 +490,16 @@ export function CanvasScriptEditor({ canvasId, node, active, running, batchRunni
             </div>
           </div>
           <div className="canvas-script-editor__fields">
-            {PROMPT_FIELDS.map(([field, label]) =>
+            {(confirming ? SHOT_FIELDS : PROMPT_FIELDS).map(([field, label]) =>
               <label key={field}>{label}<textarea value={shot[field]} disabled={running}
                 onChange={(event) => updateShot(shot.id, field, event.target.value)} /></label>)}
           </div>
           <ShotAssetBindings shot={shot} assets={state.assets} running={running} onChange={(ids, clearUnresolved) => updateState((current) => ({
             ...current, shots: current.shots.map((item) => item.id === shot.id ? { ...item, assetIds: ids, ...(clearUnresolved ? { unresolvedAssetRefs: [] } : {}) } : item),
           }))} />
-          {state.step === "compose-prompts" && shot.composedFrom && shot.composedFrom !== scriptSourceSignature(shot, state.assets)
+          {!confirming && state.step === "compose-prompts" && shot.composedFrom && shot.composedFrom !== scriptSourceSignature(shot, state.assets)
             ? <p className="canvas-script-editor__stale">镜头或资产描述已修改，请检查并重新合成提示词。</p> : null}
-          {state.step === "compose-prompts" ? <div className="canvas-script-editor__actions">
+          {!confirming && state.step === "compose-prompts" ? <div className="canvas-script-editor__actions">
             <button type="button" disabled={running || !isComposable(shot)} onClick={() => updateState((current) => ({
               ...replaceScriptTable(current, current.shots.map((item) => item.id === shot.id ? composeScriptShot(item, current.assets) : item)),
             }))}>自动拼接本镜提示词</button>
@@ -381,12 +514,6 @@ export function CanvasScriptEditor({ canvasId, node, active, running, batchRunni
           <button type="button" disabled={running} onClick={() => updateState((current) => ({
             ...current, shots: [...current.shots, emptyScriptShot()],
           }))}>添加镜头</button>
-          {state.step === "compose-prompts" ? <button type="button" disabled={running || !state.shots.some(isComposable)}
-            onClick={() => updateState((current) => replaceScriptTable(current, current.shots.map((shot) =>
-              canCompose(shot) && !(shot.assetIds ?? []).some((id) => !current.assets.some((asset) => asset.id === id))
-                ? composeScriptShot(shot, current.assets) : shot)))}>自动拼接全部提示词</button> : null}
-          {state.step === "compose-prompts" ? <button type="button" disabled={running || !state.shots.some(isComposable) || !options.some((option) => option.value === selectedModel)}
-            onClick={() => onSmartCompose(node.key, state.shots.filter(isComposable).map((shot) => shot.id))}>智能合成全部提示词</button> : null}
           {state.previous ? <button type="button" disabled={running || !canUndoReplacement}
             data-tooltip={!canUndoReplacement ? "镜头或资产已继续编辑，不能用旧版本覆盖当前内容" : "撤回上一次生成或合成"}
             onClick={() => updateState((current) => {
@@ -396,13 +523,39 @@ export function CanvasScriptEditor({ canvasId, node, active, running, batchRunni
           })}>撤回上一次替换</button> : null}
         </div>
       </section>}
-      <div className="canvas-script-editor__step-actions">
+      {composeSelection ? <ScriptReviewDialog title="选择要合成提示词的镜头" onClose={() => setComposeSelection(null)} actions={<>
+        <button type="button" disabled={running || !composedSelection.length} onClick={() => composeSelected(false)}>自动拼接</button>
+        <button type="button" className="canvas-script-batch-dialog__primary"
+          disabled={running || !composedSelection.length || !options.some(option => option.value === selectedModel)}
+          onClick={() => composeSelected(true)}>智能合成</button>
+      </>}>
+        <div className="canvas-script-editor__actions">
+          <button type="button" onClick={() => setComposeSelection(new Set(composableShots.map(shot => shot.id)))}>全选可合成镜头</button>
+          <button type="button" onClick={() => setComposeSelection(new Set())}>取消全选</button>
+          <span role="status">已选 {composedSelection.length} 镜</span>
+        </div>
+        {compositionChunks ? <p>智能合成将向所选文本模型提交 {compositionChunks} 次请求。</p> : null}
+        <div className="canvas-script-batch__shots">{state.shots.map((shot, index) => {
+          const eligible = isComposable(shot);
+          return <div key={shot.id} className="canvas-script-batch__shot">
+            <label><input type="checkbox" disabled={!eligible || running} checked={eligible && composeSelection.has(shot.id)}
+              onChange={event => {
+                const checked = event.currentTarget.checked;
+                setComposeSelection(current => {
+                  const next = new Set(current);
+                  if (checked) next.add(shot.id);
+                  else next.delete(shot.id);
+                  return next;
+                });
+              }} />镜头 {index + 1}</label>
+            <span>{eligible ? shot.plot || "已填写镜头信息" : "需要填写镜头信息或确认资产关联"}</span>
+          </div>;
+        })}</div>
+      </ScriptReviewDialog> : null}
+      {!legacy ? <div className="canvas-script-editor__step-actions">
         {previousStep ? <button type="button" onClick={() => setStep(previousStep[0])}>上一步 · {previousStep[1]}</button> : <span />}
         {nextStep ? <button type="button" onClick={() => setStep(nextStep[0])}>下一步 · {nextStep[1]}</button> : null}
-      </div>
-      {state.step === "compose-prompts" || state.batches?.length ? <ScriptBatchPanel canvasId={canvasId} node={node} active={active} running={batchRunning ?? false} providerCatalog={providerCatalog}
-        connectedMedia={connectedMedia} onUpdate={onUpdate} onStart={onStartBatch} onResume={onResumeBatch}
-        {...(onFilm ? { onFilm } : {})} /> : null}
+      </div> : null}
     </div>
   );
 }

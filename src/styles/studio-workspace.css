@@ -17,12 +17,6 @@
 .workspace-shell--immersive .brand-lockup {
   flex: 0 0 auto;
 }
-.workspace-shell--immersive .brand-mark {
-  color: var(--color-text);
-  background: var(--color-surface-2);
-  border-color: var(--color-rule);
-  box-shadow: none;
-}
 .workspace-shell--immersive .workspace-header__navigation {
   margin: 0;
 }

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import * as v from "valibot";
-import { backendErrorMessage, formatRawBackendError, frontendLog, isDesktopRuntime } from "./backend";
+import { backendErrorMessage, formatRawBackendError, frontendLog, isDesktopRuntime, notifyTaskEvent } from "./backend";
 import { invokeDesktop, invokeDesktopVoid } from "./ipc";
 
 export const SKIPPED_UPDATE_STORAGE_KEY = "infinite-canvas:skipped-app-update-version";
@@ -148,6 +148,33 @@ let checkInFlight: Promise<void> | null = null;
 let automaticallyAttemptedVersion: string | null = null;
 let beforeInstallFlush: (() => Promise<void>) | null = null;
 let blockedWorkspace: HTMLElement | null = null;
+let autoDownloadUpdatesEnabled = true;
+
+function maybeStartAutomaticDownload(availableVersion: string, quiet: boolean): void {
+  if (
+    !autoDownloadUpdatesEnabled ||
+    automaticallyAttemptedVersion === availableVersion ||
+    pendingDownloadOnly == null ||
+    pendingInstall == null ||
+    isInstallingUpdate() ||
+    (quiet && readSkippedVersion() === availableVersion)
+  ) {
+    return;
+  }
+  automaticallyAttemptedVersion = availableVersion;
+  void installAvailableAppUpdate({ autoInstall: false });
+}
+
+export function setAutoDownloadUpdatesEnabled(enabled: boolean): void {
+  autoDownloadUpdatesEnabled = enabled;
+  if (enabled && state.status === "available" && state.availableVersion != null && state.error === null) {
+    maybeStartAutomaticDownload(state.availableVersion, false);
+  }
+}
+
+export function isAutoDownloadUpdatesEnabled(): boolean {
+  return autoDownloadUpdatesEnabled;
+}
 
 export function registerAppUpdateBeforeInstallFlush(flush: () => Promise<void>): () => void {
   beforeInstallFlush = flush;
@@ -243,6 +270,7 @@ export function resetAppUpdateStateForTests(): void {
   pendingResourceManifest = null;
   automaticallyAttemptedVersion = null;
   beforeInstallFlush = null;
+  autoDownloadUpdatesEnabled = true;
   unblockWorkspaceAfterInstallFailure();
   state = INITIAL_STATE;
   emit();
@@ -331,10 +359,7 @@ async function performAppUpdateCheck(options?: {
       error: null,
       recoveryAction: null,
     });
-    if (automaticallyAttemptedVersion !== availableVersion) {
-      automaticallyAttemptedVersion = availableVersion;
-      void installAvailableAppUpdate();
-    }
+    maybeStartAutomaticDownload(availableVersion, quiet);
   } catch (error) {
     if (generation !== checkGeneration) return;
     const message = describeUpdateError(error);
@@ -372,7 +397,10 @@ export function startAutomaticAppUpdateChecks(): () => void {
   };
 }
 
-export async function installAvailableAppUpdate(): Promise<void> {
+export async function installAvailableAppUpdate(options?: {
+  readonly autoInstall?: boolean | undefined;
+}): Promise<void> {
+  const autoInstall = options?.autoInstall ?? true;
   const splitDownload = pendingDownloadOnly && pendingInstall ? pendingDownloadOnly : undefined;
   const download = splitDownload ?? pendingDownload;
   if (download == null) {
@@ -452,8 +480,16 @@ export async function installAvailableAppUpdate(): Promise<void> {
         downloadedBytes: totalBytes > 0 ? totalBytes : downloadedBytes,
         totalBytes,
         error: null,
+        recoveryAction: null,
       });
-      await relaunchAfterAppUpdate();
+      notifyTaskEvent(
+        "download",
+        "更新下载完成",
+        state.availableVersion
+          ? `新版本 ${state.availableVersion} 已就绪，可重启并更新。`
+          : "新版本已就绪，可重启并更新。",
+      );
+      if (autoInstall) await relaunchAfterAppUpdate();
       return;
     }
     const needsManualRelaunch = await client.needsManualRelaunch();

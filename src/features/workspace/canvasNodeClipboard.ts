@@ -1,4 +1,9 @@
 import type { PromptContentDocumentV1 } from "../../lib/promptContent";
+import {
+  PROMPT_TIPTAP_MEDIA_REFERENCE_NODE,
+  promptDocumentFromTiptapJson,
+  promptDocumentToTiptapJson,
+} from "../../lib/promptTiptap";
 import type { ExplicitMediaTarget } from "../../lib/backend";
 import type { CanvasDocumentV2, CanvasNodeEntry } from "../canvas/canvasStore";
 import type { AssetEdgeData } from "./workspaceModel";
@@ -14,12 +19,47 @@ export interface CanvasNodeClipboard {
   readonly skippedPendingOutputs: number;
 }
 
+const CLIPBOARD_STORAGE_KEY = "infinite-canvas:node-clipboard:v1";
+const CLIPBOARD_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const CLIPBOARD_MAX_CHARS = 4_500_000;
+
+export function readStoredCanvasClipboard(): CanvasNodeClipboard | null {
+  try {
+    const raw = localStorage.getItem(CLIPBOARD_STORAGE_KEY);
+    if (!raw) return null;
+    const stored = JSON.parse(raw) as { snapshot?: CanvasNodeClipboard; expiresAt?: number };
+    const snapshot = stored?.snapshot;
+    if (typeof stored?.expiresAt === "number" && stored.expiresAt >= Date.now() && snapshot &&
+      Array.isArray(snapshot.nodes) && snapshot.nodes.length && Array.isArray(snapshot.edges) &&
+      snapshot.groups && snapshot.promptContents) return snapshot;
+    localStorage.removeItem(CLIPBOARD_STORAGE_KEY);
+  } catch {
+    // Clipboard data can still be kept in memory if browser storage is unavailable.
+  }
+  return null;
+}
+
+export function storeCanvasClipboard(snapshot: CanvasNodeClipboard) {
+  try {
+    const raw = JSON.stringify({ snapshot, expiresAt: Date.now() + CLIPBOARD_TTL_MS });
+    if (raw.length <= CLIPBOARD_MAX_CHARS) localStorage.setItem(CLIPBOARD_STORAGE_KEY, raw);
+    else localStorage.removeItem(CLIPBOARD_STORAGE_KEY);
+  } catch {
+    try { localStorage.removeItem(CLIPBOARD_STORAGE_KEY); } catch { /* Memory clipboard still works. */ }
+  }
+}
+
+function copyName(name: string) {
+  return name.endsWith(" - 副本") ? name : name + " - 副本";
+}
+
 const documentNodes = (document: CanvasDocumentV2): CanvasNodeEntry[] => [
   ...document.assetNodes.map((data) => ({ type: "asset" as const, data })),
   ...document.genNodes.map((data) => ({ type: "gen" as const, data })),
   ...(document.screenplayNodes ?? []).map((data) => ({ type: "screenplay" as const, data })),
   ...(document.videoClipNodes ?? []).map((data) => ({ type: "videoClip" as const, data })),
   ...(document.directorNodes ?? []).map((data) => ({ type: "director" as const, data })),
+  ...(document.shotBreakdownNodes ?? []).map((data) => ({ type: "shotBreakdown" as const, data })),
   ...document.resultNodes.map((data) => ({ type: "result" as const, data })),
   ...(document.outputNodes ?? []).map((data) => ({ type: "output" as const, data })),
 ];
@@ -56,7 +96,7 @@ export function captureCanvasNodes(
       .filter(
         (group) =>
           group.members.every((member) => selectedKeys.has(member.key)) &&
-          group.members.filter((member) => copiedKeys.has(member.key)).length >= 2,
+          group.members.some((member) => copiedKeys.has(member.key)),
       )
       .map((group) => [group.groupId, metadata[group.groupId]!]),
   );
@@ -79,11 +119,12 @@ export interface PastedCanvasNodes {
   readonly keys: readonly string[];
 }
 
-/** Remap only copied instances and their internal edges; external references stay unresolved. */
+/** Remap the captured graph and reconcile mixed prompt chips for normal clipboard pastes. */
 export function pasteCanvasNodes(
   clipboard: CanvasNodeClipboard,
   offset: { readonly x: number; readonly y: number },
   newKey: (entry: CanvasNodeEntry) => string,
+  renameCopies = false,
 ): PastedCanvasNodes {
   const keysByOldKey = new Map(clipboard.nodes.map((entry) => [entry.data.key, newKey(entry)]));
   const groupIds = new Map(
@@ -92,7 +133,14 @@ export function pasteCanvasNodes(
   const groups = Object.fromEntries(
     Object.entries(clipboard.groups).map(([id, group]) => {
       const copiedId = groupIds.get(id)!;
-      return [copiedId, { ...group, id: copiedId }];
+      const childNodeIds = group.childNodeIds?.flatMap(key => {
+        const copiedKey = keysByOldKey.get(key);
+        return copiedKey ? [copiedKey] : [];
+      });
+      return [copiedId, { ...group, id: copiedId, name: renameCopies ? copyName(group.name) : group.name,
+        ...(group.frame ? { frame: { ...group.frame, x: group.frame.x + offset.x, y: group.frame.y + offset.y } } : {}),
+        ...(childNodeIds ? { childNodeIds } : {}),
+      }];
     }),
   );
   const incomingByTarget = new Map<string, Set<string>>();
@@ -131,16 +179,24 @@ export function pasteCanvasNodes(
   };
   const nodes = clipboard.nodes.map((source): CanvasNodeEntry => {
     const entry = structuredClone(source);
-    const previousGroup = entry.data.assetGroupId;
-    delete (entry.data as { assetGroupId?: string }).assetGroupId;
+    const previousGroup = entry.data.parentId;
+    delete (entry.data as { parentId?: string }).parentId;
     const copiedGroup = previousGroup == null ? undefined : groupIds.get(previousGroup);
-    if (copiedGroup != null) Object.assign(entry.data, { assetGroupId: copiedGroup });
+    if (copiedGroup != null) Object.assign(entry.data, { parentId: copiedGroup });
+    if (renameCopies && copiedGroup == null && "name" in entry.data && entry.data.name) {
+      const name = copyName(entry.data.name);
+      Object.assign(entry.data, { name });
+      if (entry.type === "output") Object.assign(entry.data, { customName: name });
+    }
     const key = keysByOldKey.get(entry.data.key)!;
     const position = { key, x: entry.data.x + offset.x, y: entry.data.y + offset.y };
     switch (entry.type) {
       case "asset": {
         const data = entry.data;
-        return { type: "asset", data: { ...data, ...position } };
+        return { type: "asset", data: { ...data, ...position,
+          ...(data.frameCapture ? { frameCapture: { ...data.frameCapture,
+            sourceNodeKey: keysByOldKey.get(data.frameCapture.sourceNodeKey) ?? data.frameCapture.sourceNodeKey } } : {}),
+        } };
       }
       case "output": {
         const data = entry.data;
@@ -155,17 +211,31 @@ export function pasteCanvasNodes(
         };
       }
       case "gen": {
-        if (entry.data.kind === "prompt")
-          return { type: "gen", data: { ...entry.data, ...position } };
+        if (entry.data.kind === "prompt") {
+          const { imagePromptReverse: _imagePromptReverse, videoPromptReverse: _videoPromptReverse, ...config } = entry.data.config;
+          return { type: "gen", data: { ...entry.data, ...position, config: {
+            ...config,
+            ...(config.inputSlots && { inputSlots: config.inputSlots.map(key =>
+              key == null ? null : copiedConnectedSource(entry.data.key, key)) }),
+          } } };
+        }
         if (entry.data.kind === "image") {
           const config = entry.data.config;
+          const generation = entry.data.imageGeneration;
+          const savedImages = generation?.results.filter(result => result.finalPath) ?? [];
+          const selectedResultKey = generation?.selectedResultKey;
           return {
             type: "gen",
             data: {
               ...entry.data,
               ...position,
-              ...(entry.data.imageGeneration ? {
-                imageGeneration: { ...entry.data.imageGeneration, taskIds: [] },
+              ...(generation ? {
+                imageGeneration: {
+                  taskIds: [],
+                  results: savedImages,
+                  ...(selectedResultKey && savedImages.some(result => result.resultKey === selectedResultKey)
+                    ? { selectedResultKey } : {}),
+                },
               } : {}),
               config: {
                 ...config,
@@ -175,7 +245,7 @@ export function pasteCanvasNodes(
                   ? {}
                   : {
                       inputSlots: config.inputSlots.map((sourceKey) =>
-                        sourceKey == null ? null : copiedInputKey(entry.data.key, sourceKey),
+                        sourceKey == null ? null : copiedConnectedSource(entry.data.key, sourceKey),
                       ),
                     }),
               },
@@ -224,10 +294,52 @@ export function pasteCanvasNodes(
                 ? {}
                 : {
                     inputSlots: config.inputSlots.map((sourceKey) =>
-                      sourceKey == null ? null : copiedInputKey(entry.data.key, sourceKey),
+                      sourceKey == null ? null : copiedConnectedSource(entry.data.key, sourceKey),
                     ),
                   }),
               ...(mediaRoles == null ? {} : { mediaRoles }),
+              ...(config.continuation == null ? {} : { continuation: (() => {
+                const draft = config.continuation;
+                const sourceNodeKey = copiedConnectedSource(entry.data.key, draft.sourceNodeKey) ?? draft.sourceNodeKey;
+                return { ...draft, id: crypto.randomUUID(), sourceNodeKey, edgeId: `${sourceNodeKey}->${position.key}`,
+                  target: { ...draft.target, canvasNodeKey: sourceNodeKey }, clipJobId: undefined, submission: undefined };
+              })() }),
+              ...(config.subjectEdit == null ? {} : { subjectEdit: (() => {
+                const draft = config.subjectEdit;
+                const remap = (key: string) => copiedConnectedSource(entry.data.key, key) ?? key;
+                const sourceNodeKey = remap(draft.sourceNodeKey);
+                return { ...draft, taskId: crypto.randomUUID(), sourceNodeKey,
+                  sourceTarget: { ...draft.sourceTarget, canvasNodeKey: sourceNodeKey },
+                  marks: draft.marks.map(mark => ({ ...mark, cropNodeKey: remap(mark.cropNodeKey),
+                    ...(mark.replacementNodeKey ? { replacementNodeKey: remap(mark.replacementNodeKey) } : {}) })),
+                };
+              })() }),
+              ...(config.retake == null ? {} : { retake: { ...config.retake, jobId: undefined,
+                sourceNodeKey: keysByOldKey.get(config.retake.sourceNodeKey) ?? config.retake.sourceNodeKey,
+                target: { ...config.retake.target, canvasNodeKey: keysByOldKey.get(config.retake.sourceNodeKey) ?? config.retake.sourceNodeKey },
+              } }),
+              ...(config.upscaleTask == null ? {} : { upscaleTask: {
+                ...config.upscaleTask, clientTaskId: crypto.randomUUID(),
+                sourceNodeKey: keysByOldKey.get(config.upscaleTask.sourceNodeKey) ?? config.upscaleTask.sourceNodeKey,
+                target: { ...config.upscaleTask.target,
+                  canvasNodeKey: keysByOldKey.get(config.upscaleTask.sourceNodeKey) ?? config.upscaleTask.sourceNodeKey },
+              } }),
+              ...(config.mattingTask == null ? {} : { mattingTask: {
+                ...config.mattingTask, clientTaskId: crypto.randomUUID(),
+                sourceNodeKey: keysByOldKey.get(config.mattingTask.sourceNodeKey) ?? config.mattingTask.sourceNodeKey,
+                target: { ...config.mattingTask.target,
+                  canvasNodeKey: keysByOldKey.get(config.mattingTask.sourceNodeKey) ?? config.mattingTask.sourceNodeKey },
+              } }),
+              ...(config.depthTask == null ? {} : { depthTask: { ...config.depthTask, jobId: crypto.randomUUID(),
+                sourceNodeKey: keysByOldKey.get(config.depthTask.sourceNodeKey) ?? config.depthTask.sourceNodeKey,
+                source: { ...config.depthTask.source, canvasNodeKey: keysByOldKey.get(config.depthTask.sourceNodeKey) ?? config.depthTask.sourceNodeKey },
+              }, depthOutput: undefined }),
+              ...(config.subtitleEraseTask == null ? {} : { subtitleEraseTask: {
+                ...config.subtitleEraseTask, clientTaskId: crypto.randomUUID(),
+                sourceNodeKey: keysByOldKey.get(config.subtitleEraseTask.sourceNodeKey) ?? config.subtitleEraseTask.sourceNodeKey,
+                target: { ...config.subtitleEraseTask.target,
+                  canvasNodeKey: keysByOldKey.get(config.subtitleEraseTask.sourceNodeKey) ?? config.subtitleEraseTask.sourceNodeKey },
+              } }),
               ...(config.storyboard == null ? {} : { storyboard: {
                 ...config.storyboard,
                 shots: config.storyboard.shots.map(shot => ({ ...shot, id: crypto.randomUUID(), document: {
@@ -318,6 +430,10 @@ export function pasteCanvasNodes(
           },
         };
       }
+      case "shotBreakdown": {
+        const { run: _run, ...content } = entry.data;
+        return { type: "shotBreakdown", data: { ...content, ...position } };
+      }
       case "director":
         return { ...entry, data: { ...entry.data, ...position,
           panoramaKey: entry.data.panoramaKey ? copiedConnectedSource(entry.data.key, entry.data.panoramaKey) ?? null : null,
@@ -341,13 +457,16 @@ export function pasteCanvasNodes(
     return { id: `${fromKey}->${toKey}`, fromKey, toKey };
   });
   const promptContents = Object.fromEntries(
-    Object.entries(clipboard.promptContents).map(([oldKey, document]) => [
-      keysByOldKey.get(oldKey)!,
-      {
+    Object.entries(clipboard.promptContents).map(([oldKey, document]) => {
+      const removed = new Set<string>();
+      const attachmentKeys = new Set(document.items.flatMap(item => item.kind === "attachment"
+        ? [item.target.canvasNodeKey ?? `attachment:${item.attachmentId}`] : []));
+      const remapped = {
         ...document,
         items: document.items.map((item) => {
           if (item.kind !== "media_reference") return item;
-          const copiedKey = keysByOldKey.get(item.canvasNodeKey);
+          const copiedKey = keysByOldKey.get(item.canvasNodeKey) ?? copiedConnectedSource(oldKey, item.canvasNodeKey);
+          if (!copiedKey && !attachmentKeys.has(item.canvasNodeKey)) removed.add(item.mentionId);
           return copiedKey == null
             ? item
             : {
@@ -356,8 +475,19 @@ export function pasteCanvasNodes(
                 target: { ...item.target, canvasNodeKey: copiedKey },
               };
         }),
-      },
-    ]),
+      };
+      if (!removed.size) return [keysByOldKey.get(oldKey)!, remapped];
+      // Remove the inline atom inside its block so rich text on either side keeps its structure.
+      const json = promptDocumentToTiptapJson(remapped);
+      const prune = (node: typeof json): void => {
+        if (!node.content) return;
+        node.content = node.content.filter(child =>
+          child.type !== PROMPT_TIPTAP_MEDIA_REFERENCE_NODE || !removed.has(child.attrs?.["mentionId"]));
+        node.content.forEach(prune);
+      };
+      prune(json);
+      return [keysByOldKey.get(oldKey)!, promptDocumentFromTiptapJson(json)];
+    }),
   );
   return { nodes, edges, promptContents, groups, keys: nodes.map((entry) => entry.data.key) };
 }

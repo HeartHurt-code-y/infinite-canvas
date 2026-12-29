@@ -44,13 +44,13 @@ export const CANVAS_TEXT_TRY_ACTIONS: readonly CanvasTextTryActionDefinition[] =
     key: "imageToPrompt",
     label: "图片反推提示词",
     icon: "image-s",
-    hint: "从画布、素材库或本机选图，由文本模型反推提示词",
+    hint: "连接示例图片，由文本模型反推提示词",
   },
   {
     key: "textToMusic",
     label: "文字生音乐",
     icon: "audio",
-    hint: "写入音乐描述模板 · 当前供应商未接入音乐生成",
+    hint: "写入音乐描述，并连接纯乐器音频节点",
   },
 ];
 

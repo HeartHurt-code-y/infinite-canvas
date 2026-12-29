@@ -4,7 +4,7 @@ import { Icon, type IconName } from "../../components/Icon";
 import { CanvasNodeEditorShell } from "./CanvasNodeEditor";
 import { CanvasNodeTitle } from "./VideoGenerationNode";
 import { LibTVMediaIcon } from "./LibTVMediaIcon";
-import { PROMPT_NODE_WIDTH, type CanvasNodeDimensions } from "./workspaceModel";
+import { PROMPT_NODE_WIDTH, SCRIPT_GENERATOR_NODE_SIZE, type CanvasNodeDimensions } from "./workspaceModel";
 
 export interface NodeEditingProps {
   readonly presentation?: "card" | "editor";
@@ -34,6 +34,9 @@ export function CanvasContentNode({
   cardBody,
   floatingPanel,
   scriptCard = false,
+  editActionLabel,
+  canEdit = true,
+  surfaceColor,
 }: NodeEditingProps & {
   readonly node: {
     readonly key: string;
@@ -42,6 +45,7 @@ export function CanvasContentNode({
     readonly x: number;
     readonly y: number;
     readonly measured?: CanvasNodeDimensions;
+    readonly toolboxSize?: CanvasNodeDimensions;
   };
   readonly kindLabel: string;
   readonly icon: IconName;
@@ -75,6 +79,9 @@ export function CanvasContentNode({
    */
   readonly floatingPanel?: ReactNode | undefined;
   readonly scriptCard?: boolean;
+  readonly editActionLabel?: string | undefined;
+  readonly canEdit?: boolean;
+  readonly surfaceColor?: string | undefined;
 }) {
   const elementRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -100,8 +107,8 @@ export function CanvasContentNode({
         anchor={{
           x: node.x,
           y: node.y,
-          width: node.measured?.width ?? (node.kind === "prompt" ? PROMPT_NODE_WIDTH : 622),
-          height: node.measured?.height ?? 400,
+          width: node.measured?.width ?? (scriptCard ? SCRIPT_GENERATOR_NODE_SIZE : node.kind === "prompt" ? PROMPT_NODE_WIDTH : 622),
+          height: node.measured?.height ?? (scriptCard ? SCRIPT_GENERATOR_NODE_SIZE : 400),
         }}
         open={editorOpen}
         onClose={onCloseEditor}
@@ -115,11 +122,12 @@ export function CanvasContentNode({
   const compactCard = textCard || scriptCard;
   const editorButton = (
     <button type="button" className={`canvas-node-preview__edit${compactCard ? " canvas-text-card__edit" : ""}`}
-      data-open-node-editor={node.key} aria-label={textCard ? "编辑文本节点" : `编辑${kindLabel}`}
+      data-open-node-editor={node.key} data-labeled={editActionLabel ? "" : undefined}
+      aria-label={editActionLabel ?? (textCard ? "编辑文本节点" : `编辑${kindLabel}`)}
       aria-controls={`node-editor-${node.key}`} aria-expanded={editorOpen}
       aria-describedby={error ? errorId : undefined} onClick={() => onEdit(node.key)}>
       {scriptCard ? <LibTVMediaIcon name="pencil" size={14} /> : <Icon name="pencil-simple" aria-hidden="true" size="sm" />}
-      {compactCard ? null : <span>{editorOpen ? "编辑中" : "编辑"}</span>}
+      {editActionLabel ? <span>{editActionLabel}</span> : compactCard ? null : <span>{editorOpen ? "编辑中" : "编辑"}</span>}
     </button>
   );
   return (
@@ -127,6 +135,7 @@ export function CanvasContentNode({
       ref={elementRef}
       id={`node-preview-${node.key}`}
       className={`canvas-gen-node canvas-node-preview canvas-content-preview${selected ? " is-selected" : ""}`}
+      style={node.toolboxSize ? { ...node.toolboxSize, minHeight: node.toolboxSize.height } : undefined}
       data-connection-target={node.key}
       data-node-kind={node.kind}
       data-script-card={scriptCard ? "" : undefined}
@@ -136,7 +145,7 @@ export function CanvasContentNode({
         onSelect?.(node.key);
       }}
     >
-      <div className="canvas-content-preview__surface">
+      <div className="canvas-content-preview__surface" style={surfaceColor ? { backgroundColor: surfaceColor } : undefined}>
         <div className="canvas-gen-node__header">
           <span className="canvas-gen-node__type">
             <span className="canvas-gen-node__type-icon" aria-hidden="true">
@@ -164,7 +173,7 @@ export function CanvasContentNode({
             <p>{summary.trim().slice(0, 1400) || "选中节点，填写要求或连接上游内容开始创作。"}</p>
           </div>
         )}
-        {compactCard ? editorButton : <div className="canvas-node-preview__meta">
+        {compactCard ? canEdit && editorButton : <div className="canvas-node-preview__meta">
           <div className="canvas-node-preview__summary">
             <span title={metadata}>{metadata}</span>
             <p role="status" aria-live="polite">
