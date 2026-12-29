@@ -10,7 +10,7 @@ permissions:
 jobs:
   build-macos:
     name: Build macOS Installer
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 60
     outputs:
       artifact_url: ${{ steps.publish-artifact-links.outputs.artifact_url }}
@@ -30,7 +30,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      # macos-14 只有 14 GB 盘，内置引擎再加 Rust target 很容易写满。
+      # 标准 macOS 构建机的磁盘空间有限，内置引擎和 Rust target 容易占满。
       - name: Free disk space
         run: |
           df -h /
@@ -39,17 +39,8 @@ jobs:
             /usr/local/lib/android || true
           df -h /
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 12.5.1
-          run_install: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: pnpm
+      - name: Install project dependencies
+        uses: ./.github/actions/install-dependencies
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -58,9 +49,6 @@ jobs:
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
 
       # Developer ID 证书只影响**能否对外分发**（Gatekeeper），与钥匙串无关：
       # 凭据已改为存放在应用数据目录的明文 JSON，macOS 上不再碰钥匙串。
@@ -99,7 +87,7 @@ jobs:
       # ad-hoc 的代价只是别的用户需要清一次隔离属性，见 install-macos.sh。
       # 身份选择逻辑与回归用例见 scripts/macos-signing-identity.mjs。
       - name: Resolve macOS signing identity
-        run: node scripts/macos-signing-identity.mjs
+        run: bun scripts/macos-signing-identity.mjs
 
       # 无公证是固定发布约定，报告 Gatekeeper 的首次安装边界。
       - name: Report signing scope
@@ -112,7 +100,7 @@ jobs:
             echo "- 首次安装可能被 Gatekeeper 拦截；请按 scripts/install-macos.sh 的指引处理。"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Build macOS installer
-        run: pnpm tauri:build
+        run: bun run tauri:build
         env:
           CI: true
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -137,26 +125,6 @@ jobs:
           chmod +x scripts/verify-macos-bundle.sh
           scripts/verify-macos-bundle.sh "$app_path"
 
-      - name: Verify DMG includes the unlock helper
-        run: |
-          dmg_path="$(find src-tauri/target/release/bundle/dmg -maxdepth 1 -name '*.dmg' -print -quit)"
-          test -n "$dmg_path"
-          hdiutil verify "$dmg_path"
-          mount_point="$(mktemp -d "${TMPDIR:-/tmp}/infinite-canvas-dmg.XXXXXX")"
-          mounted=0
-          cleanup_dmg() {
-            if [ "$mounted" -eq 1 ]; then
-              hdiutil detach "$mount_point" -quiet
-            fi
-            rmdir "$mount_point"
-          }
-          trap cleanup_dmg EXIT
-          hdiutil attach "$dmg_path" -nobrowse -readonly -quiet -mountpoint "$mount_point"
-          mounted=1
-          dmg_app="$mount_point/无限画布.app"
-          cmp scripts/unlock-installed-macos-app.sh "$dmg_app/Contents/Resources/unlock-installed-macos-app.sh"
-          codesign --verify --deep --strict "$dmg_app"
-
       # 兼容旧版的独立安装修复脚本；新包的解锁脚本已在 .app 内。
       - name: Stage unsigned-install helper
         run: |
@@ -166,7 +134,7 @@ jobs:
       # Signing finishes here. Keep this artifact pending until the
       # matching Windows bridge package is ready for one explicit shared-feed promotion.
       - name: Stage versioned updater archive
-        run: pnpm update:stage:macos
+        run: bun run update:stage:macos
 
       - name: Upload installer artifacts
         id: upload-artifacts
@@ -174,7 +142,7 @@ jobs:
         with:
           name: infinite-canvas-macos-${{ github.sha }}
           path: |
-            src-tauri/target/release/bundle/dmg/*.dmg
+            src-tauri/target/release/bundle/pkg/*.pkg
             src-tauri/target/release/bundle/macos/*.app.tar.gz
             src-tauri/target/release/bundle/macos/*.app.tar.gz.sig
             src-tauri/target/release/bundle/release-staging/*/darwin-*/full/*.app.tar.gz
