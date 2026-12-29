@@ -4,7 +4,6 @@ logs
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
@@ -46,6 +45,8 @@ __pycache__/
 
 # Local installer-size measurements, runtime smoke outputs, and original-pack backups
 .cache/
+# 旧版 Codex 插件生成的 MCP 地址含本机令牌，新版只写入应用数据目录
+plugins/infinite-canvas/mcp.json
 
 # Local-only project docs (kept on this machine, not pushed to remote)
 docs/
@@ -79,3 +80,4 @@ src-tauri/.updater-key.pub
 /ffmpeg/
 /infinite-canvas.exe
 /uninstall.exe
+src-tauri/target-e2e/

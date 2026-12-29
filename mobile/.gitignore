@@ -1,0 +1,28 @@
+# Binary mobile artifacts (APK / IPA / extracted dumps) stay local
+artifacts/apk/*.apk
+artifacts/apk/*.apks
+artifacts/apk/*.xapk
+artifacts/apk/*.zip
+artifacts/ipa/*.ipa
+artifacts/ipa/*.zip
+artifacts/screenshots/live/*.png
+artifacts/screenshots/live/*.jpg
+
+# Generated REA & Craft Anything study outputs
+study/*
+!study/.gitkeep
+
+# Future mobile app build outputs
+app/node_modules/
+app/.expo/
+app/dist/
+app/build/
+app/android/.gradle/
+app/android/build/
+app/android/app/build/
+app/ios/Pods/
+app/ios/build/
+*.keystore
+*.jks
+*.p12
+*.mobileprovision

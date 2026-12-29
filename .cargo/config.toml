@@ -1,5 +1,9 @@
+[target.x86_64-pc-windows-msvc]
+# Use the LLD shipped with the toolchain selected by rust-toolchain.toml.
+linker = "rust-lld"
+
 [env]
 # ts-rs 导出目标：相对于 CARGO_MANIFEST_DIR（src-tauri），落到仓库根的 src/lib/bindings。
-# 配置放在仓库根而不是 src-tauri/.cargo：pnpm codegen 从仓库根调 cargo（--manifest-path），
+# bun run codegen 从仓库根通过 --manifest-path 调用 cargo，因此把配置放在仓库根。
 # cargo 只从「调用目录向上」发现配置，放 src-tauri 下会漏读导致产物落错目录。
 TS_RS_EXPORT_DIR = "../src/lib/bindings"

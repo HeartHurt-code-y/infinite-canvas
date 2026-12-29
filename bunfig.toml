@@ -1,0 +1,25 @@
+# 前端只在编译时接收构建模式，应用服务凭据走桌面 IPC。
+env = false
+
+[install]
+linker = "isolated"
+minimumReleaseAge = 86400
+minimumReleaseAgeExcludes = [
+  "@tauri-apps/api@2.13.0",
+  "@tauri-apps/cli@2.13.0",
+  "@tauri-apps/cli-darwin-arm64@2.13.0",
+  "@tauri-apps/cli-darwin-x64@2.13.0",
+  "@tauri-apps/cli-linux-arm-gnueabihf@2.13.0",
+  "@tauri-apps/cli-linux-arm64-gnu@2.13.0",
+  "@tauri-apps/cli-linux-arm64-musl@2.13.0",
+  "@tauri-apps/cli-linux-riscv64-gnu@2.13.0",
+  "@tauri-apps/cli-linux-x64-gnu@2.13.0",
+  "@tauri-apps/cli-linux-x64-musl@2.13.0",
+  "@tauri-apps/cli-win32-arm64-msvc@2.13.0",
+  "@tauri-apps/cli-win32-ia32-msvc@2.13.0",
+  "@tauri-apps/cli-win32-x64-msvc@2.13.0",
+]
+
+[serve.static]
+env = "disable"
+sourcemap = "linked"

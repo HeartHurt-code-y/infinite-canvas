@@ -6,7 +6,7 @@ node_modules/
 src-tauri/gen/
 src-tauri/target/
 package-lock.json
-pnpm-lock.yaml
+bun.lock
 .firecrawl/
 .playwright-mcp/
 .workbuddy/
@@ -24,7 +24,7 @@ pnpm-lock.yaml
 # 之前按子目录零散排除，实际是同一件事：格式化会改写正文换行并扰动资源基准。
 skills/
 src-tauri/skills/
-# ts-rs 生成的跨语言契约绑定（pnpm codegen 产物，逐字提交）
+# ts-rs 生成的跨语言契约绑定（bun run codegen 产物，逐字提交）
 src/lib/bindings/
 # vendored 的第三方源码（wry 等）：只做补丁，不参与本仓库的格式与评审。
 src-tauri/vendor/

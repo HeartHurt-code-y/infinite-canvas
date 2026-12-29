@@ -1,10 +1,11 @@
 {
   "schemaVersion": 1,
-  "version": "9.0.1-essentials_build-www.gyan.dev",
+  "version": "9.0.2-essentials_build-www.gyan.dev",
   "source": "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
-  "ffmpegSha256": "72a489eccd008c2ec2c0a5856c5c75bc3d8bbfa90166c4566865c246445e6aa3",
-  "ffprobeSha256": "19202b23c0043f15ad1b7bce2344f406fd52bd6efd8f995ce02e7392a1cec52f",
-  "preparedAt": "2026-09-06T14:44:51.842Z",
+  "ffmpegSha256": "3256173f3f8bffd7df12227c68adf68025edb1832273a9530688a7bb1ed8edec",
+  "ffprobeSha256": "f0d36ecbbdd3bcfac3efa078c96c7271c2e68b3810595552ac3b7f17e9a65c52",
+  "ffprobeUnavailable": false,
+  "preparedAt": "2026-11-05T02:47:04.473Z",
   "license": {
     "spdx": "GPL-3.0-or-later",
     "path": "COPYING.GPLv3",

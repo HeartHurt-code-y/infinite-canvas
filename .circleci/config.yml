@@ -25,26 +25,24 @@ commands:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --component clippy --component rustfmt
             echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> "$BASH_ENV"
 
-  install-pnpm:
-    description: 固定 pnpm 12.5.1，并把 store 固定到可缓存目录
+  install-bun:
+    description: 安装 package.json 锁定的 Bun 版本
     steps:
       - run:
-          name: Set up pnpm
+          name: Set up Bun
           command: |
-            if command -v corepack >/dev/null 2>&1; then
-              corepack enable
-              corepack prepare pnpm@12.5.1 --activate
-            else
-              npm install -g pnpm@12.5.1
-            fi
-            pnpm config set store-dir "$HOME/.pnpm-store"
+            export BUN_INSTALL="$HOME/.bun"
+            bash scripts/bootstrap-bun.sh
+            echo 'export BUN_INSTALL="$HOME/.bun"' >> "$BASH_ENV"
+            echo 'export PATH="$BUN_INSTALL/bin:$PATH"' >> "$BASH_ENV"
 
   restore-caches:
     steps:
       - restore_cache:
-          name: Restore pnpm store
+          name: Restore Bun package cache
           keys:
-            - pnpm-store-{{ checksum "pnpm-lock.yaml" }}
+            - v1-bun-store-{{ arch }}-{{ checksum "bun.lock" }}
+            - v1-bun-store-{{ arch }}-
       - restore_cache:
           name: Restore Rust cache
           keys:
@@ -54,10 +52,10 @@ commands:
   save-caches:
     steps:
       - save_cache:
-          name: Save pnpm store
-          key: pnpm-store-{{ checksum "pnpm-lock.yaml" }}
+          name: Save Bun package cache
+          key: v1-bun-store-{{ arch }}-{{ checksum "bun.lock" }}
           paths:
-            - ~/.pnpm-store
+            - ~/.bun/install/cache
       - save_cache:
           name: Save Rust cache
           key: cargo-{{ checksum "src-tauri/Cargo.lock" }}-{{ .Branch }}-{{ .Revision }}
@@ -69,8 +67,7 @@ commands:
 jobs:
   quality:
     docker:
-      # cimg/node 的 tag 是 24.x（major.minor），不存在裸 24；24.21 跟随最新 24 补丁
-      - image: cimg/node:24.21
+      - image: cimg/base:2026.10-24.04
     # 与 GitHub Actions ubuntu-24.04 的 4 vCPU 对齐：默认 medium(2 vCPU) 下整包
     # 测试与渲染明显变慢，容易踩 findBy*/waitFor 的边缘超时
     resource_class: large
@@ -83,31 +80,32 @@ jobs:
             sudo apt-get install --no-install-recommends -y \
               libayatana-appindicator3-dev \
               librsvg2-dev \
-              libwebkit2gtk-4.1-dev
+              libwebkit2gtk-4.1-dev \
+              unzip
       - install-rust
-      - install-pnpm
       - restore-caches
+      - install-bun
       - run:
           name: Install dependencies
-          command: pnpm install --frozen-lockfile
+          command: bun install --frozen-lockfile
       # bundle.resources 指向的引擎目录由 prepare 脚本生成且被 gitignore，
       # Tauri build script 编译时也会校验其存在，必须先行准备
       # （与 tauri.conf.json 的 beforeDevCommand / beforeBuildCommand 保持一致）。
       - run:
           name: Prepare bundled engines
           command: |
-            pnpm ffmpeg:prepare
+            bun run ffmpeg:prepare
       - run:
           name: Run project checks
-          command: pnpm check
+          command: bun run check
       # Rust 侧仍然要编译：clippy 门禁已移除，但「能编过」这件事不能没人管。
       # cargo check 只编译、不跑 lint，也不执行任何测试。
       - run:
           name: Compile Rust code
-          command: pnpm rust:check
+          command: bun run rust:check
       - run:
           name: Build frontend
-          command: pnpm build
+          command: bun run build
       - save-caches
 
   macos-package:
@@ -120,31 +118,18 @@ jobs:
       CI: "true"
     steps:
       - checkout
-      - run:
-          name: Set up Node.js 24
-          command: |
-            ARCH="$(uname -m)"
-            case "$ARCH" in
-              arm64) NODE_TGZ="node-v24.0.0-darwin-arm64.tar.gz" ;;
-              x86_64) NODE_TGZ="node-v24.0.0-darwin-x64.tar.gz" ;;
-              *) echo "unsupported arch: $ARCH" >&2; exit 1 ;;
-            esac
-            curl -fsSL "https://nodejs.org/dist/v24.0.0/${NODE_TGZ}" -o /tmp/node.tgz
-            mkdir -p /tmp/nodejs
-            tar -xzf /tmp/node.tgz -C /tmp/nodejs --strip-components=1
-            echo 'export PATH="/tmp/nodejs/bin:$PATH"' >> "$BASH_ENV"
       - install-rust
-      - install-pnpm
       - restore-caches
+      - install-bun
       - run:
           name: Install dependencies
-          command: pnpm install --frozen-lockfile
+          command: bun install --frozen-lockfile
       - run:
           name: Build macOS installer
-          command: pnpm tauri:build
+          command: bun run tauri:build
       - run:
           name: Publish updater artifacts to TOS
-          command: pnpm update:publish
+          command: bun run update:publish
       - run:
           name: List bundle outputs
           command: |

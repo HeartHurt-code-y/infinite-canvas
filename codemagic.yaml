@@ -8,32 +8,32 @@ workflows:
         - updater_signing
       vars:
         CI: "true"
-      node: 24
     cache:
       cache_paths:
-        - ~/.pnpm-store
+        - ~/.bun/install/cache
         - ~/.cargo/registry
         - ~/.cargo/git
         - src-tauri/target
     scripts:
-      - name: Set up pnpm
+      - name: Set up Bun
         script: |
           set -euo pipefail
-          corepack enable
-          corepack prepare pnpm@12.5.1 --activate
-          pnpm config set store-dir "$HOME/.pnpm-store"
+          export BUN_INSTALL="$HOME/.bun"
+          bash scripts/bootstrap-bun.sh
+          echo "BUN_INSTALL=$BUN_INSTALL" >> "$CM_ENV"
+          echo "PATH=$BUN_INSTALL/bin:$PATH" >> "$CM_ENV"
       - name: Set up Rust
         script: |
           set -euo pipefail
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> "$CM_ENV"
+          echo "PATH=$HOME/.cargo/bin:$PATH" >> "$CM_ENV"
       - name: Install dependencies
-        script: pnpm install --frozen-lockfile
-      - name: Check release inputs and focused delta tests
+        script: bun install --frozen-lockfile
+      - name: Check release inputs
         script: |
           set -euo pipefail
-          if [ "$(node -p 'process.arch')" != "arm64" ]; then
-            echo "macOS updater 必须在 arm64 Node 环境构建" >&2
+          if [ "$(bun -p 'process.arch')" != "arm64" ]; then
+            echo "macOS updater 必须在 arm64 Bun 环境构建" >&2
             exit 1
           fi
           if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
@@ -46,7 +46,7 @@ workflows:
           fi
           echo "macOS release source commit: $(git rev-parse HEAD)"
           python3 --version
-          node --input-type=module <<'NODE'
+          bun run - <<'JS'
           import { readFileSync } from 'node:fs';
           const packageVersion = JSON.parse(readFileSync('package.json', 'utf8')).version;
           const tauriVersion = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8')).version;
@@ -57,7 +57,7 @@ workflows:
             throw new Error(`构建版本不一致：package=${packageVersion}, Tauri=${tauriVersion}, Cargo=${cargoVersion}`);
           }
           console.log(`macOS 桥接包版本：${packageVersion}`);
-          NODE
+          JS
       - name: Clear cached macOS bundle outputs
         script: |
           set -euo pipefail
@@ -68,7 +68,7 @@ workflows:
             exit 1
           fi
           bundle_root="$repo_root/src-tauri/target/release/bundle"
-          rm -rf "$bundle_root/macos" "$bundle_root/dmg" "$bundle_root/release-staging"
+          rm -rf "$bundle_root/macos" "$bundle_root/pkg" "$bundle_root/release-staging"
       - name: Import optional Developer ID certificate
         script: |
           set -euo pipefail
@@ -88,7 +88,7 @@ workflows:
         script: |
           set -euo pipefail
           if [ -n "${APPLE_CERTIFICATE:-}" ]; then
-            node scripts/macos-signing-identity.mjs --require-distribution
+            bunscripts/macos-signing-identity.mjs --require-distribution
           else
             printf 'APPLE_SIGNING_IDENTITY=-\nINFINITE_CANVAS_SIGNING_IDENTITY_SOURCE=ad-hoc\n' >> "$CM_ENV"
             echo "未提供 Developer ID 证书，使用 ad-hoc 签名；首次安装可能需要手动处理 Gatekeeper。"
@@ -100,7 +100,7 @@ workflows:
           if [ -z "${APPLE_CERTIFICATE:-}" ]; then
             export APPLE_SIGNING_IDENTITY="-"
           fi
-          pnpm tauri:build
+          bun run tauri:build
       - name: Verify signed macOS bundle
         script: |
           set -euo pipefail
@@ -116,46 +116,30 @@ workflows:
           if [ "${INFINITE_CANVAS_SIGNING_IDENTITY_SOURCE:-}" = "developer-id" ]; then
             spctl -a -t exec -vv "$app_path" || echo "未公证版本可能被 Gatekeeper 拦截；不阻断发布。"
           fi
-      - name: Verify offline DMG
+      - name: Verify versioned offline PKG
         script: |
           set -euo pipefail
-          release_version="$(node -p "require('./package.json').version")"
-          dmg_dir="src-tauri/target/release/bundle/dmg"
-          dmg_count="$(find "$dmg_dir" -maxdepth 1 -type f -name "*_${release_version}_aarch64.dmg" | wc -l | tr -d ' ')"
-          if [ "$dmg_count" != "1" ]; then
-            echo "需要恰好一个同版 arm64 离线 DMG，找到 $dmg_count 个" >&2
+          release_version="$(bun -p "require('./package.json').version")"
+          pkg_dir="src-tauri/target/release/bundle/pkg"
+          pkg_count="$(find "$pkg_dir" -maxdepth 1 -type f -name "*_${release_version}_aarch64.pkg" | wc -l | tr -d ' ')"
+          if [ "$pkg_count" != "1" ]; then
+            echo "需要恰好一个同版 arm64 离线 PKG，找到 $pkg_count 个" >&2
             exit 1
           fi
-          dmg_path="$(find "$dmg_dir" -maxdepth 1 -type f -name "*_${release_version}_aarch64.dmg" -print -quit)"
-          hdiutil verify "$dmg_path"
-          mount_point="$(mktemp -d "${TMPDIR:-/tmp}/infinite-canvas-dmg.XXXXXX")"
-          mounted=0
-          cleanup_dmg() {
-            if [ "$mounted" -eq 1 ]; then
-              hdiutil detach "$mount_point" -quiet
-            fi
-            rmdir "$mount_point"
-          }
-          trap cleanup_dmg EXIT
-          hdiutil attach "$dmg_path" -nobrowse -readonly -quiet -mountpoint "$mount_point"
-          mounted=1
-          dmg_app="$mount_point/无限画布.app"
-          cmp scripts/unlock-installed-macos-app.sh "$dmg_app/Contents/Resources/unlock-installed-macos-app.sh"
-          codesign --verify --deep --strict "$dmg_app"
       - name: Stage unsigned-install helper
         script: |
           set -euo pipefail
           mkdir -p src-tauri/target/release/bundle/helper
           cp scripts/install-macos.sh src-tauri/target/release/bundle/helper/
-          cp scripts/install-macos.sh src-tauri/target/release/bundle/dmg/
+          cp scripts/install-macos.sh src-tauri/target/release/bundle/pkg/
       - name: Stage versioned updater archive
         script: |
           set -euo pipefail
-          pnpm update:stage:macos
+          bun run update:stage:macos
       - name: Verify staged updater signature and manifest
         script: |
           set -euo pipefail
-          node --input-type=module <<'NODE'
+          bun run - <<'JS'
           import assert from 'node:assert/strict';
           import { readFileSync, readdirSync } from 'node:fs';
           import path from 'node:path';
@@ -172,16 +156,16 @@ workflows:
           assert.equal(new URL(manifest.platforms['darwin-aarch64'].url).pathname.split('/').at(-1), encodeURIComponent(archives[0]));
           assert.equal(manifest.platforms['darwin-aarch64'].signature, readFileSync(`${archive}.sig`, 'utf8').trim());
           console.log(`已验签并暂存 macOS ${config.version} arm64 updater；公开更新频道未变更。`);
-          NODE
+          JS
       - name: Stage signed macOS app delta from the previous release
         script: |
           set -euo pipefail
-          release_version="$(node -p "require('./package.json').version")"
+          release_version="$(bun -p "require('./package.json').version")"
           delta_work_dir="$(mktemp -d)"
           trap 'rm -rf "$delta_work_dir"' EXIT
           export MAC_DELTA_BASE_INFO_PATH="$delta_work_dir/base.json"
           export MAC_DELTA_RELEASE_VERSION="$release_version"
-          node --input-type=module <<'NODE'
+          bun run - <<'JS'
           import { writeFileSync } from 'node:fs';
           import { compareReleaseVersions } from './scripts/publish-tos-updates.mjs';
           import { tosPlatformLatestJsonUrl, tosUpdatesPublicBaseUrl } from './scripts/tos-updates-config.mjs';
@@ -206,13 +190,13 @@ workflows:
             typeof expectedSignature !== 'string' || expectedSignature.trim() === ''
           )) throw new Error('上一版 Mac 平台频道未指向预期完整签名包');
           writeFileSync(process.env.MAC_DELTA_BASE_INFO_PATH, JSON.stringify({ baseVersion, url, expectedSignature }));
-          NODE
-          base_version="$(node -p "require(process.env.MAC_DELTA_BASE_INFO_PATH).baseVersion")"
-          base_url="$(node -p "require(process.env.MAC_DELTA_BASE_INFO_PATH).url")"
+          JS
+          base_version="$(bun -p "require(process.env.MAC_DELTA_BASE_INFO_PATH).baseVersion")"
+          base_url="$(bun -p "require(process.env.MAC_DELTA_BASE_INFO_PATH).url")"
           curl --fail --location --retry 3 --retry-delay 2 --output "$delta_work_dir/base.app.tar.gz" "$base_url"
           curl --fail --location --retry 3 --retry-delay 2 --output "$delta_work_dir/base.app.tar.gz.sig" "$base_url.sig"
           export MAC_DELTA_BASE_ARCHIVE="$delta_work_dir/base.app.tar.gz"
-          node --input-type=module <<'NODE'
+          bun run - <<'JS'
           import { readFileSync } from 'node:fs';
           import { verifyUpdaterSignature } from './scripts/verify-updater-signature.mjs';
           const config = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'));
@@ -222,7 +206,7 @@ workflows:
           if (expected && readFileSync(`${archive}.sig`, 'utf8').trim() !== expected.trim()) {
             throw new Error('上一版 Mac archive 签名与平台频道不一致');
           }
-          NODE
+          JS
           mkdir -p "$delta_work_dir/base" "$delta_work_dir/target"
           tar -xzf "$delta_work_dir/base.app.tar.gz" -C "$delta_work_dir/base"
           staged="src-tauri/target/release/bundle/release-staging/$release_version/darwin-aarch64/full"
@@ -237,13 +221,13 @@ workflows:
           codesign --verify --deep --strict "$base_app"
           codesign --verify --deep --strict "$target_app"
           delta_out="$staged/mac-delta"
-          node scripts/mac-delta-manifest.mjs "$base_app" "$target_app" "$base_version" "$release_version" "$delta_out"
+          bunscripts/mac-delta-manifest.mjs "$base_app" "$target_app" "$base_version" "$release_version" "$delta_out"
           # tauri:build sets the default empty password only for its child process;
           # this separate signer call must receive it too in non-interactive CI.
           export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD-}"
-          pnpm exec tauri signer sign "$delta_out/manifest.json"
+          bun run tauri signer sign "$delta_out/manifest.json"
           export MAC_DELTA_MANIFEST_PATH="$delta_out/manifest.json"
-          node --input-type=module <<'NODE'
+          bun run - <<'JS'
           import { readFileSync } from 'node:fs';
           import { validateMacDeltaManifest } from './scripts/mac-delta-manifest.mjs';
           import { verifyUpdaterSignature } from './scripts/verify-updater-signature.mjs';
@@ -253,12 +237,12 @@ workflows:
           const manifest = validateMacDeltaManifest(JSON.parse(readFileSync(manifestPath, 'utf8')));
           if (manifest.version !== config.version) throw new Error('已签名 Mac 差分清单版本不符');
           console.log(`Mac ${manifest.baseVersion} → ${manifest.version} 差分已暂存并验签，尚未发布。`);
-          NODE
+          JS
       - name: Publish macOS updater
         script: |
           set -euo pipefail
-          release_version="$(node -p "require('./package.json').version")"
-          pnpm update:publish -- --channel darwin-aarch64 --bundle-dir "src-tauri/target/release/bundle/release-staging/$release_version/darwin-aarch64/full" --full-bundle-dir src-tauri/target/release/bundle/dmg --version "$release_version"
+          release_version="$(bun -p "require('./package.json').version")"
+          bun run update:publish --channel darwin-aarch64 --bundle-dir "src-tauri/target/release/bundle/release-staging/$release_version/darwin-aarch64/full" --full-bundle-dir src-tauri/target/release/bundle/pkg --version "$release_version"
       - name: Collect dSYM symbols and record bundle sizes
         script: |
           set -uo pipefail
@@ -323,7 +307,7 @@ workflows:
           # 诊断归档失败不能影响发布：本 step 永远成功。
           exit 0
     artifacts:
-      - src-tauri/target/release/bundle/dmg/*.dmg
+      - src-tauri/target/release/bundle/pkg/*.pkg
       - src-tauri/target/release/bundle/macos/*.app.tar.gz
       - src-tauri/target/release/bundle/macos/*.app.tar.gz.sig
       - src-tauri/target/release/bundle/release-staging/*/darwin-aarch64/full/*.app.tar.gz
@@ -346,31 +330,31 @@ workflows:
       vars:
         CI: "true"
         IC_PUBLISH_ONLINE_RELEASE: "false"
-      node: 24
     cache:
       cache_paths:
-        - ~/.pnpm-store
+        - ~/.bun/install/cache
         - ~/.cargo/registry
         - ~/.cargo/git
         - .cache/tauri-editions/online/target
     scripts:
-      - name: Set up pnpm
+      - name: Set up Bun
         script: |
           set -euo pipefail
-          corepack enable
-          corepack prepare pnpm@12.5.1 --activate
-          pnpm config set store-dir "$HOME/.pnpm-store"
+          export BUN_INSTALL="$HOME/.bun"
+          bash scripts/bootstrap-bun.sh
+          echo "BUN_INSTALL=$BUN_INSTALL" >> "$CM_ENV"
+          echo "PATH=$BUN_INSTALL/bin:$PATH" >> "$CM_ENV"
       - name: Set up Rust
         script: |
           set -euo pipefail
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> "$CM_ENV"
+          echo "PATH=$HOME/.cargo/bin:$PATH" >> "$CM_ENV"
       - name: Install dependencies
-        script: pnpm install --frozen-lockfile
+        script: bun install --frozen-lockfile
       - name: Check native architecture and affected distribution tests
         script: |
           set -euo pipefail
-          test "$(node -p 'process.arch')" = arm64
+          test "$(bun -p 'process.arch')" = arm64
           if [ -n "${CM_COMMIT:-}" ]; then
             test "$(git rev-parse HEAD)" = "$(git rev-parse "${CM_COMMIT}^{commit}")"
           fi
@@ -384,8 +368,8 @@ workflows:
         script: |
           set -euo pipefail
           if [ "${IC_PUBLISH_ONLINE_RELEASE:-false}" = true ]; then
-            version="$(node -p "require('./package.json').version")"
-            pnpm update:publish:online --distribution-dir ".cache/tauri-editions/online/artifacts/$version"
+            version="$(bun -p "require('./package.json').version")"
+            bun run update:publish:online --distribution-dir ".cache/tauri-editions/online/artifacts/$version"
           fi
       - name: Collect dSYM symbols and record bundle sizes
         script: |
@@ -451,7 +435,7 @@ workflows:
           # 诊断归档失败不能影响发布：本 step 永远成功。
           exit 0
     artifacts:
-      - .cache/tauri-editions/online/artifacts/*/dmg/*.dmg
+      - .cache/tauri-editions/online/artifacts/*/pkg/*.pkg
       - .cache/tauri-editions/online/artifacts/*/macos/*.app.tar.gz
       - .cache/tauri-editions/online/artifacts/*/macos/*.app.tar.gz.sig
       - .cache/tauri-editions/online/artifacts/*/helper/install-macos.sh

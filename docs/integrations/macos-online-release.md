@@ -4,7 +4,7 @@ Mac 联网版的主安装包内置应用、基础 FFmpeg 和必要方法文档�
 
 ## 原生构建
 
-Apple Silicon 用原生 arm64 Node/Rust，Intel 用原生 x64 Node/Rust；构建、组件准备和完整性验证都在对应 Mac 完成，不支持跨编译或 universal 应用包。依赖沿用 `pnpm install --frozen-lockfile`。准备 Tauri 更新签名私钥后执行：
+Apple Silicon 用原生 arm64 Node/Rust，Intel 用原生 x64 Node/Rust；构建、组件准备和完整性验证都在对应 Mac 完成，不支持跨编译或 universal 应用包。依赖沿用 `bun install --frozen-lockfile`。准备 Tauri 更新签名私钥后执行：
 
 ```sh
 bash scripts/prepare-macos-online-signing.sh
@@ -13,20 +13,20 @@ bash scripts/build-macos-online.sh
 
 CI 的第一个脚本把选定身份写入后续步骤环境。本地 shell 可明确使用 `APPLE_SIGNING_IDENTITY=-`（无证书默认值），或已有 Developer ID 身份。脚本不会要求 Apple 公证凭据。
 
-通用构建入口为 `pnpm tauri:build:online --bundles app,dmg`。完整构建仍用 `pnpm tauri:build`；Windows 的 online/offline 入口保持原行为。
+联网版用 `bun run tauri:build:online`，完整版用 `bun run tauri:build`。两者默认产出 PKG 安装包。
 
 ## 交付目录
 
 `.cache/tauri-editions/online/artifacts/<version>/` 包含：
 
-- `dmg/无限画布_<version>_<aarch64|x64>-online.dmg`：首次安装。
+- 首次安装使用 `pkg/无限画布_<version>_<aarch64|x64>-online.pkg`。
 - `macos/无限画布_<version>_<aarch64|x64>-online.app.tar.gz` 及 `.sig`：应用内更新。
 - `helper/install-macos.sh`：首次安装及 Gatekeeper 解锁指引。
 - `distribution.json`、`build-source.json`、`latest.json` 与 `publish-manifest.json`：版本、源码、组件目录、真实产物摘要和发布目标。
 
 `.cache/runtime-components/packages/*.zip` 是按内容摘要命名的组件包；它们与 `src-tauri/resources/component-catalog.json` 一起保留。Mac 包保留文件执行权限以及安全的相对软链接，安装时先落普通文件再创建软链接，并验证完整目录、目标和权限。
 
-`node scripts/verify-edition-release.mjs --distribution-dir <交付目录>` 必须在原生 Mac 上通过。它验证应用代码签名、版本/标识/架构、编译目录 pins、精确轻量资源表、更新签名、归档和 DMG 里的应用字节与权限；不执行 Apple 公证。
+`bun scripts/verify-edition-release.mjs --distribution-dir <交付目录>` 在原生 Mac 上验证应用代码签名、版本、标识、架构、资源清单、更新签名，以及 PKG 和更新归档中的应用字节与权限。
 
 ## CI 与发布
 
@@ -37,13 +37,13 @@ GitHub 联网构建缓存已准备的原生 FFmpeg 目录和组件 ZIP。缓存�
 公开发布使用：
 
 ```sh
-pnpm update:publish:online --distribution-dir .cache/tauri-editions/online/artifacts/<version>
+bun run update:publish:online --distribution-dir .cache/tauri-editions/online/artifacts/<version>
 ```
 
-频道按架构隔离为 `darwin-aarch64-online` 和 `darwin-x86_64-online`，不覆盖既有完整 Mac 频道。发布者先验证全部本地产物及源码身份，再上传程序、签名、DMG、版本化安装脚本 `install-macos-<version>.sh` 与组件 ZIP，并检查公开对象摘要/大小，最后切换 `latest.json`。
+联网频道为 `darwin-aarch64-online` 和 `darwin-x86_64-online`。发布流程核验本地产物及源码身份，上传 PKG、签名应用归档、差分和版本化安装脚本 `install-macos-<version>.sh`。公开对象的摘要和大小通过校验后，才切换 `latest.json`。
 
-包未经 Apple 公证，首次安装可能被 Gatekeeper 拦截。联网版首次安装保留已验证的原始代码签名及组件字节，仅清理隔离属性；签名无效时要求重新下载，不能重签绕过组件摘要。构建脚本会用实际 DMG 在临时目录执行首次安装并复验全部字节和权限。保留整个交付目录，可用 `sudo bash helper/install-macos.sh '<DMG路径>'` 安装，或按应用内解锁脚本指引处理。
+双击 PKG 安装到「应用程序」，也可以运行 `sudo installer -pkg '<PKG路径>' -target /`。构建脚本在原生 Mac 上实际安装 PKG，并复验文件、权限、代码签名和隔离属性。包未经 Apple 公证，首次安装可能被 Gatekeeper 拦截。使用更新归档首次安装时，可以先解压，再按 `helper/install-macos.sh '<.app 路径>'` 的指引处理。
 
 ## 验证边界
 
-Windows/Linux 上的目录、ZIP 和模拟归档测试只验证合同及拒绝错误输入的行为。真实 Mac 的代码签名、DMG 挂载、组件权限/软链接恢复和实际功能启动，必须由 Mac 构建任务和后续安装验收证明。产物尚未构建、验签并取得实际下载地址前，不标记为已交付。
+Mac 构建任务和后续安装验收覆盖代码签名、PKG 安装、资源权限与软链接、实际功能启动。发布前要核对签名和真实下载地址。

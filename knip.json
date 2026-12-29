@@ -1,7 +1,8 @@
 {
   "$schema": "./node_modules/knip/schema.json",
-  "entry": ["src/main.tsx", "scripts/*.mjs", "tools/**/*.mjs"],
+  "entry": ["src/main.tsx", "src/createMain.tsx", "src/features/create/createCutoutMask.worker.ts", "scripts/*.mjs", "scripts/frontend.ts", "tools/**/*.mjs"],
   "project": ["src/**/*.{ts,tsx}"],
+  "typescript": { "config": ["tsconfig.json", "tsconfig.node.json"] },
   "ignore": [
     "**/__fixtures__/**",
     "src/lib/bindings/**",
