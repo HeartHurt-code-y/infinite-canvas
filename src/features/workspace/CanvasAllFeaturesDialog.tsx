@@ -636,8 +636,6 @@ export function CanvasAllFeaturesDialog({ canvasId, catalogExpanded, pinned, tra
                       <span>{card.label}</span>
                       {card.tags?.includes("hot") ? <span className="canvas-all-features__badge canvas-all-features__badge--hot" aria-label="热门">HOT</span> : null}
                       {card.badgeText ? <span className="canvas-all-features__badge canvas-all-features__badge--description">{resolveFeatureText(card.badgeText)}</span> : null}
-                      {card.tags?.includes("new") ? <span className="canvas-all-features__badge canvas-all-features__badge--new">New</span> : null}
-                      {card.tags?.includes("limitedFree") ? <span className="canvas-all-features__badge canvas-all-features__badge--new">限时免费</span> : null}
                     </span>
                     {group.withContext ? <small>{card.context}</small> : null}
                   </span>
@@ -654,6 +652,33 @@ export function CanvasAllFeaturesDialog({ canvasId, catalogExpanded, pinned, tra
   const pickerKind = selection ? canvasFeatureMediaType(selection.action) : "image";
   const pinLabel = pinned ? "取消固定侧栏" : "固定侧栏";
   const searchVisible = catalogExpanded || searchOpen;
+  const submenuNode = submenu ? (
+    <div id={menuId} ref={menuRef} role="menu" aria-label={submenu.label} className="canvas-all-features__choices"
+      data-prevent-global-shortcut=""
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.defaultPrevented) return;
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          dismissMenu();
+          return;
+        }
+        const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+        if (!items.length) return;
+        const index = items.indexOf(document.activeElement as HTMLButtonElement);
+        const next = event.key === "ArrowDown" ? (index + 1) % items.length
+          : event.key === "ArrowUp" ? (index - 1 + items.length) % items.length
+          : event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : null;
+        if (next != null) { event.preventDefault(); items[next]?.focus(); }
+      }}>
+      {featureLeaves(submenu).map(child => {
+        const reason = actionUnavailable(child.action) ?? child.unavailable ?? (!child.action ? "暂未接入" : undefined);
+        return <span key={child.key} data-tooltip={reason}>
+          <button type="button" role="menuitem" disabled={!!reason} aria-description={reason}
+            onClick={() => chooseFeature(child)}>{child.label}</button>
+        </span>;
+      })}
+    </div>
+  ) : null;
   const panel = (
       <section id={CANVAS_ALL_FEATURES_ID} ref={modal ? setDialogRef : panelRef} {...(modal ? containerProps : {})}
         className={`canvas-all-features canvas-all-features--${selection ? "picker" : catalogExpanded ? "expanded" : "drawer"}`}
@@ -783,33 +808,7 @@ export function CanvasAllFeaturesDialog({ canvasId, catalogExpanded, pinned, tra
                 {groups.map(renderSection)}
               </div>
             )}
-            {submenu ? (
-              <div id={menuId} ref={menuRef} role="menu" aria-label={submenu.label} className="canvas-all-features__choices"
-                data-prevent-global-shortcut=""
-                onKeyDown={event => {
-                  if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.defaultPrevented) return;
-                  if (event.key === "Escape") {
-                    event.stopPropagation();
-                    dismissMenu();
-                    return;
-                  }
-                  const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
-                  if (!items.length) return;
-                  const index = items.indexOf(document.activeElement as HTMLButtonElement);
-                  const next = event.key === "ArrowDown" ? (index + 1) % items.length
-                    : event.key === "ArrowUp" ? (index - 1 + items.length) % items.length
-                    : event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : null;
-                  if (next != null) { event.preventDefault(); items[next]?.focus(); }
-                }}>
-                {featureLeaves(submenu).map(child => {
-                  const reason = actionUnavailable(child.action) ?? child.unavailable ?? (!child.action ? "暂未接入" : undefined);
-                  return <span key={child.key} data-tooltip={reason}>
-                    <button type="button" role="menuitem" disabled={!!reason} aria-description={reason}
-                      onClick={() => chooseFeature(child)}>{child.label}</button>
-                  </span>;
-                })}
-              </div>
-            ) : null}
+            {modal ? submenuNode : null}
             {!catalogExpanded ? <div className="canvas-all-features__resize" role="separator" tabIndex={0}
               aria-label="调整侧栏宽度" aria-orientation="vertical" aria-valuemin={320} aria-valuemax={540} aria-valuenow={width}
               onPointerDown={startResize} onPointerMove={moveResize} onPointerUp={finishResize}
@@ -836,7 +835,7 @@ export function CanvasAllFeaturesDialog({ canvasId, catalogExpanded, pinned, tra
       }
     }}>{panel}</div>, document.body,
   );
-  return <>{panel}{dragPreview ? createPortal(<span ref={dragPreviewRef} className="canvas-all-features__glyph canvas-all-features__drag-preview"
+  return <>{panel}{submenuNode ? createPortal(submenuNode, document.body) : null}{dragPreview ? createPortal(<span ref={dragPreviewRef} className="canvas-all-features__glyph canvas-all-features__drag-preview"
     aria-hidden="true" style={{ left: dragPreview.x, top: dragPreview.y }}>
     <LibTVMediaIcon name={dragPreview.icon} size={18} fit={CANVAS_FEATURE_ICON_FIT[dragPreview.icon]} />
   </span>, document.body) : null}</>;

@@ -39,8 +39,17 @@
   backdrop-filter: none;
 }
 
-.workspace-shell:has(.tv-director--docked) .canvas-stage {
+.tv-director--docked-left {
+  left: 56px;
+  right: auto;
+}
+
+.workspace-shell:has(.tv-director--docked:not(.tv-director--docked-left)) .canvas-stage {
   margin-right: min(340px, 52vw);
+}
+
+.workspace-shell:has(.tv-director--docked-left) .canvas-stage {
+  margin-left: min(340px, 52vw);
 }
 
 .workspace-shell:has(.tv-director) .canvas-onboarding { z-index: calc(var(--z-modal, 400) - 2); }

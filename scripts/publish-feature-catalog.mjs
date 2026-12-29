@@ -56,6 +56,16 @@ const GroupSchema = v.object({
   children: v.pipe(v.array(LeafSchema), v.minLength(1), v.maxLength(50)),
 });
 
+const ToolbarActionSchema = v.object({
+  id: v.picklist(["node.download", "node.preview"]),
+  label: LocalizedTextSchema,
+  icon: v.pipe(v.string(), v.minLength(1), v.maxLength(100)),
+  keywords: v.optional(v.pipe(v.array(LocalizedTextSchema), v.maxLength(20))),
+  unavailable: v.optional(v.pipe(v.string(), v.maxLength(200))),
+  flag: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(100))),
+  flagInvert: v.optional(v.boolean()),
+});
+
 const ConfigSchema = v.object({
   schemaVersion: v.literal(1),
   revision: v.optional(v.pipe(v.string(), v.maxLength(100))),
@@ -73,6 +83,7 @@ const ConfigSchema = v.object({
       ),
       v.maxLength(20),
     ),
+    toolbarActions: v.optional(v.pipe(v.array(ToolbarActionSchema), v.maxLength(2))),
   }),
   flags: v.optional(
     v.record(
@@ -128,6 +139,10 @@ function validateCatalog(raw) {
         seenOps.add(leaf.operationId);
       }
     }
+  }
+  for (const action of parsed.output.catalog.toolbarActions ?? []) {
+    if (seenIds.has(action.id)) throw new Error(`重复的 toolbarAction.id: ${action.id}`);
+    seenIds.add(action.id);
   }
   return { config: parsed.output, sectionCount: parsed.output.catalog.sections.length, opCount: seenOps.size };
 }

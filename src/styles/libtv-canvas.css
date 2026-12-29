@@ -144,10 +144,17 @@
 @media (prefers-reduced-motion: reduce) {
   .canvas-main-rail__icon svg { transition: none; }
 }
-.canvas-main-rail[data-sidebar-pinned="true"] .canvas-main-rail__button:hover .canvas-main-rail__icon,
+.canvas-main-rail[data-sidebar-pinned="true"] .canvas-main-rail__button:not(:disabled):hover .canvas-main-rail__icon,
 .canvas-main-rail__button:focus-visible .canvas-main-rail__icon { background: var(--nt-bg-overlay, #ffffff0d); }
-.canvas-main-rail__button:not([data-hover-opens]):hover .canvas-main-rail__icon,
+.canvas-main-rail__button:not([data-hover-opens], [data-hover-highlight]):not(:disabled):hover .canvas-main-rail__icon,
 .canvas-main-rail__button[aria-pressed="true"] .canvas-main-rail__icon { background: var(--nt-bg-overlay, #ffffff0d); }
+.canvas-main-rail[data-sidebar-pinned="false"] .canvas-main-rail__button[data-hover-highlight]:not(:disabled):hover .canvas-main-rail__icon {
+  background: color-mix(in srgb, var(--nt-text-brand, #04caf6) 8%, transparent);
+  color: var(--nt-text-brand, #04caf6);
+}
+.canvas-main-rail:has(.canvas-main-rail__button[data-hover-highlight]:not(:disabled):hover) .canvas-main-rail__button:not(:hover, [aria-pressed="true"]) .canvas-main-rail__icon {
+  background: transparent;
+}
 .canvas-main-rail__button[aria-controls="canvas-creation-square"][aria-pressed="true"] .canvas-main-rail__icon {
   background: color-mix(in srgb, var(--nt-text-brand, #04caf6) 8%, transparent);
   color: var(--nt-text-brand, #04caf6);
@@ -156,10 +163,70 @@
   background: color-mix(in srgb, var(--nt-text-brand, #04caf6) 8%, transparent);
   color: var(--nt-text-brand, #04caf6);
 }
-.canvas-main-rail__button:not([data-sidebar-hover-protected]):is(:hover, :focus-visible, [aria-pressed="true"]) svg { transform: none; }
+.canvas-main-rail__button:not(:disabled, [data-sidebar-hover-protected]):hover svg,
+.canvas-main-rail__button:is(:focus-visible, [aria-pressed="true"]) svg { transform: none; }
 .canvas-main-rail__label { font-size: 10px; line-height: 1.4; color: var(--nt-text-default, #fff); opacity: .75; white-space: nowrap; }
-.canvas-main-rail__button:not([data-sidebar-hover-protected]):hover .canvas-main-rail__label,
+.canvas-main-rail__button:not(:disabled, [data-sidebar-hover-protected]):hover .canvas-main-rail__label,
 .canvas-main-rail__button:is(:focus-visible, [aria-pressed="true"]) .canvas-main-rail__label { opacity: 1; }
+
+.canvas-three-box-intro {
+  position: fixed;
+  z-index: calc(var(--z-sticky) + 2);
+  width: 280px;
+  padding: 0;
+  border: 1px solid var(--nt-border-neutral-l1, #ffffff14);
+  border-radius: 12px;
+  background: var(--nt-bg-float, #242424);
+  color: var(--nt-text-default, #fff);
+  box-shadow: 0 16px 24px -8px #0000000f, 0 4px 8px -4px #0000000a, 0 1px 1px #00000005;
+  font-family: var(--canvas-panel-font);
+}
+.canvas-three-box-intro__arrow {
+  position: absolute;
+  top: var(--intro-arrow-top, 50%);
+  left: -5px;
+  width: 8px;
+  height: 8px;
+  border-bottom: 1px solid var(--nt-border-neutral-l1, #ffffff14);
+  border-left: 1px solid var(--nt-border-neutral-l1, #ffffff14);
+  background: var(--nt-bg-float, #242424);
+  transform: translateY(-50%) rotate(45deg);
+  pointer-events: none;
+}
+.canvas-three-box-intro__inner {
+  position: relative;
+  width: 100%;
+  padding: 2px;
+  text-align: left;
+}
+.canvas-three-box-intro__video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 10px 10px 0 0;
+  background: var(--nt-bg-overlay, #ffffff0d);
+  object-fit: cover;
+}
+.canvas-three-box-intro__body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 16px;
+}
+.canvas-three-box-intro__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--nt-text-default, #fff);
+}
+.canvas-three-box-intro__desc {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  color: var(--nt-text-secondary, #fff9);
+}
 
 .canvas-home {
   position: absolute;
@@ -292,15 +359,84 @@
   line-height: 22px;
 }
 .canvas-agent-entry__prompt-item {
+  position: absolute;
+  inset: 0;
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  animation: canvas-agent-prompt-enter 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.canvas-agent-entry__prompt-item.is-entering {
+  animation: canvas-agent-prompt-enter 320ms ease-in-out both;
+}
+.canvas-agent-entry__prompt-item.is-exiting {
+  animation: canvas-agent-prompt-exit 320ms ease-in-out both;
+  pointer-events: none;
 }
 @keyframes canvas-agent-prompt-enter {
-  from { opacity: 0; transform: translateY(10px); }
+  from { opacity: 0; transform: translateY(100%); }
   to { opacity: 1; transform: translateY(0); }
+}
+@keyframes canvas-agent-prompt-exit {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(-100%); }
+}
+@keyframes canvas-agent-return {
+  from { opacity: 0; transform: scale(0.98); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes canvas-agent-pill-orbit {
+  to { transform: rotate(360deg); }
+}
+.canvas-agent-entry[data-agent-returning] {
+  animation: canvas-agent-return 160ms ease-out both;
+}
+.canvas-agent-entry.is-working {
+  isolation: isolate;
+}
+.canvas-agent-entry.is-working::before {
+  display: block;
+  inset: -1px;
+  padding: 1.5px;
+  border: 0;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    transparent 195deg,
+    rgb(34 211 238 / 16%) 235deg,
+    rgb(34 211 238 / 45%) 285deg,
+    rgb(255 255 255 / 78%) 315deg,
+    rgb(34 211 238 / 38%) 340deg,
+    transparent 360deg
+  );
+  filter: blur(0.8px);
+  opacity: 0.72;
+  animation: canvas-agent-pill-orbit 0.9s linear infinite;
+  -webkit-mask-image: linear-gradient(#fff 0 0), linear-gradient(#fff 0 0);
+  mask-image: linear-gradient(#fff 0 0), linear-gradient(#fff 0 0);
+  -webkit-mask-clip: content-box, border-box;
+  mask-clip: content-box, border-box;
+  -webkit-mask-origin: content-box, border-box;
+  mask-origin: content-box, border-box;
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+.canvas-agent-corner {
+  position: absolute;
+  z-index: 10;
+  right: 20px;
+  bottom: 20px;
+  pointer-events: none;
+}
+.canvas-agent-corner > .canvas-agent-entry.is-compact {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  pointer-events: auto;
+}
+.canvas-agent-corner[data-clip-overlap="true"] {
+  bottom: 84px;
+  transition: bottom 180ms ease-out;
 }
 .canvas-agent-entry__arrow {
   display: grid;

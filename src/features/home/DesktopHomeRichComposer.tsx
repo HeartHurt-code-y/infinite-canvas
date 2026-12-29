@@ -75,7 +75,9 @@ import {
   SlashMoreDotsIcon,
   SlashSkillRowIcon,
 } from "./DesktopHomePluginIcons";
-import { DESKTOP_HOME_PRESETS, type DesktopHomePreset, type DesktopHomePresetIconKind } from "./homePresets";
+import { ensureUploadConsent } from "../../lib/uploadConsent";
+import { isChatDocumentFileName, stageChatDocument } from "./desktopLocalBridge";
+import { type DesktopHomePreset, type DesktopHomePresetIconKind, useDesktopHomePresets } from "./homePresets";
 
 const HOME_COMPOSER_PLACEHOLDER = "说出你的创意，或者从下方按钮开始创作";
 const HOME_INLINE_TAG_NAME = "homeInlineTag";
@@ -224,6 +226,8 @@ function pluginSvgMarkup(brandIcon?: DesktopPluginBrandIcon, monogram = "PL", ti
       return `<svg viewBox="0 0 18 18" width="16" height="16" fill="none"><rect width="18" height="18" rx="4" fill="#fff"/><circle cx="9" cy="6.6" r="2.4" fill="#06A7FF"/><circle cx="6" cy="11" r="2.2" fill="#06A7FF"/><circle cx="12" cy="11" r="2.2" fill="#FF436A"/></svg>`;
     case "PluginGithub":
       return `<svg viewBox="0 0 18 18" width="16" height="16" fill="none"><rect width="18" height="18" rx="9" fill="#0B0F15"/><path fill="#fff" fill-rule="evenodd" d="M9 3.2a5.8 5.8 0 0 0-1.83 11.3c.29.05.4-.13.4-.28v-1c-1.62.35-1.96-.78-1.96-.78-.26-.67-.65-.85-.65-.85-.53-.36.04-.35.04-.35.58.04.89.6.89.6.52.89 1.36.63 1.7.48.05-.37.2-.63.36-.78-1.29-.15-2.65-.65-2.65-2.88 0-.64.23-1.16.6-1.57-.06-.15-.26-.74.06-1.54 0 0 .49-.16 1.6.6a5.5 5.5 0 0 1 2.9 0c1.11-.76 1.6-.6 1.6-.6.32.8.12 1.4.06 1.54.37.41.6.93.6 1.57 0 2.24-1.36 2.73-2.66 2.88.21.18.4.54.4 1.08v1.6c0 .15.1.33.4.28A5.8 5.8 0 0 0 9 3.2"/></svg>`;
+    case "PluginNotion":
+      return `<svg viewBox="0 0 18 18" width="16" height="16" fill="none"><rect x="1.5" y="1.5" width="15" height="15" rx="3.2" fill="#fff" stroke="#000" stroke-width="1.1"/><path fill="#000" d="M6 5.2h1.45l3.6 5.5V5.2H12v7.6h-1.4L7 7.3v5.5H6z"/></svg>`;
     case "PluginOpencli":
       return `<svg viewBox="0 0 18 18" width="16" height="16" fill="none"><rect width="17" height="17" x="0.5" y="0.5" rx="3.5" fill="#181818" stroke="rgba(255,255,255,0.2)"/><path stroke="#fff" stroke-linecap="round" stroke-width="1.3" d="m7.9 13 2.2-8M12 7l1.5 2-1.5 2M6 7 4.5 9 6 11"/></svg>`;
     case "PluginBrowser":
@@ -1003,6 +1007,17 @@ export const DesktopHomeRichComposer = forwardRef<DesktopHomeRichComposerHandle,
       }
     }, [disabled, insertAttachments, submitting]);
 
+    const submitPayload = useCallback(
+      async (payload: HomeComposerSubmitPayload) => {
+        await onSubmit(payload);
+        editorRef.current?.commands.clearContent(true);
+        setHasContent(false);
+        setActivePresetId(undefined);
+        setSlashState(null);
+      },
+      [onSubmit],
+    );
+
     const handleSubmitInternal = useCallback(async () => {
       const editor = editorRef.current;
       if (!editor || disabled || submitting) return;
@@ -1027,12 +1042,18 @@ export const DesktopHomeRichComposer = forwardRef<DesktopHomeRichComposerHandle,
         ...(activePresetId ? { presetId: activePresetId } : {}),
       };
 
-      await onSubmit(payload);
-      editor.commands.clearContent(true);
-      setHasContent(false);
-      setActivePresetId(undefined);
-      setSlashState(null);
-    }, [activePresetId, disabled, onSubmit, submitting]);
+      if (isDesktopRuntime() && payload.localFilePaths.length > 0) {
+        const files = snapshot.attachments
+          .filter((item) => typeof item.localPath === "string" && item.localPath.length > 0)
+          .map((item) => ({
+            displayName: item.label,
+            ...(typeof item.localPath === "string" && item.localPath.length > 0 ? { localPath: item.localPath } : {}),
+          }));
+        const allowed = await ensureUploadConsent({ files });
+        if (!allowed) return;
+      }
+      await submitPayload(payload);
+    }, [activePresetId, disabled, submitPayload, submitting]);
 
     const slashItems = useMemo<readonly SlashRowItem[]>(() => {
       if (!slashState) return [];
@@ -1216,10 +1237,12 @@ export const DesktopHomeRichComposer = forwardRef<DesktopHomeRichComposerHandle,
                   : file.type === "image/webp"
                     ? "webp"
                     : "bin";
-            const savedPath = await invokeDesktop("desktop_agent_save_pasted_file", v.string(), {
-              fileName: file.name || `pasted-${Date.now()}.${ext}`,
-              bytes: Array.from(bytes),
-            });
+            const savedPath = isChatDocumentFileName(file.name)
+              ? (await stageChatDocument(file)).path
+              : await invokeDesktop("desktop_agent_save_pasted_file", v.string(), {
+                  fileName: file.name || `pasted-${Date.now()}.${ext}`,
+                  bytes: Array.from(bytes),
+                });
             const { kind, mimeType } = inferExtensionKind(savedPath);
             resolved.push({
               id: `file:${savedPath}`,
@@ -1400,6 +1423,8 @@ export const DesktopHomeRichComposer = forwardRef<DesktopHomeRichComposerHandle,
       slashState !== null || addMenuOpen || skillModalOpen,
     );
 
+    const homePresets = useDesktopHomePresets();
+
     const handleApplyPreset = (preset: DesktopHomePreset) => {
       const editor = editorRef.current;
       if (!editor || disabled || submitting) return;
@@ -1578,7 +1603,7 @@ export const DesktopHomeRichComposer = forwardRef<DesktopHomeRichComposerHandle,
         </div>
 
         <div className="desktop-home__presets" data-desktop-home-preset-chips="">
-          {DESKTOP_HOME_PRESETS.map((preset) => (
+          {homePresets.map((preset) => (
             <button
               key={preset.id}
               type="button"

@@ -15,11 +15,10 @@ import {
   COMPUTER_USE_SELECTOR,
   writeDesktopPluginPreference,
 } from "../home/DesktopHomePluginCatalog";
+import { clearProjectUploadConsents, getUploadConsent, setUploadConsent } from "../../lib/uploadConsent";
 import { DesktopPluginIcon } from "../home/DesktopHomePluginIcons";
-import { openExternalTarget } from "../workspace/desktopAgentEngine";
+import { installChromeExtension, type ChromeExtensionInstallResult } from "../workspace/chromeBridge";
 import "./ComputerUseSettingsPanel.css";
-
-const CHROME_STORE_URL = "https://chromewebstore.google.com/";
 
 function BrowserWindowIcon() {
   return (
@@ -98,6 +97,22 @@ function ChromeLogoSvg({ size = 31 }: { size?: number }) {
   );
 }
 
+function UploadConsentIcon() {
+  return (
+    <span className="cu-icon-box" aria-hidden="true">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+        <path
+          d="M12 16V5m0 0L7.5 9.5M12 5l4.5 4.5M5 15v2.25A1.75 1.75 0 0 0 6.75 19h10.5A1.75 1.75 0 0 0 19 17.25V15"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </span>
+  );
+}
+
 function GlobeEmptyIcon() {
   return (
     <svg className="cu-browser-sites-empty-icon" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
@@ -156,8 +171,12 @@ export function ComputerUseSettingsPanel({
   const [rawError, setRawError] = useState<ErrorAlertNotice | null>(null);
   const [uncontrolledBrowserView, setUncontrolledBrowserView] = useState(false);
   const [chromeConnectOpen, setChromeConnectOpen] = useState(false);
+  const [chromeInstalling, setChromeInstalling] = useState(false);
+  const [chromeInstallResult, setChromeInstallResult] = useState<ChromeExtensionInstallResult | null>(null);
   const [confirmRemoveApp, setConfirmRemoveApp] = useState<AuthorizedComputerApp | null>(null);
   const [confirmRemoveSite, setConfirmRemoveSite] = useState<string | null>(null);
+  const [uploadAllowed, setUploadAllowed] = useState<boolean | null>(null);
+  const [projectCount, setProjectCount] = useState(0);
 
   const browserView = controlledBrowserView ?? uncontrolledBrowserView;
   const setBrowserView = useCallback(
@@ -204,6 +223,23 @@ export function ComputerUseSettingsPanel({
       })
       .finally(() => {
         if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [desktop, reportError]);
+
+  useEffect(() => {
+    if (!desktop) return;
+    let active = true;
+    getUploadConsent()
+      .then((status) => {
+        if (!active) return;
+        setUploadAllowed(status.allowed);
+        setProjectCount(status.projectCount);
+      })
+      .catch((error: unknown) => {
+        if (active) reportError(error, "读取本地上传授权失败");
       });
     return () => {
       active = false;
@@ -262,6 +298,50 @@ export function ComputerUseSettingsPanel({
       "撤销没有发出，请重试",
     );
     if (ok) setConfirmRemoveSite(null);
+  };
+
+  const toggleUploadConsent = async () => {
+    if (!desktop || busyKey !== null || uploadAllowed === null) return;
+    setRawError(null);
+    setBusyKey("uploadConsent");
+    try {
+      const saved = await setUploadConsent("global", !uploadAllowed);
+      setUploadAllowed(saved.allowed);
+      setProjectCount(saved.projectCount);
+    } catch (error: unknown) {
+      reportError(error, "更新本地上传授权失败，请重试");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const clearProjectConsents = async () => {
+    if (!desktop || busyKey !== null) return;
+    setRawError(null);
+    setBusyKey("uploadConsentProjects");
+    try {
+      const saved = await clearProjectUploadConsents();
+      setUploadAllowed(saved.allowed);
+      setProjectCount(saved.projectCount);
+    } catch (error: unknown) {
+      reportError(error, "清除项目上传授权失败，请重试");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleInstallChromeBridge = async () => {
+    if (!desktop || chromeInstalling) return;
+    setRawError(null);
+    setChromeInstalling(true);
+    try {
+      const result = await installChromeExtension();
+      setChromeInstallResult(result);
+    } catch (error: unknown) {
+      reportError(error, "安装 Chrome 本地桥接失败，请重试");
+    } finally {
+      setChromeInstalling(false);
+    }
   };
 
   const controlsDisabled = !desktop || loading || busyKey !== null;
@@ -451,25 +531,20 @@ export function ComputerUseSettingsPanel({
                     <div className="cu-chrome-connect-step">
                       <span className="cu-chrome-connect-mark">1</span>
                       <span className="cu-chrome-connect-step-text">
-                        <span className="cu-chrome-connect-step-title">添加无限画布扩展</span>
+                        <span className="cu-chrome-connect-step-title">安装本地桥接扩展</span>
                         <span className="cu-chrome-connect-step-description">
-                          在应用商店点击「添加至 Chrome」
+                          写入扩展文件并注册 Native Messaging 宿主
                         </span>
                       </span>
                       <button
                         type="button"
                         className="cu-chrome-store cu-chrome-store-primary"
+                        disabled={!desktop || chromeInstalling}
                         onClick={() => {
-                          if (desktop) {
-                            void openExternalTarget(CHROME_STORE_URL).catch((error: unknown) => {
-                              reportError(error, "无法打开 Google Chrome 应用商店");
-                            });
-                          } else {
-                            window.open(CHROME_STORE_URL, "_blank", "noopener,noreferrer");
-                          }
+                          void handleInstallChromeBridge();
                         }}
                       >
-                        打开商店
+                        {chromeInstalling ? "安装中…" : "安装本地桥接"}
                         <ExternalLinkIcon />
                       </button>
                     </div>
@@ -477,12 +552,29 @@ export function ComputerUseSettingsPanel({
                     <div className="cu-chrome-connect-step cu-chrome-connect-step-dimmed">
                       <span className="cu-chrome-connect-mark">2</span>
                       <span className="cu-chrome-connect-step-text">
-                        <span className="cu-chrome-connect-step-title">自动连接</span>
+                        <span className="cu-chrome-connect-step-title">加载已解压的扩展</span>
                         <span className="cu-chrome-connect-step-description">
-                          扩展添加后会自动连上，无需其他操作
+                          打开 chrome://extensions 开启开发者模式，加载上方扩展目录
                         </span>
                       </span>
                     </div>
+                    {chromeInstallResult ? (
+                      <div className="cu-chrome-connect-step cu-chrome-connect-step-dimmed">
+                        <span className="cu-chrome-connect-mark">✓</span>
+                        <span
+                          className="cu-chrome-connect-step-text"
+                          style={{ whiteSpace: "pre-wrap", wordBreak: "break-all" }}
+                        >
+                          <span className="cu-chrome-connect-step-title">扩展目录</span>
+                          <span className="cu-chrome-connect-step-description">
+                            {chromeInstallResult.extensionPath}
+                          </span>
+                          <span className="cu-chrome-connect-step-description">
+                            {chromeInstallResult.instructions}
+                          </span>
+                        </span>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               </div>
@@ -614,6 +706,40 @@ export function ComputerUseSettingsPanel({
                       { computerBrowserEnabled: !settings.browserEnabled },
                       "浏览器开关没有保存，请重试",
                     );
+                  }}
+                />
+              </span>
+            </div>
+
+            <div className="cu-row">
+              <UploadConsentIcon />
+              <span className="cu-text">
+                <span className="cu-name">自动允许上传本地文件</span>
+                <span className="cu-description">关闭后，发送含本地文件的创作前会先询问你</span>
+              </span>
+              <span className="cu-row-actions">
+                {projectCount > 0 ? (
+                  <button
+                    type="button"
+                    className="cu-manage-btn"
+                    disabled={controlsDisabled}
+                    onClick={() => {
+                      void clearProjectConsents();
+                    }}
+                  >
+                    清除项目授权 ({projectCount})
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  role="switch"
+                  className="settings-preview-switch"
+                  aria-label="自动允许上传本地文件"
+                  aria-checked={uploadAllowed === true}
+                  data-checked={uploadAllowed === true}
+                  disabled={controlsDisabled || uploadAllowed === null}
+                  onClick={() => {
+                    void toggleUploadConsent();
                   }}
                 />
               </span>

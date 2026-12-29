@@ -48,6 +48,7 @@ export interface VideoClipTimelineProps {
   readonly nodeError?: unknown;
   readonly timelineAddon?: TimelineAddon | undefined;
   readonly startWithSubtitle?: boolean | undefined;
+  readonly autoRecognizeSubtitles?: boolean | undefined;
   readonly subtitleRecognizer?: SubtitleRecognizer | undefined;
   readonly dock?: {
     readonly height: number;
@@ -105,7 +106,7 @@ const CLIP_EDITOR_SIDE_TABS = [
 ] as const;
 type ClipEditorSideTab = (typeof CLIP_EDITOR_SIDE_TABS)[number]["key"];
 
-export function VideoClipTimeline({ name, inputs, saved, savedSettings, params, jobs, autoStart, onSave, onRender, onCancelJob, onResumeJob, onClose, locateMix, readError, onRefresh, onImportParams, onCanvasExport, onUseCompleted, models, modelOptions, onModelChange, onRunAgent, nodeError, timelineAddon, startWithSubtitle, subtitleRecognizer, dock }: VideoClipTimelineProps) {
+export function VideoClipTimeline({ name, inputs, saved, savedSettings, params, jobs, autoStart, onSave, onRender, onCancelJob, onResumeJob, onClose, locateMix, readError, onRefresh, onImportParams, onCanvasExport, onUseCompleted, models, modelOptions, onModelChange, onRunAgent, nodeError, timelineAddon, startWithSubtitle, autoRecognizeSubtitles, subtitleRecognizer, dock }: VideoClipTimelineProps) {
   const docked = dock !== undefined;
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -168,6 +169,7 @@ export function VideoClipTimeline({ name, inputs, saved, savedSettings, params, 
   }, []);
   const autoStartedRef = useRef(false);
   const initialSubtitleAdded = useRef(false);
+  const initialSubtitleRecognized = useRef(false);
   const newestRef = useRef(jobs[0]?.id);
   const initialRef = useRef({
     inputs,
@@ -329,6 +331,12 @@ export function VideoClipTimeline({ name, inputs, saved, savedSettings, params, 
     initialSubtitleAdded.current = true;
     addOverlay("subtitle");
   }, [addOverlay, blocked, clips.length, settings.overlays.length, startWithSubtitle, total]);
+
+  useEffect(() => {
+    if (!autoRecognizeSubtitles || initialSubtitleRecognized.current || blocked || total <= 0 || !clips.length || settings.overlays.length >= 200) return;
+    initialSubtitleRecognized.current = true;
+    void recognizeSubtitles();
+  }, [autoRecognizeSubtitles, blocked, clips.length, settings.overlays.length, total]);
 
   async function recognizeSubtitles() {
     if (blocked || recognitionRun.current || !clips.length) return;

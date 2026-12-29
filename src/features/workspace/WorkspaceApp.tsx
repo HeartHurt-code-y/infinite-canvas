@@ -608,6 +608,7 @@ import {
 const CANVAS_FLOW_NODE_TYPES = { canvas: CanvasFlowNodeView };
 const EMPTY_CANVAS_FLOW_NODES: CanvasFlowNode[] = [];
 const CanvasToolboxDialog = lazy(() => import("./CanvasToolboxDialog").then(module => ({ default: module.CanvasToolboxDialog })));
+const CanvasVideoDubbingDialog = lazy(() => import("./CanvasVideoDubbingDialog").then(module => ({ default: module.CanvasVideoDubbingDialog })));
 const CanvasFeatureMediaEditor = lazy(() => import("./CanvasFeatureMediaEditor").then(module => ({ default: module.CanvasFeatureMediaEditor })));
 const VideoClipTimeline = lazy(() => import("./VideoClipTimeline").then(module => ({ default: module.VideoClipTimeline })));
 const VideoLocalEditDialog = lazy(() =>
@@ -2444,6 +2445,7 @@ export function WorkspaceApp({
     readonly targetKey: string | null; readonly open: boolean; readonly startAt?: SquareCharacterEditor;
   } | null>(null);
   const [directorOpen, setDirectorOpen] = useState(false);
+  const [directorWorking, setDirectorWorking] = useState(false);
   const [libraryDirectorRequest, setLibraryDirectorRequest] = useState<{
     readonly id: string;
     readonly references: readonly PromptReferenceInput[];
@@ -2478,9 +2480,15 @@ export function WorkspaceApp({
   const closeFeatureMedia = useCallback(() => setFeatureMedia(null), []);
   const [atlasTool, setAtlasTool] = useState<CanvasAtlasToolSession | null>(null);
   const [videoReverseSetup, setVideoReverseSetup] = useState<VideoPromptReverseSetup | null>(null);
+  const [videoDubbing, setVideoDubbing] = useState<{
+    readonly key: string;
+    readonly fromKey: string;
+    readonly sourceName: string;
+    readonly target: MediaReferenceTarget;
+  } | null>(null);
   const reverseSubmissions = useRef(new Set<string>());
   const featureModalOpen = (featuresOpen && featuresExpanded) || toolboxOpen || groupPresets !== null || layerComposition !== null ||
-    characterStudio?.open === true ||
+    characterStudio?.open === true || videoDubbing != null ||
     libraryDialog != null || featureMedia != null || atlasTool != null || videoReverseSetup != null || sharedAssetPickerOpen || sharedAssetDraft != null;
   const [featureRequest, setFeatureRequest] = useState<CanvasInlineFeatureRequest | null>(null);
   /** 资产管理抽屉（原站 liblib 的左侧可调宽抽屉）。 */
@@ -2813,7 +2821,7 @@ export function WorkspaceApp({
   );
   const clipSubmissionsRef = useRef(new Set<string>());
   const clipRemoteBusyRef = useRef(new Set<string>());
-  const [clipTimeline, setClipTimeline] = useState<{ key: string; autoStart: boolean; docked?: boolean } | null>(null);
+  const [clipTimeline, setClipTimeline] = useState<{ key: string; autoStart: boolean; docked?: boolean; autoRecognizeSubtitles?: boolean } | null>(null);
   const [clipDockHeight, setClipDockHeight] = useState(232);
   const clipRenderJobs = useQuery({
     queryKey: ["clip-renders", canvasId], queryFn: () => clipRenderClient.list(canvasId), enabled: isDesktopRuntime(),
@@ -12715,6 +12723,33 @@ export function WorkspaceApp({
       void avSeparation.start(key, action.mode);
       return true;
     }
+    if (action.kind === "video-smart-subtitle") {
+      closeNodeEditor();
+      setVideoMatting(null);
+      setVideoSubtitleErase(null);
+      setVideoFrameCrop(null);
+      const fromKey = source.output?.key ?? key;
+      const position = featureNodePlacement(entry, "video");
+      const clipEntry = createQuickAddEntry("video_clip", position.x, position.y);
+      if (insertSubgraph([clipEntry], [{ id: `${fromKey}->${clipEntry.data.key}`, fromKey, toKey: clipEntry.data.key }], { selectNodeKey: clipEntry.data.key }) !== "applied") {
+        toast.error("未能创建智能字幕剪辑节点，请重试。");
+        return false;
+      }
+      setNodeMarquee(false);
+      setMarqueeNodeKeys(new Set());
+      selectEdge(null);
+      scheduleCanvasSaveRef.current();
+      setClipTimeline({ key: clipEntry.data.key, autoStart: false, autoRecognizeSubtitles: true });
+      return true;
+    }
+    if (action.kind === "video-dubbing") {
+      closeNodeEditor();
+      setVideoMatting(null);
+      setVideoSubtitleErase(null);
+      setVideoFrameCrop(null);
+      setVideoDubbing({ key, fromKey: source.output?.key ?? key, sourceName: source.label, target: source.target });
+      return true;
+    }
     if (action.kind === "video-continuation") {
       if (videoContinuation?.key === key) return true;
       const eligible = continuationModelCatalog(providerCatalog).flatMap(provider => provider.models.map(model => ({ provider, model })));
@@ -16535,6 +16570,17 @@ export function WorkspaceApp({
     }
     setRailPanel(current => tool === "square" && current !== "square" ? "square" : null);
     switch (tool) {
+      case "studio3d":
+        setShortcutsAnchor(null);
+        setHelpMenu(null);
+        openFeatureUtility("studio3d");
+        break;
+      case "clip":
+        if (clipTimeline?.docked) break;
+        setShortcutsAnchor(null);
+        setHelpMenu(null);
+        openFeatureUtility("clipEditor");
+        break;
       case "settings":
         // 对齐 LibTV canvas.v2.settings：画布侧栏设置按钮直接打开「画布设置」。
         settingsTriggerRef.current = trigger;
@@ -16879,12 +16925,36 @@ export function WorkspaceApp({
       case "toolbox":
         setToolboxOpen(true);
         return true;
+      case "studio3d":
+        if (!canvasNavigation) return false;
+        canvasNavigation.onOpenThreeBox();
+        return true;
       case "director":
       case "clipEditor": {
         if (point && !canvasViewportRef.current?.contains(document.elementFromPoint(point.x, point.y))) return false;
         const position = point ? dropClientPointToBoard(point.x, point.y) : viewportCenterBoardCoordinates();
         if (!position) return false;
-        const key = createHomeNode(utility === "director" ? "director" : "video_clip", position);
+        const autoConnectSource = utility === "clipEditor" && !point && singleSelectedNode
+          && (singleSelectedNode.type === "output" || singleSelectedNode.type === "asset"
+            || singleSelectedNode.type === "screenplay"
+            || (singleSelectedNode.type === "gen" && (singleSelectedNode.data.kind === "image"
+              || singleSelectedNode.data.kind === "video" || singleSelectedNode.data.kind === "audio"
+              || singleSelectedNode.data.kind === "prompt")))
+          ? singleSelectedNode.data.key : null;
+        let key: string | null | undefined;
+        if (autoConnectSource) {
+          const clipEntry = createQuickAddEntry("video_clip", position.x, position.y);
+          if (insertSubgraph([clipEntry], [{ id: `${autoConnectSource}->${clipEntry.data.key}`, fromKey: autoConnectSource, toKey: clipEntry.data.key }], { selectNodeKey: clipEntry.data.key }) !== "applied") {
+            return false;
+          }
+          setNodeMarquee(false);
+          setMarqueeNodeKeys(new Set());
+          selectEdge(null);
+          scheduleCanvasSaveRef.current();
+          key = clipEntry.data.key;
+        } else {
+          key = createHomeNode(utility === "director" ? "director" : "video_clip", position);
+        }
         if (!key) return false;
         if (point) canvasViewportRef.current?.focus({ preventScroll: true });
         else locateQuickAddNode(key);
@@ -16905,8 +16975,10 @@ export function WorkspaceApp({
         if (!node.media.length || kind === "text") return;
         const materials = await Promise.all(node.media.map(url => {
           const address = new URL(url);
-          if (address.protocol !== "https:" || address.hostname !== "libtv-res.liblib.art") {
-            throw new Error("工具箱素材不是 LibTV 的媒体地址。");
+          const allowedSuffixes = ["liblib.art", "liblib.cloud", "liblibai.cloud", "liblib.tv", "shakker.ai"];
+          if (address.protocol !== "https:" || address.port || address.username || address.password
+            || !allowedSuffixes.some(suffix => address.hostname === suffix || address.hostname.endsWith("." + suffix))) {
+            throw new Error("工具箱素材不是受支持的 LibTV 媒体地址。");
           }
           let imported = media.get(url);
           if (!imported) {
@@ -18269,6 +18341,7 @@ export function WorkspaceApp({
         params={resolveVideoClipParams(clipTimelineNode.config)}
         jobs={(clipRenderJobs.data ?? []).filter(job => job.sourceNodeId === clipTimelineNode.key)}
         autoStart={clipTimeline.autoStart}
+        autoRecognizeSubtitles={clipTimeline.autoRecognizeSubtitles}
         models={clipModelsFor(clipTimelineNode.config)}
         subtitleRecognizer={selectClipSpeechRecognizer(providerCatalog, clipModelsFor(clipTimelineNode.config).text, canvasId, clipTimelineNode.key)}
         modelOptions={{ text: clipModelOptions("text_generation"), video: clipModelOptions("video_generation"), speech: clipModelOptions("speech_generation") }}
@@ -18440,6 +18513,7 @@ export function WorkspaceApp({
         {!storyboardEnabled ? <>
           <CanvasMainRail
             disabled={pickingCanvas}
+            clipDisabled={Boolean(clipTimeline?.docked)}
             pinned={!storyboardEnabled && ((featuresOpen && featuresPinned) || (railPanel === "nodes" && addNodePinned))}
             onChoose={chooseMainTool}
             onHover={previewMainTool}
@@ -19049,6 +19123,7 @@ export function WorkspaceApp({
             {!pickingCanvas ? <CanvasEmptyHome
               hasNodes={hasCanvasNodes}
               directorOpen={directorOpen}
+              directorWorking={directorWorking}
               onCreate={createHomeNode}
               onAgent={() => setDirectorOpen(true)}
               onConnectLocalFolder={handleConnectLocalFolder}
@@ -19098,7 +19173,7 @@ export function WorkspaceApp({
         <div id="canvas-storyboard-workspace" tabIndex={storyboardEnabled ? -1 : undefined} className={"canvas-storyboard-layout" +
           (storyboardEnabled ? " is-active" : "") + (storyboardLayout.chatSide === "right" ? " is-chat-right" : "")}>
           <CanvasTvDirector key={canvasId} canvasId={canvasId} open={active && (storyboardEnabled || directorOpen)}
-            onClose={() => setDirectorOpen(false)} models={directorTextOptions} modelsReady={providerCatalogLoaded} mediaModels={directorMediaOptions}
+            onClose={() => setDirectorOpen(false)} onWorkingChange={setDirectorWorking} models={directorTextOptions} modelsReady={providerCatalogLoaded} mediaModels={directorMediaOptions}
             onDirectorGuideStart={() => {
               setGuideOpen(false);
               setManuscriptGuide(null);
@@ -19254,6 +19329,47 @@ export function WorkspaceApp({
         onConfirm={confirmVideoPromptReverse}
         onClose={() => setVideoReverseSetup(null)}
         onSettings={() => { setVideoReverseSetup(null); setSettingsOpen(true); }} /> : null}
+      {active && videoDubbing ? <Suspense fallback={<div role="status" className="sr-only">正在打开多语种翻配…</div>}>
+        <CanvasVideoDubbingDialog
+          canvasId={canvasId}
+          sourceNodeKey={videoDubbing.key}
+          sourceName={videoDubbing.sourceName}
+          sourceTarget={videoDubbing.target}
+          catalog={providerCatalog}
+          preferredTextModel={nodeModelSelections.prompt}
+          onOpenSettings={() => { setVideoDubbing(null); setSettingsOpen(true); }}
+          onClose={() => setVideoDubbing(null)}
+          onCompleteLanguage={async result => {
+            const state = canvasStore.getState();
+            const sourceEntry = state.nodesById[videoDubbing.fromKey] ?? state.nodesById[videoDubbing.key];
+            if (!sourceEntry) return;
+            const bounds = liveCanvasNodeRect(sourceEntry);
+            const occupied = Object.values(state.nodesById).map(liveCanvasNodeRect);
+            const key = `dub-${crypto.randomUUID()}`;
+            const data: OutputNodeData = {
+              key,
+              resultKey: null,
+              taskId: key,
+              sourceNodeId: videoDubbing.fromKey,
+              origin: "video_dubbing",
+              standalone: false,
+              mediaType: "video",
+              name: `${videoDubbing.sourceName}-${result.languageLabel}翻配`,
+              finalPath: result.path,
+              previewSrc: null,
+              x: bounds.x + bounds.width + 120,
+              y: bounds.y,
+              ...(result.aspectRatio !== undefined ? { aspectRatio: result.aspectRatio } : {}),
+            };
+            const size = outputNodeDimensions(data);
+            const position = nearestAvailableNodePosition({ x: data.x, y: data.y, ...size }, occupied);
+            const nodeEntry: CanvasNodeEntry = { type: "output", data: { ...data, ...position } };
+            insertSubgraph([nodeEntry], [{ id: `${videoDubbing.fromKey}->${key}`, fromKey: videoDubbing.fromKey, toKey: key }], { selectNodeKey: key });
+            scheduleCanvasSaveRef.current();
+            await flushCanvasDocument();
+          }}
+        />
+      </Suspense> : null}
       {active && toolboxOpen ? <Suspense fallback={<div role="status" className="sr-only">正在打开工具箱…</div>}>
         <CanvasToolboxDialog onClose={() => setToolboxOpen(false)} onChoose={insertToolboxPreset}
           onOpenGroupPresets={() => { setToolboxOpen(false); setGroupPresets({ capture: null }); }} />

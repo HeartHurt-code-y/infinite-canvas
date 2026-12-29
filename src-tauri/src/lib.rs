@@ -15,6 +15,26 @@ const LOG_ROTATION_KEEP_FILES: usize = 5;
 static SESSION_ID: OnceLock<String> = OnceLock::new();
 static PANIC_LOG_PATH: OnceLock<PathBuf> = OnceLock::new();
 
+/// `--agent-kernel` 子进程入口：返回 true 表示本次以独立内核模式运行并已结束。
+pub fn try_run_agent_kernel_process() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    if !args.iter().any(|arg| arg == "--agent-kernel") {
+        return false;
+    }
+    backend::agent_kernel::run_kernel_cli(&args);
+    true
+}
+
+/// `--chrome-native-host` 子进程入口：作为 Chrome Native Messaging Host 转发扩展与内核 broker 的消息。
+pub fn try_run_chrome_native_host_process() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    if !args.iter().any(|arg| arg == "--chrome-native-host") {
+        return false;
+    }
+    backend::chrome_bridge::run_native_host_cli();
+    true
+}
+
 pub(crate) fn session_id() -> &'static str {
     SESSION_ID.get_or_init(|| {
         let raw = uuid::Uuid::new_v4().simple().to_string();
@@ -751,6 +771,11 @@ pub fn run() {
             let license = state.license.clone();
             backend::general_settings::apply_on_startup(app.handle(), &state);
             app.manage(state);
+            if let Ok(kernel_root) = app.path().app_local_data_dir() {
+                tauri::async_runtime::spawn(async move {
+                    backend::agent_kernel::start_kernel_process(kernel_root).await;
+                });
+            }
             let mcp_info = backend::canvas_mcp::start(app.handle().clone());
             if !app.manage(mcp_info) {
                 tauri_plugin_log::log::warn!("[canvas-mcp] MCP 状态已被占用，未注册到应用状态");
@@ -847,6 +872,38 @@ pub fn run() {
             backend::desktop_agent::desktop_agent_install_cli,
             backend::desktop_agent::desktop_agent_open_external,
             backend::desktop_agent::desktop_agent_comfyui_request,
+            backend::desktop_agent::desktop_agent_apply_patch,
+            backend::desktop_agent::desktop_agent_detect_scenes,
+            backend::desktop_agent::desktop_agent_add_subtitle,
+            backend::desktop_agent::desktop_agent_session_list,
+            backend::desktop_agent::desktop_agent_session_upsert,
+            backend::desktop_agent::desktop_agent_session_delete,
+            backend::desktop_agent::desktop_agent_message_append,
+            backend::desktop_agent::desktop_agent_message_list,
+            backend::desktop_agent::desktop_agent_queue_list,
+            backend::desktop_agent::desktop_agent_queue_stage,
+            backend::desktop_agent::desktop_agent_queue_operate,
+            backend::desktop_agent::desktop_agent_session_compact,
+            backend::desktop_agent::desktop_agent_permission_get,
+            backend::desktop_agent::desktop_agent_permission_set,
+            backend::desktop_agent::desktop_agent_acp_append,
+            backend::desktop_local::desktop_chat_document_stage,
+            backend::desktop_local::desktop_chat_document_resolve,
+            backend::desktop_local::desktop_agent_presets_read,
+            backend::desktop_local::desktop_upload_consent_status,
+            backend::desktop_local::desktop_upload_consent_set,
+            backend::desktop_local::desktop_upload_consent_clear_projects,
+            backend::computer_use::desktop_computer_use,
+            backend::chrome_bridge::desktop_chrome_bridge,
+            backend::chrome_bridge::desktop_chrome_extension_install,
+            backend::agent_kernel::desktop_agent_vfs_list,
+            backend::agent_kernel::desktop_agent_vfs_read,
+            backend::agent_kernel::desktop_agent_vfs_write,
+            backend::agent_kernel::desktop_agent_vfs_delete,
+            backend::agent_kernel::desktop_agent_kernel_status,
+            backend::agent_kernel::desktop_agent_kernel_mq_publish,
+            backend::agent_kernel::desktop_agent_kernel_mq_poll,
+            backend::agent_kernel::desktop_agent_kernel_prompt,
             jimeng_subjects::cache_jimeng_subject_image,
             commands::start_text_generation,
             commands::translate_canvas_text,

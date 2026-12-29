@@ -7,9 +7,10 @@ import { CANVAS_ADD_NODE_DRAWER_ID } from "./CanvasAddNodeDrawer";
 import { CANVAS_ALL_FEATURES_ID } from "./CanvasAllFeaturesDialog";
 import { CanvasMainIcon } from "./CanvasMainIcons";
 import {
-  playToolboxMotion,
+  playSidebarIconMotion,
   SIDEBAR_HOVER_PROTECTED_ATTR,
-  stopToolboxMotion,
+  stopSidebarIconMotion,
+  type SidebarMotionKind,
 } from "./canvasRailHover";
 import { LibTVMediaIcon } from "./LibTVMediaIcon";
 import type { CanvasQuickAddKind } from "./canvasQuickAddCatalog";
@@ -20,24 +21,26 @@ const RAIL_GROUPS = [
   {
     label: "资源",
     items: [
-      { icon: "outline", label: "节点列表" },
-      { icon: "square", label: "素材广场" },
-      { icon: "assets", label: "资产库" },
+      { icon: "outline", label: "节点列表", motion: "layers" as SidebarMotionKind },
+      { icon: "square", label: "素材广场", motion: "shapes" as SidebarMotionKind },
+      { icon: "assets", label: "资产库", motion: "folder" as SidebarMotionKind },
     ],
   },
   {
     label: "全局功能",
     items: [
-      { icon: "nodes", label: "添加节点" },
-      { icon: "toolbox", label: "全部功能" },
+      { icon: "nodes", label: "添加节点", motion: "nodes" as SidebarMotionKind },
+      { icon: "toolbox", label: "全部功能", motion: "toolbox" as SidebarMotionKind },
+      { icon: "studio3d", label: "3D-BOX", motion: "orbit" as SidebarMotionKind },
+      { icon: "clip", label: "剪辑器", motion: "clapperboard" as SidebarMotionKind },
     ],
   },
   {
     label: "快捷工具",
     items: [
-      { icon: "settings", label: "设置" },
-      { icon: "keyboard", label: "快捷键" },
-      { icon: "help", label: "教程" },
+      { icon: "settings", label: "设置", motion: undefined },
+      { icon: "keyboard", label: "快捷键", motion: undefined },
+      { icon: "help", label: "教程", motion: undefined },
     ],
   },
 ] as const;
@@ -45,10 +48,88 @@ const RAIL_GROUPS = [
 export type CanvasMainTool = (typeof RAIL_GROUPS)[number]["items"][number]["icon"];
 export type CanvasMainHoverTool = "outline" | "nodes" | "toolbox";
 
+const THREE_D_BOX_INTRO_VIDEO = "/three-box/three-d-box-intro.mp4";
+const THREE_D_BOX_INTRO_LEAVE_MS = 180;
+
+function ThreeDBoxIntroPopover({
+  anchor,
+  onEnter,
+  onLeave,
+}: {
+  readonly anchor: HTMLElement;
+  readonly onEnter: () => void;
+  readonly onLeave: () => void;
+}) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  const [layout, setLayout] = useState<{ left: number; top: number; arrowTop: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const update = () => {
+      const rect = anchor.getBoundingClientRect();
+      const cardHeight = cardRef.current?.offsetHeight || 248;
+      const margin = 8;
+      const centerY = rect.top + rect.height / 2;
+      const maxTop = Math.max(margin, window.innerHeight - cardHeight - margin);
+      const top = Math.min(Math.max(margin, centerY - cardHeight / 2), maxTop);
+      const arrowTop = Math.min(Math.max(18, centerY - top), Math.max(18, cardHeight - 18));
+      setLayout({ left: rect.right + 8, top, arrowTop });
+    };
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
+  }, [anchor]);
+
+  return createPortal(
+    <div
+      ref={cardRef}
+      className="canvas-three-box-intro"
+      role="tooltip"
+      style={
+        layout
+          ? ({
+              left: `${layout.left}px`,
+              top: `${layout.top}px`,
+              "--intro-arrow-top": `${layout.arrowTop}px`,
+            } as CSSProperties)
+          : { left: "-9999px", top: "-9999px" }
+      }
+      onMouseEnter={onEnter}
+      onMouseLeave={onLeave}
+    >
+      <span className="canvas-three-box-intro__arrow" aria-hidden="true" />
+      <div className="canvas-three-box-intro__inner">
+        <video
+          className="canvas-three-box-intro__video"
+          src={THREE_D_BOX_INTRO_VIDEO}
+          draggable={false}
+          autoPlay
+          muted
+          loop
+          playsInline
+          preload="metadata"
+          aria-label="3D-BOX 功能介绍"
+        />
+        <div className="canvas-three-box-intro__body">
+          <h2 className="canvas-three-box-intro__title">用 3D-BOX 精准掌控构图与运镜</h2>
+          <p className="canvas-three-box-intro__desc">
+            手动或借助 AI 搭建 3D 白模场景，自由调整人物站位与镜头视角，导出截图或白模视频作为生成参考。
+          </p>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 export function CanvasMainRail({
   pressed,
   pinned = false,
   disabled,
+  clipDisabled = false,
   onChoose,
   onHover,
   onHoverPointerMove,
@@ -58,12 +139,68 @@ export function CanvasMainRail({
   readonly pressed: Partial<Record<CanvasMainTool, boolean>>;
   readonly pinned?: boolean;
   readonly disabled: boolean;
+  readonly clipDisabled?: boolean;
   readonly onChoose: (tool: CanvasMainTool, trigger: HTMLButtonElement, pointer: boolean) => void;
   readonly onHover: (tool: CanvasMainHoverTool, trigger: HTMLButtonElement) => void;
   readonly onHoverPointerMove?: (clientX: number, clientY: number) => void;
   readonly onHoverLeave?: (clientX: number, clientY: number, relatedTarget: EventTarget | null) => void;
   readonly isHoverProtected?: (tool: CanvasMainHoverTool, clientX: number, clientY: number) => boolean;
 }) {
+  const [studio3dAnchor, setStudio3dAnchor] = useState<HTMLButtonElement | null>(null);
+  const studio3dTimerRef = useRef<number | null>(null);
+
+  const clearStudio3dTimer = () => {
+    if (studio3dTimerRef.current !== null) {
+      window.clearTimeout(studio3dTimerRef.current);
+      studio3dTimerRef.current = null;
+    }
+  };
+
+  const openStudio3dIntro = (target: HTMLButtonElement, delayMs = 0) => {
+    clearStudio3dTimer();
+    if (disabled) return;
+    if (delayMs > 0) {
+      studio3dTimerRef.current = window.setTimeout(() => {
+        studio3dTimerRef.current = null;
+        setStudio3dAnchor(target);
+      }, delayMs);
+    } else {
+      setStudio3dAnchor(target);
+    }
+  };
+
+  const closeStudio3dIntro = (delayMs = 0) => {
+    clearStudio3dTimer();
+    if (delayMs > 0) {
+      studio3dTimerRef.current = window.setTimeout(() => {
+        studio3dTimerRef.current = null;
+        setStudio3dAnchor(null);
+      }, delayMs);
+    } else {
+      setStudio3dAnchor(null);
+    }
+  };
+
+  useEffect(() => {
+    if (disabled) closeStudio3dIntro(0);
+  }, [disabled]);
+
+  useEffect(() => {
+    if (!studio3dAnchor) return;
+    const onBlur = () => closeStudio3dIntro(0);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeStudio3dIntro(0);
+    };
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [studio3dAnchor]);
+
+  useEffect(() => () => clearStudio3dTimer(), []);
+
   return (
     <aside
       className="canvas-main-rail"
@@ -89,15 +226,19 @@ export function CanvasMainRail({
         {RAIL_GROUPS.map(({ label, items }, index) => (
           <div key={label} className="canvas-main-rail__group" role="group" aria-label={label}>
             {index < 2 ? <span className="canvas-main-rail__divider" aria-hidden="true" /> : null}
-            {items.map(({ icon, label: name }) => {
+            {items.map(({ icon, label: name, motion }) => {
               const hoverOpens = icon === "outline" || icon === "nodes" || icon === "toolbox";
+              const hoverHighlight = icon === "studio3d" || icon === "clip";
+              const itemDisabled =
+                (disabled && icon !== "outline" && icon !== "assets" && icon !== "settings") ||
+                (icon === "clip" && clipDisabled);
               return (
                 <button
                   key={icon}
                   type="button"
                   aria-label={name}
                   aria-pressed={pressed[icon] === true}
-                  disabled={disabled && icon !== "outline" && icon !== "assets" && icon !== "settings"}
+                  disabled={itemDisabled}
                   aria-controls={
                     icon === "outline" || icon === "assets"
                       ? "canvas-asset-drawer"
@@ -118,43 +259,62 @@ export function CanvasMainRail({
                   }
                   className="canvas-main-rail__button"
                   data-canvas-tool={icon}
+                  data-icon={motion}
                   data-hover-opens={hoverOpens ? "" : undefined}
+                  data-hover-highlight={hoverHighlight ? "" : undefined}
                   data-sidebar-hover-entry={hoverOpens ? icon : undefined}
                   data-tooltip={index === 2 ? name : undefined}
-                  onPointerEnter={
-                    hoverOpens
-                      ? (event) => {
-                          if (event.pointerType !== "mouse") return;
-                          const target = event.currentTarget;
-                          const isProtected =
-                            !pinned && isHoverProtected?.(icon, event.clientX, event.clientY) === true;
-                          target.toggleAttribute(SIDEBAR_HOVER_PROTECTED_ATTR, isProtected);
-                          if (isProtected) {
-                            if (icon === "toolbox") stopToolboxMotion(target);
-                          } else {
-                            if (icon === "toolbox") playToolboxMotion(target);
-                          }
-                          if (!pinned) onHover(icon, target);
-                        }
-                      : icon === "settings"
-                        ? preloadProviderSettingsDialog
-                        : undefined
-                  }
-                  onPointerLeave={
-                    hoverOpens
-                      ? (event) => {
-                          const target = event.currentTarget;
-                          target.removeAttribute(SIDEBAR_HOVER_PROTECTED_ATTR);
-                          if (icon === "toolbox") stopToolboxMotion(target);
-                        }
-                      : undefined
-                  }
-                  onFocus={icon === "settings" ? preloadProviderSettingsDialog : undefined}
+                  onPointerEnter={(event) => {
+                    if (icon === "settings") {
+                      preloadProviderSettingsDialog();
+                      return;
+                    }
+                    if (event.pointerType !== "mouse" || itemDisabled) return;
+                    const target = event.currentTarget;
+                    if (hoverOpens) {
+                      const isProtected =
+                        !pinned && isHoverProtected?.(icon, event.clientX, event.clientY) === true;
+                      target.toggleAttribute(SIDEBAR_HOVER_PROTECTED_ATTR, isProtected);
+                      if (isProtected) {
+                        stopSidebarIconMotion(target);
+                      } else if (motion) {
+                        playSidebarIconMotion(target);
+                      }
+                      if (!pinned) onHover(icon, target);
+                    } else if (motion) {
+                      playSidebarIconMotion(target);
+                    }
+                    if (icon === "studio3d") {
+                      const anyDrawerOpen = Boolean(
+                        pressed.outline || pressed.assets || pressed.square || pressed.nodes || pressed.toolbox,
+                      );
+                      openStudio3dIntro(target, anyDrawerOpen ? 100 : 0);
+                    }
+                  }}
+                  onPointerLeave={(event) => {
+                    const target = event.currentTarget;
+                    if (hoverOpens) {
+                      target.removeAttribute(SIDEBAR_HOVER_PROTECTED_ATTR);
+                    }
+                    if (icon === "studio3d") {
+                      closeStudio3dIntro(THREE_D_BOX_INTRO_LEAVE_MS);
+                    }
+                  }}
+                  onFocus={(event) => {
+                    if (icon === "settings") preloadProviderSettingsDialog();
+                    if (icon === "studio3d" && event.currentTarget.matches(":focus-visible")) {
+                      openStudio3dIntro(event.currentTarget, 0);
+                    }
+                  }}
+                  onBlur={() => {
+                    if (icon === "studio3d") closeStudio3dIntro(THREE_D_BOX_INTRO_LEAVE_MS);
+                  }}
                   onClick={(event) => {
                     const target = event.currentTarget;
+                    if (icon === "studio3d") closeStudio3dIntro(0);
                     if (hoverOpens && target.hasAttribute(SIDEBAR_HOVER_PROTECTED_ATTR)) {
                       target.removeAttribute(SIDEBAR_HOVER_PROTECTED_ATTR);
-                      if (icon === "toolbox") playToolboxMotion(target);
+                      if (motion) playSidebarIconMotion(target);
                     }
                     onChoose(icon, target, event.detail > 0);
                   }}
@@ -169,6 +329,13 @@ export function CanvasMainRail({
           </div>
         ))}
       </nav>
+      {studio3dAnchor ? (
+        <ThreeDBoxIntroPopover
+          anchor={studio3dAnchor}
+          onEnter={clearStudio3dTimer}
+          onLeave={() => closeStudio3dIntro(THREE_D_BOX_INTRO_LEAVE_MS)}
+        />
+      ) : null}
     </aside>
   );
 }
@@ -190,56 +357,134 @@ const EMPTY_ACTIONS = [
 function AgentButton({
   open,
   compact,
+  working = false,
   onClick,
 }: {
   readonly open: boolean;
   readonly compact?: boolean;
+  readonly working?: boolean;
   readonly onClick: () => void;
 }) {
-  const [promptIndex, setPromptIndex] = useState(0);
+  const [promptState, setPromptState] = useState<{ index: number; prev: number | null }>({
+    index: 0,
+    prev: null,
+  });
   const [hovered, setHovered] = useState(false);
+  const [clipOverlap, setClipOverlap] = useState(false);
+  const [returning, setReturning] = useState(false);
+  const wasOpenRef = useRef(open);
+  const compactButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (wasOpenRef.current && !open) {
+      setReturning(true);
+      const timer = window.setTimeout(() => setReturning(false), 200);
+      wasOpenRef.current = open;
+      return () => window.clearTimeout(timer);
+    }
+    wasOpenRef.current = open;
+  }, [open]);
 
   useEffect(() => {
     if (open || compact || hovered) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const timer = window.setInterval(() => {
       if (document.hidden) return;
-      setPromptIndex((current) => (current + 1) % EMPTY_AGENT_PROMPTS.length);
+      setPromptState((current) => ({
+        prev: current.index,
+        index: (current.index + 1) % EMPTY_AGENT_PROMPTS.length,
+      }));
     }, 3000);
     return () => window.clearInterval(timer);
   }, [compact, hovered, open]);
 
+  // 对齐 LibTV useClipTimelineObstacles：迷你剪辑条与折叠态按钮重叠时自动收起冗余文字
+  useLayoutEffect(() => {
+    if (!compact || open) {
+      setClipOverlap(false);
+      return;
+    }
+    const btn = compactButtonRef.current;
+    if (!btn) return;
+    const checkOverlap = () => {
+      const timeline = document.querySelector<HTMLElement>(
+        "[data-mini-clip-timeline], .video-clip-timeline, .clip-timeline-dock",
+      );
+      if (!timeline || timeline.hasAttribute("data-mini-clip-waiting-layout")) {
+        setClipOverlap(false);
+        return;
+      }
+      const a = btn.getBoundingClientRect();
+      const b = timeline.getBoundingClientRect();
+      const intersects =
+        b.width > 0 &&
+        b.height > 0 &&
+        a.left < b.right &&
+        a.right > b.left &&
+        a.top < b.bottom &&
+        a.bottom > b.top;
+      setClipOverlap(intersects);
+    };
+    const root = btn.closest<HTMLElement>("[data-canvas-root], .workspace-shell") ?? document.body;
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(checkOverlap);
+    ro?.observe(btn);
+    ro?.observe(root);
+    window.addEventListener("resize", checkOverlap);
+    checkOverlap();
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", checkOverlap);
+    };
+  }, [compact, open]);
+
   if (open) return null;
   if (compact) {
     return (
-      <button
-        type="button"
-        className="canvas-agent-entry is-compact"
-        aria-label="打开创作Agent"
-        aria-haspopup="dialog"
-        onClick={onClick}
-      >
-        <span className="canvas-agent-entry__text">创作Agent</span>
-      </button>
+      <div className="canvas-agent-corner" data-clip-overlap={clipOverlap ? "true" : undefined}>
+        <button
+          ref={compactButtonRef}
+          type="button"
+          className={"canvas-agent-entry is-compact" + (working ? " is-working" : "")}
+          data-action-id="canvas.v2.agent"
+          data-guide-target="agent-entry"
+          data-agent-returning={returning ? "" : undefined}
+          aria-label="打开创作 Agent"
+          aria-haspopup="dialog"
+          onClick={onClick}
+        >
+          <span className="canvas-agent-entry__text">{working ? "创作 Agent 运行中…" : "创作 Agent"}</span>
+        </button>
+      </div>
     );
   }
+  const activePrompt = EMPTY_AGENT_PROMPTS[promptState.index];
+  const prevPrompt = promptState.prev !== null ? EMPTY_AGENT_PROMPTS[promptState.prev] : null;
   return (
     <button
       type="button"
-      className="canvas-agent-entry"
+      className={"canvas-agent-entry" + (working ? " is-working" : "")}
       data-empty-border-area=""
-      aria-label="打开创作Agent"
+      data-action-id="canvas.v2.agent"
+      data-guide-target="agent-entry"
+      data-agent-returning={returning ? "" : undefined}
+      aria-label="打开 Agent"
       aria-haspopup="dialog"
+      title={activePrompt}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
       onClick={onClick}
     >
       <span className="canvas-agent-entry__prompt-slot" aria-live="off">
-        <span key={promptIndex} className="canvas-agent-entry__prompt-item">
-          {EMPTY_AGENT_PROMPTS[promptIndex]}
+        {prevPrompt !== null ? (
+          <span key={`out-${promptState.prev}-${promptState.index}`} className="canvas-agent-entry__prompt-item is-exiting" aria-hidden="true">
+            {prevPrompt}
+          </span>
+        ) : null}
+        <span key={`in-${promptState.index}`} className="canvas-agent-entry__prompt-item is-entering">
+          {activePrompt}
         </span>
       </span>
-      <span className="canvas-agent-entry__arrow" aria-hidden="true">
+      <span className="canvas-agent-entry__arrow" data-agent-generate="true" aria-hidden="true">
         <ArrowUp size={18} strokeWidth={1.75} />
       </span>
     </button>
@@ -319,6 +564,7 @@ function FolderPickerModal({
 export function CanvasEmptyHome({
   hasNodes,
   directorOpen,
+  directorWorking = false,
   onCreate,
   onAgent,
   onConnectLocalFolder,
@@ -329,6 +575,7 @@ export function CanvasEmptyHome({
 }: {
   readonly hasNodes: boolean;
   readonly directorOpen: boolean;
+  readonly directorWorking?: boolean;
   readonly onCreate: (kind: CanvasQuickAddKind) => void;
   readonly onAgent: () => void;
   readonly onConnectLocalFolder: () => void;
@@ -438,7 +685,7 @@ export function CanvasEmptyHome({
     measureOffsetsRef.current();
   });
 
-  if (hasNodes) return <AgentButton compact open={directorOpen} onClick={onAgent} />;
+  if (hasNodes) return <AgentButton compact open={directorOpen} working={directorWorking} onClick={onAgent} />;
 
   return (
     <div
@@ -477,7 +724,7 @@ export function CanvasEmptyHome({
         ))}
       </div>
       <div className="canvas-home__agent">
-        <AgentButton open={directorOpen} onClick={onAgent} />
+        <AgentButton open={directorOpen} working={directorWorking} onClick={onAgent} />
       </div>
       {folderPickerFolders && folderPickerFolders.length > 0 ? (
         <FolderPickerModal

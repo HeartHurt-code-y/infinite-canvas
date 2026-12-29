@@ -8,6 +8,10 @@ import {
   type AuthorizedComputerApp,
 } from "../../lib/backend";
 import { invokeDesktop } from "../../lib/ipc";
+import { computerUseAction } from "./computerUseBridge";
+import { chromeBridgeAction } from "./chromeBridge";
+import { vfsDelete, vfsList, vfsRead, vfsWrite } from "./agentVfsBridge";
+import { addVideoSubtitle, applyLocalPatch, detectVideoScenes } from "./agentLocalRuntime";
 import {
   readComfyUiBaseUrl,
   readConfiguredComfyUiBaseUrl,
@@ -133,6 +137,15 @@ export interface DesktopAgentRoundPayload {
   readonly toolCalls?: readonly DesktopAgentToolCall[];
   readonly importPaths?: readonly string[];
   readonly requestFolderReason?: string;
+  readonly questions?: readonly {
+    readonly id: string;
+    readonly title: string;
+    readonly description?: string;
+    readonly required?: boolean;
+    readonly multiSelect?: boolean;
+    readonly options: readonly string[];
+    readonly allowCustom?: boolean;
+  }[];
   readonly finalPlanRaw?: Record<string, unknown>;
 }
 
@@ -386,7 +399,7 @@ function buildSkillGuidance(
     /灵感图|参考图|浏览器/u.test(input)
   ) {
     guides.push(
-      "【技能指引：灵感参考图检索与上画布】请直接调用 search_web_images 检索高质量影视/摄影参考图（关键词中可结合中文与英文电影摄影词如 film noir suspense cinematic still 提升质量），拿到下载验证后的 localPath 列表后，调用 import_files_to_canvas 将图片直接摆放到画布，并在最终回复里按构图/光影/氛围逐张或分组解读。",
+      "【技能指引：灵感参考图检索与上画布】请直接调用 search_web_images 检索高质量影视/摄影参考图（关键词中可结合中文与英文电影摄影词如 film noir suspense cinematic still 提升质量），拿到下载验证后的 localPath 列表后，调用 import_files_to_canvas 将图片直接摆放到画布，并在最终回复里按构图/光影/氛围逐张或分组解读。若用户要求直接操作真实浏览器页面：优先用 browser_bridge 做标签页级操作（status/launch/tabs/open/navigate/evaluate/screenshot/click/type/key）。可在「设置 → 操作电脑 → 浏览器 → 管理 → 连接 Google Chrome」安装本地桥接扩展（Native Messaging）以直接控制已登录的默认 Chrome/Edge；未安装扩展时它会附加环境变量 INFINITE_CANVAS_CDP_ENDPOINT 指定的远程调试端点，或启动应用托管的隔离 profile 浏览器（登录态 Chrome 也可用 open_external 打开再由 computer_use windows/focus/screenshot/click/type/key 操作真实窗口）；先确认「操作电脑 → 浏览器」已允许目标站点；不要谎称已读取未截图的页面内容。",
     );
   }
 
@@ -429,6 +442,15 @@ function buildSkillGuidance(
   }
 
   if (
+    selectors.has("notion@public") ||
+    /notion/i.test(input)
+  ) {
+    guides.push(
+      "【技能指引：Notion】本应用不内置 Notion 凭据与客户端。第一步调用 inspect_desktop_plugins 与 run_local_command 核查本机是否存在可用的 Notion 命令行工具；若没有可用工具，请如实告知用户当前无法直接读写 Notion，并建议先接入 Notion 官方 MCP 或导出 Markdown/CSV 后上传，绝不可虚构读取结果。",
+    );
+  }
+
+  if (
     selectors.has("opencli@public") ||
     /opencli/i.test(input)
   ) {
@@ -465,7 +487,7 @@ function buildSkillGuidance(
         ? `注意：以下分项权限已在设置中关闭，不得调用：${disabledCaps.join("、")}。`
         : "";
       guides.push(
-        `【技能指引：操作电脑与本地软件联动】先调用 inspect_desktop_plugins 核查目标软件（Blender / DaVinci Resolve / After Effects / ComfyUI / CLI）在本机的真实安装路径和状态；任何系统命令或启动本机程序都必须通过 run_local_command 或 open_external 执行，绝不可谎称已执行未运行的命令。${capHint}`,
+        `【技能指引：操作电脑与本地软件联动】先调用 inspect_desktop_plugins 核查目标软件（Blender / DaVinci Resolve / After Effects / ComfyUI / CLI）在本机的真实安装路径和状态；任何系统命令或启动本机程序都必须通过 run_local_command 或 open_external 执行，绝不可谎称已执行未运行的命令。需要直接操作真实窗口（含已登录 Chrome / 本机软件）时，先 computer_use windows 找到窗口 id 并 focus 激活；可用 elements 读取 UIA 元素树拿到按钮/输入框的名称与坐标，再用 screenshot 截屏观察（截图会自动附在下一轮多模态输入中），随后用 click / type / key / scroll / drag 完成界面操作。${capHint}`,
       );
     }
   }
@@ -508,6 +530,9 @@ export function buildDesktopAgentPrompt(params: {
           '- search_web_images: {"query":"检索词","count":10} — 真实联网检索公共图源并下载校验参考图到本地，返回每张图的 localPath/width/height/title。',
           '- probe_local_media: {"paths":["本地视频或音频路径"]} — 使用内置 ffprobe 探测时长、宽高、帧率、音视频编码。',
           '- run_ffmpeg: {"args":["-i","输入路径",...,"{outputDir}/out.mp4"],"outputPaths":["{outputDir}/out.mp4"]} — 使用内置 FFmpeg 真实执行视频剪辑/截取/合并/压缩，并自动 ffprobe 校验产物。',
+          '- detect_scenes: {"videoPath":"本地视频绝对路径","threshold":0.32,"maxFrames":16} — 基于 FFmpeg 画面变化率自动检测镜头切点并抽取关键帧截图。',
+          '- add_subtitle: {"videoPath":"本地视频绝对路径","cues":[{"startSec":0,"endSec":2.5,"text":"字幕正文"}],"srtPath":"可选已有srt路径"} — 生成 SRT 并通过 FFmpeg 烧录字幕到新视频。',
+          '- apply_patch: {"path":"本地文件绝对路径","mode":"patch|create|overwrite","content":"可选全文","hunks":[{"target":"原文","replacement":"替换文"}]} — 安全原子写入或修补本地剧本/配置文件（按序串行执行）。',
           '- import_files_to_canvas: {"paths":["本地图片或视频或文本绝对路径"]} — 将下载的灵感图、剪辑成片或本地素材直接放入当前无限画布。',
           '- run_local_command: {"program":"命令名如 npm / lark-cli / bdpan / gh / opencli / blender","args":["参数"],"cwd":"可选工作目录","reason":"给用户看的授权原因"} — 弹出授权卡片，用户同意后在本机真实执行命令并返回 stdout/stderr。',
           '- comfyui_status: {} — 直连已配置的 ComfyUI 服务，查询 /system_stats 与 /queue。',
@@ -517,8 +542,15 @@ export function buildDesktopAgentPrompt(params: {
           '- comfyui_download_output: {"filename":"文件名","subfolder":"可选子目录","fileType":"output|input|temp"} — 从 ComfyUI /view 下载生成产物到本地，返回 localPath 供 import_files_to_canvas 导入画布。',
           '- comfyui_interrupt: {"reason":"中止原因"} — 弹出授权卡片，用户同意后请求 ComfyUI /interrupt 中止当前执行。',
           '- open_external: {"target":"https://... 或本地可执行文件路径","reason":"打开原因"} — 用户同意后打开浏览器链接或本机应用。',
+          '- vfs_list: {"volume":"agent-context|agent-skills|coding-agent","path":"可选相对目录"} — 列出应用内三卷 VFS 目录。',
+          '- vfs_read: {"volume":"...","path":"相对文件路径","offsetChars":0,"maxChars":20000} — 读取 VFS 中的 UTF-8 文本文件。',
+          '- vfs_write: {"volume":"...","path":"相对文件路径","content":"文本","append":false} — 写入或追加 VFS 文本（≤4 MB），用于跨会话保存上下文笔记、技能资产与代码。',
+          '- vfs_delete: {"volume":"...","path":"相对文件路径"} — 删除 VFS 文件或空目录。',
+          '- computer_use: {"action":"windows|elements|screenshot|click|move|drag|scroll|type|key|focus|invoke|toggle|select|set_value","reason":"操作原因"} — 真实操控本机桌面窗口：windows 枚举可见窗口；elements 读取当前/指定窗口的 UIA 元素树（含 name/automationId/controlType/坐标）；invoke/toggle/select/set_value 可按 name/automationId/controlType/className 选择 UIA 元素执行 Invoke/Toggle/Select/Value 模式（可选 id 窗口、index 序号；set_value 还需 text）；screenshot 截取主屏并返回本地路径（截图会作为下一轮图片附上）；click 需 x/y 与可选 button/count；move 需 x/y；drag 需 fromX/fromY/toX/toY；scroll 需 delta（120 为一格）；type 需 text（Unicode 直接输入，不占用剪贴板）；key 需 keys（如 CTRL+S / ENTER）；focus 需 id。',
+          '- browser_bridge: {"action":"status|launch|tabs|open|activate|close|navigate|reload|back|evaluate|screenshot|click|type|key","reason":"操作原因"} — 标签页级 Chrome/Edge CDP 桥：status 检查调试端点；launch 启动应用托管的隔离 profile 浏览器（或设置 INFINITE_CANVAS_CDP_ENDPOINT 附加已开启远程调试的 Chrome）；tabs 列出标签页；open 需 url；activate/close 需 id；navigate 需 url（+可选 id）；reload/back（+可选 id）；evaluate 需 expression（在页面执行 JS 并返回结果）；screenshot（+可选 id）；click 需 x/y（+可选 id/button/count，CSS 像素）；type 需 text；key 需 keys。',
         ].join("\n")
       : "",
+    '三卷 VFS：agent-context（会话上下文/笔记）、agent-skills（技能资产）、coding-agent（代码工作区）持久化在本机 canda/vfs；需要跨轮次保留的信息请用 vfs_write 写入 VFS。',
     '画布节点规则：kind 只允许 text、screenplay、image、video、audio、video_clip；节点 id 以小写字母开头（如 shot1）；最多 12 个节点、32 条连线；需要生成图片/视频时可将对应节点 id 放入 run（画布会在用户确认后发起生成）。纯说明或等待用户补资料时 nodes/links/run 留空数组。',
     ...skillGuides,
     ...(params.plugins.length > 0
@@ -631,9 +663,26 @@ export function parseDesktopAgentModelOutput(rawText: string): DesktopAgentRound
       ? obj["requestFolderReason"].trim()
       : undefined;
 
+  const rawQuestions = Array.isArray(obj["questions"]) ? obj["questions"] : [];
+  const questions = rawQuestions
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map((item, idx) => ({
+      id: typeof item["id"] === "string" && item["id"].trim() ? item["id"].trim() : `q-${idx + 1}`,
+      title: typeof item["title"] === "string" ? item["title"].trim() : "",
+      ...(typeof item["description"] === "string" && item["description"].trim() ? { description: item["description"].trim() } : {}),
+      ...(item["required"] === true ? { required: true } : {}),
+      ...(item["multiSelect"] === true ? { multiSelect: true } : {}),
+      options: Array.isArray(item["options"])
+        ? item["options"].filter((opt): opt is string => typeof opt === "string" && opt.trim().length > 0)
+        : [],
+      ...(typeof item["allowCustom"] === "boolean" ? { allowCustom: item["allowCustom"] } : {}),
+    }))
+    .filter((q) => q.title.length > 0);
+
   return {
     ...(importPaths.length > 0 ? { importPaths } : {}),
     ...(requestFolderReason ? { requestFolderReason } : {}),
+    ...(questions.length > 0 ? { questions } : {}),
     finalPlanRaw: {
       reply: typeof obj["reply"] === "string" && obj["reply"].trim() ? obj["reply"] : rawText.trim(),
       nodes: Array.isArray(obj["nodes"]) ? obj["nodes"] : [],
@@ -651,6 +700,13 @@ export const DESKTOP_TOOL_LABELS: Readonly<Record<string, string>> = {
   search_web_images: "联网搜索并下载灵感图",
   probe_local_media: "探测音视频参数 (FFprobe)",
   run_ffmpeg: "执行 FFmpeg 视频处理",
+  detect_scenes: "检测视频镜头与抽帧",
+  add_subtitle: "生成并烧录视频字幕",
+  apply_patch: "安全修补本地文件",
+  vfs_list: "列出 Agent VFS 目录",
+  vfs_read: "读取 Agent VFS 文件",
+  vfs_write: "写入 Agent VFS 文件",
+  vfs_delete: "删除 Agent VFS 文件",
   import_files_to_canvas: "导入产物到无限画布",
   run_local_command: "执行本机命令行",
   comfyui_status: "查询 ComfyUI 状态与队列",
@@ -660,6 +716,8 @@ export const DESKTOP_TOOL_LABELS: Readonly<Record<string, string>> = {
   comfyui_download_output: "下载 ComfyUI 生成产物",
   comfyui_interrupt: "中止 ComfyUI 当前任务",
   open_external: "打开外部链接/本地应用",
+  computer_use: "操作本机窗口界面",
+  browser_bridge: "操控浏览器标签页 (CDP)",
 };
 
 export function normalizeAppIdentifier(raw: string): { readonly id: string; readonly name: string } {
@@ -1185,6 +1243,394 @@ export async function executeDesktopAgentToolCall(
         await openExternalTarget(target, { agentInitiated: true });
         const record = emit({ status: "complete", summary: `已打开：${target}`, commandText: target });
         return { record, resultForModel: { opened: true, target } };
+      }
+
+      case "detect_scenes": {
+        if (!computerSettings.enabled) {
+          return rejectByPolicy("已在「设置 → 操作电脑」中关闭「操作电脑」");
+        }
+        if (!computerSettings.allowLocalFiles) {
+          return rejectByPolicy("已在「设置 → 操作电脑」中关闭「读取本地文件与目录」权限");
+        }
+        const videoPath = typeof call.args["videoPath"] === "string" ? call.args["videoPath"].trim() : "";
+        const threshold = typeof call.args["threshold"] === "number" ? call.args["threshold"] : undefined;
+        const maxFrames = typeof call.args["maxFrames"] === "number" ? call.args["maxFrames"] : undefined;
+        const result = await detectVideoScenes({ videoPath, threshold, maxFrames });
+        const outputPaths = result.scenes.map((scene) => scene.framePath);
+        const record = emit({
+          status: "complete",
+          summary: `检测到 ${result.scenes.length} 个镜头切点并抽取关键帧`,
+          outputPaths,
+          previewImages: result.scenes.slice(0, 8).map((scene) => ({
+            localPath: scene.framePath,
+            previewUrl: toMediaSrc(scene.framePath),
+            title: `镜头 #${scene.index} (${scene.timestampSec.toFixed(1)}s)`,
+            width: 320,
+            height: 180,
+          })),
+        });
+        return { record, resultForModel: result };
+      }
+
+      case "add_subtitle": {
+        if (!computerSettings.enabled) {
+          return rejectByPolicy("已在「设置 → 操作电脑」中关闭「操作电脑」");
+        }
+        if (!computerSettings.allowLocalFiles) {
+          return rejectByPolicy("已在「设置 → 操作电脑」中关闭「读取本地文件与目录」权限");
+        }
+        const videoPath = typeof call.args["videoPath"] === "string" ? call.args["videoPath"].trim() : "";
+        const srtPath = typeof call.args["srtPath"] === "string" ? call.args["srtPath"].trim() : undefined;
+        const rawCues = Array.isArray(call.args["cues"]) ? call.args["cues"] : [];
+        const cues = rawCues
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+          .map((item) => ({
+            startSec: typeof item["startSec"] === "number" ? item["startSec"] : 0,
+            endSec: typeof item["endSec"] === "number" ? item["endSec"] : 2,
+            text: typeof item["text"] === "string" ? item["text"] : "",
+          }))
+          .filter((cue) => cue.text.trim().length > 0);
+        const result = await addVideoSubtitle({ videoPath, cues, srtPath });
+        const record = emit({
+          status: "complete",
+          summary: `已完成字幕烧录（${result.cueCount} 条字幕）`,
+          outputPaths: [result.outputPath],
+        });
+        return { record, resultForModel: result };
+      }
+
+      case "apply_patch": {
+        if (!computerSettings.enabled) {
+          return rejectByPolicy("已在「设置 → 操作电脑」中关闭「操作电脑」");
+        }
+        if (!computerSettings.allowLocalFiles) {
+          return rejectByPolicy("已在「设置 → 操作电脑」中关闭「读取本地文件与目录」权限");
+        }
+        const filePath = typeof call.args["path"] === "string" ? call.args["path"].trim() : "";
+        const mode =
+          call.args["mode"] === "create" || call.args["mode"] === "overwrite" ? call.args["mode"] : "patch";
+        const content = typeof call.args["content"] === "string" ? call.args["content"] : undefined;
+        const rawHunks = Array.isArray(call.args["hunks"]) ? call.args["hunks"] : [];
+        const hunks = rawHunks
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+          .map((item) => ({
+            target: typeof item["target"] === "string" ? item["target"] : "",
+            replacement: typeof item["replacement"] === "string" ? item["replacement"] : "",
+            replaceAll: item["replaceAll"] === true,
+          }));
+        if (computerSettings.confirmBeforeRun) {
+          emit({ status: "awaiting_approval", summary: `等待确认修改文件：${filePath}`, commandText: filePath });
+          const approved = await callbacks.onRequestApproval({
+            id,
+            kind: "command",
+            title: "请求修改本地文件",
+            commandDisplay: `${mode.toUpperCase()} ${filePath}`,
+            reason: `Agent 请求以 ${mode} 模式更新本地文件（共 ${mode === "patch" ? hunks.length : 1} 处变更）`,
+          });
+          if (!approved) {
+            const record = emit({ status: "rejected", summary: `用户取消修改：${filePath}`, commandText: filePath });
+            return { record, resultForModel: { approved: false } };
+          }
+        }
+        const result = await applyLocalPatch({ path: filePath, mode, content, hunks });
+        const record = emit({
+          status: "complete",
+          summary: `已写入 ${result.bytesWritten} 字节（${result.appliedHunks} 处修改）`,
+          commandText: result.path,
+        });
+        return { record, resultForModel: result };
+      }
+
+      case "computer_use": {
+        if (!computerSettings.enabled) {
+          return rejectByPolicy("已在「设置 → 操作电脑」中关闭「操作电脑」");
+        }
+        const action = typeof call.args["action"] === "string" ? call.args["action"].trim().toLowerCase() : "";
+        if (!action) {
+          const record = emit({ status: "failed", summary: "缺少电脑操控 action" });
+          return { record, resultForModel: { error: "缺少 action" } };
+        }
+        const reason =
+          typeof call.args["reason"] === "string" && call.args["reason"].trim()
+            ? call.args["reason"].trim()
+            : `执行本机界面操作 ${action}`;
+        const payload: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(call.args)) {
+          if (key === "action" || key === "reason") continue;
+          payload[key] = value;
+        }
+        const shortArg = (key: string) => String(payload[key] ?? "?");
+        const actionLabel =
+          action === "windows"
+            ? "枚举本机可见窗口"
+            : action === "screenshot"
+              ? "截取当前主屏幕"
+              : action === "elements"
+                ? "读取窗口 UIA 元素树"
+                : action === "invoke"
+                  ? `调用 UIA 元素：${String(payload["name"] ?? payload["automationId"] ?? payload["controlType"] ?? payload["className"] ?? "?")}`
+                  : action === "toggle"
+                    ? `切换 UIA 元素：${String(payload["name"] ?? payload["automationId"] ?? payload["controlType"] ?? payload["className"] ?? "?")}`
+                    : action === "select"
+                      ? `选中 UIA 元素：${String(payload["name"] ?? payload["automationId"] ?? payload["controlType"] ?? payload["className"] ?? "?")}`
+                      : action === "set_value"
+                        ? `填写 UIA 输入框：${String(payload["name"] ?? payload["automationId"] ?? payload["controlType"] ?? payload["className"] ?? "?")}`
+              : action === "click"
+                ? `点击屏幕坐标 (${shortArg("x")}, ${shortArg("y")})`
+                : action === "move"
+                  ? `移动鼠标到 (${shortArg("x")}, ${shortArg("y")})`
+                  : action === "drag"
+                    ? `拖拽鼠标 (${shortArg("fromX")}, ${shortArg("fromY")}) → (${shortArg("toX")}, ${shortArg("toY")})`
+                    : action === "scroll"
+                      ? `滚动鼠标滚轮（${shortArg("delta")}）`
+                      : action === "type"
+                        ? `输入文本（${typeof payload["text"] === "string" ? payload["text"].slice(0, 80) : ""}）`
+                        : action === "key"
+                          ? `发送按键 ${shortArg("keys")}`
+                          : action === "focus"
+                            ? `激活窗口 ${shortArg("id")}`
+                            : action;
+        if (computerSettings.confirmBeforeRun) {
+          emit({ status: "awaiting_approval", summary: `等待确认界面操作：${actionLabel}`, commandText: actionLabel });
+          const approved = await callbacks.onRequestApproval({
+            id,
+            kind: "command",
+            title: "请求操作本机界面",
+            commandDisplay: actionLabel,
+            reason,
+          });
+          if (!approved) {
+            const record = emit({
+              status: "rejected",
+              summary: `用户拒绝界面操作：${actionLabel}`,
+              commandText: actionLabel,
+            });
+            return { record, resultForModel: { approved: false, message: "用户拒绝了该界面操作" } };
+          }
+        }
+        emit({ status: "running", summary: `正在执行：${actionLabel}`, commandText: actionLabel });
+        const result = await computerUseAction(action, payload);
+        if (action === "screenshot" && result.path) {
+          const width = result.width ?? 0;
+          const height = result.height ?? 0;
+          const record = emit({
+            status: "complete",
+            summary: `已截取主屏幕（${width}×${height}）`,
+            outputPaths: [result.path],
+            previewImages: [{
+              localPath: result.path,
+              previewUrl: toMediaSrc(result.path),
+              title: "主屏幕截图",
+              width,
+              height,
+            }],
+          });
+          return {
+            record,
+            resultForModel: {
+              ok: true,
+              path: result.path,
+              width,
+              height,
+              note: "截图已作为下一轮多模态图片附上，请查看图片后再决定下一步界面操作。",
+            },
+          };
+        }
+        if (action === "windows") {
+          const windows = result.windows ?? [];
+          const record = emit({ status: "complete", summary: `发现 ${windows.length} 个可见窗口` });
+          return { record, resultForModel: { ok: true, windows: windows.slice(0, 30) } };
+        }
+        if (action === "elements") {
+          const elements = result.elements ?? [];
+          const record = emit({ status: "complete", summary: `读取到 ${elements.length} 个 UIA 元素` });
+          return { record, resultForModel: { ok: true, elements: elements.slice(0, 260) } };
+        }
+        const record = emit({
+          status: "complete",
+          summary: `已完成界面操作：${actionLabel}`,
+          commandText: actionLabel,
+        });
+        return { record, resultForModel: result };
+      }
+
+      case "browser_bridge": {
+        if (!computerSettings.enabled) {
+          return rejectByPolicy("已在「设置 → 操作电脑」中关闭「操作电脑」");
+        }
+        if (!computerSettings.browserEnabled) {
+          return rejectByPolicy("已在「设置 → 操作电脑」中关闭「浏览器」权限");
+        }
+        const action = typeof call.args["action"] === "string" ? call.args["action"].trim().toLowerCase() : "";
+        if (!action) {
+          const record = emit({ status: "failed", summary: "缺少浏览器桥接 action" });
+          return { record, resultForModel: { error: "缺少 action" } };
+        }
+        const reason =
+          typeof call.args["reason"] === "string" && call.args["reason"].trim()
+            ? call.args["reason"].trim()
+            : `执行浏览器桥接操作 ${action}`;
+        const targetUrl = typeof call.args["url"] === "string" ? call.args["url"].trim() : "";
+        const isUrlAction = action === "open" || action === "navigate";
+        if (isUrlAction) {
+          let validUrl = targetUrl === "about:blank";
+          if (!validUrl) {
+            try {
+              const parsed = new URL(targetUrl);
+              validUrl = parsed.protocol === "http:" || parsed.protocol === "https:";
+            } catch {
+              validUrl = false;
+            }
+          }
+          if (!validUrl) {
+            return rejectByPolicy("浏览器操作仅支持 http / https / about:blank 地址", targetUrl);
+          }
+          if (targetUrl !== "about:blank") {
+            const siteBlocked = checkBrowserUrlPolicy(
+              targetUrl,
+              computerSettings.browserAllowedSites,
+              computerSettings.browserBlockedSites,
+              computerSettings.browserAllowAllSites,
+            );
+            if (siteBlocked) return rejectByPolicy(siteBlocked, targetUrl);
+          }
+        }
+        const payload: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(call.args)) {
+          if (key === "action" || key === "reason") continue;
+          payload[key] = value;
+        }
+        const actionLabel =
+          isUrlAction ? `${action} ${targetUrl}`.slice(0, 160) : action;
+        const needsApproval = computerSettings.confirmBeforeRun && action !== "status" && action !== "tabs";
+        if (needsApproval) {
+          emit({ status: "awaiting_approval", summary: `等待确认浏览器操作：${actionLabel}`, commandText: actionLabel });
+          const approved = await callbacks.onRequestApproval({
+            id,
+            kind: "external",
+            title: "请求操控浏览器标签页",
+            commandDisplay: actionLabel,
+            reason,
+          });
+          if (!approved) {
+            const record = emit({ status: "rejected", summary: `用户拒绝浏览器操作：${actionLabel}`, commandText: actionLabel });
+            return { record, resultForModel: { approved: false, message: "用户拒绝了该浏览器操作" } };
+          }
+          if (isUrlAction && targetUrl !== "about:blank") void rememberAuthorizedSite(targetUrl);
+        }
+        emit({ status: "running", summary: `正在执行浏览器操作：${actionLabel}`, commandText: actionLabel });
+        const result = await chromeBridgeAction(action, payload);
+        if (action === "screenshot" && result.path) {
+          const record = emit({
+            status: "complete",
+            summary: "已截取当前浏览器标签页",
+            outputPaths: [result.path],
+            previewImages: [{
+              localPath: result.path,
+              previewUrl: toMediaSrc(result.path),
+              title: "标签页截图",
+              width: 0,
+              height: 0,
+            }],
+          });
+          return { record, resultForModel: result };
+        }
+        const summary =
+          action === "status"
+            ? result.available
+              ? result.mode === "extension"
+                ? "Chrome/Edge 本地桥接扩展已连接"
+                : `浏览器调试端点可用（端口 ${result.port ?? "?"}）`
+              : "未发现浏览器调试端点"
+            : action === "tabs"
+              ? `发现 ${result.tabs?.length ?? 0} 个标签页`
+              : action === "launch"
+                ? "浏览器调试实例已就绪"
+                : action === "evaluate"
+                  ? result.ok
+                    ? "已在页面执行脚本"
+                    : "页面脚本执行返回异常，请检查 exceptionDetails"
+                  : `已完成浏览器操作：${actionLabel}`;
+        const record = emit({ status: "complete", summary, commandText: actionLabel });
+        return { record, resultForModel: result };
+      }
+
+      case "vfs_list": {
+        if (!computerSettings.enabled) return rejectByPolicy("已在「设置 → 操作电脑」中关闭「操作电脑」");
+        if (!computerSettings.allowLocalFiles) return rejectByPolicy("已在「设置 → 操作电脑」中关闭「读取本地文件与目录」权限");
+        const volume = typeof call.args["volume"] === "string" ? call.args["volume"].trim() : "";
+        const path = typeof call.args["path"] === "string" ? call.args["path"].trim() : "";
+        const entries = await vfsList(volume, path || undefined);
+        const record = emit({ status: "complete", summary: `VFS ${volume}/${path} 共 ${entries.length} 项` });
+        return { record, resultForModel: { volume, path, entries: entries.slice(0, 200) } };
+      }
+
+      case "vfs_read": {
+        if (!computerSettings.enabled) return rejectByPolicy("已在「设置 → 操作电脑」中关闭「操作电脑」");
+        if (!computerSettings.allowLocalFiles) return rejectByPolicy("已在「设置 → 操作电脑」中关闭「读取本地文件与目录」权限");
+        const volume = typeof call.args["volume"] === "string" ? call.args["volume"].trim() : "";
+        const path = typeof call.args["path"] === "string" ? call.args["path"].trim() : "";
+        if (!path) return rejectByPolicy("vfs_read 需要相对文件路径");
+        const offsetChars = typeof call.args["offsetChars"] === "number" ? Math.max(0, Math.trunc(call.args["offsetChars"])) : undefined;
+        const maxChars = typeof call.args["maxChars"] === "number" ? Math.max(1, Math.trunc(call.args["maxChars"])) : undefined;
+        const result = await vfsRead(volume, path, offsetChars, maxChars);
+        const record = emit({
+          status: "complete",
+          summary: `已读取 VFS ${volume}/${result.path}（${result.byteSize} 字节${result.truncated ? "，已截断" : ""}）`,
+        });
+        return { record, resultForModel: { volume, ...result } };
+      }
+
+      case "vfs_write": {
+        if (!computerSettings.enabled) return rejectByPolicy("已在「设置 → 操作电脑」中关闭「操作电脑」");
+        if (!computerSettings.allowLocalFiles) return rejectByPolicy("已在「设置 → 操作电脑」中关闭「读取本地文件与目录」权限");
+        const volume = typeof call.args["volume"] === "string" ? call.args["volume"].trim() : "";
+        const path = typeof call.args["path"] === "string" ? call.args["path"].trim() : "";
+        if (!path) return rejectByPolicy("vfs_write 需要相对文件路径");
+        const content = typeof call.args["content"] === "string" ? call.args["content"] : "";
+        const append = call.args["append"] === true;
+        if (computerSettings.confirmBeforeRun) {
+          emit({ status: "awaiting_approval", summary: `等待确认写入 VFS：${volume}/${path}`, commandText: `${volume}/${path}` });
+          const approved = await callbacks.onRequestApproval({
+            id,
+            kind: "command",
+            title: "请求写入 Agent VFS 文件",
+            commandDisplay: `${volume}/${path}`,
+            reason: `写入 VFS 文件（${content.length} 字节${append ? "，追加" : ""}）`,
+          });
+          if (!approved) {
+            const record = emit({ status: "rejected", summary: `用户取消写入 VFS：${volume}/${path}` });
+            return { record, resultForModel: { approved: false } };
+          }
+        }
+        const result = await vfsWrite(volume, path, content, append);
+        const record = emit({ status: "complete", summary: `已写入 VFS ${volume}/${result.path}（${result.byteSize} 字节）` });
+        return { record, resultForModel: { volume, ...result } };
+      }
+
+      case "vfs_delete": {
+        if (!computerSettings.enabled) return rejectByPolicy("已在「设置 → 操作电脑」中关闭「操作电脑」");
+        if (!computerSettings.allowLocalFiles) return rejectByPolicy("已在「设置 → 操作电脑」中关闭「读取本地文件与目录」权限");
+        const volume = typeof call.args["volume"] === "string" ? call.args["volume"].trim() : "";
+        const path = typeof call.args["path"] === "string" ? call.args["path"].trim() : "";
+        if (!path) return rejectByPolicy("vfs_delete 需要相对文件路径");
+        if (computerSettings.confirmBeforeRun) {
+          emit({ status: "awaiting_approval", summary: `等待确认删除 VFS：${volume}/${path}`, commandText: `${volume}/${path}` });
+          const approved = await callbacks.onRequestApproval({
+            id,
+            kind: "command",
+            title: "请求删除 Agent VFS 文件",
+            commandDisplay: `${volume}/${path}`,
+            reason: "删除 VFS 文件或空目录",
+          });
+          if (!approved) {
+            const record = emit({ status: "rejected", summary: `用户取消删除 VFS：${volume}/${path}` });
+            return { record, resultForModel: { approved: false } };
+          }
+        }
+        const result = await vfsDelete(volume, path);
+        const record = emit({ status: "complete", summary: `已删除 VFS ${volume}/${path}` });
+        return { record, resultForModel: { volume, ...result } };
       }
 
       default: {

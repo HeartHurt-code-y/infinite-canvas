@@ -214,6 +214,13 @@ export function DesktopPluginIcon({
           <path fill="#1A73E8" d="M9 11.77a2.77 2.77 0 1 0 0-5.54 2.77 2.77 0 0 0 0 5.54" />
         </svg>
       );
+    case "PluginNotion":
+      return (
+        <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true" focusable="false">
+          <rect x="1.5" y="1.5" width="15" height="15" rx="3.2" fill="#fff" stroke="#000" strokeWidth="1.1" />
+          <path fill="#000" d="M6 5.2h1.45l3.6 5.5V5.2H12v7.6h-1.4L7 7.3v5.5H6z" />
+        </svg>
+      );
     case "PluginFfmpeg":
       return (
         <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 46 46" fill="none" className={className} aria-hidden="true" focusable="false">

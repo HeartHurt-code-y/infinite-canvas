@@ -963,18 +963,19 @@ pub async fn desktop_agent_detect_plugins(
         });
     }
 
-    // 3. CLI 类插件并行探测（飞书 lark-cli / npm / 百度网盘 bdpan / GitHub gh / OpenCLI / Blender CLI / ComfyUI 服务）
+    // 3. CLI 类插件并行探测（飞书 lark-cli / npm / 百度网盘 bdpan / GitHub gh / OpenCLI / Notion / Blender CLI / ComfyUI 服务）
     let http_client = state.providers.client().clone();
     let manual_comfy_url = comfyui_url
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty());
-    let (feishu, npm, bdpan, github, opencli, blender_cli, blender_exe, comfy_detection) = tokio::join!(
+    let (feishu, npm, bdpan, github, opencli, notion, blender_cli, blender_exe, comfy_detection) = tokio::join!(
         run_cli_version_probe("lark-cli", &["--version"]),
         run_cli_version_probe("npm", &["--version"]),
         run_cli_version_probe("bdpan", &["--version", "--no-check-update"]),
         run_cli_version_probe("gh", &["--version"]),
         run_cli_version_probe("opencli", &["--version"]),
+        run_cli_version_probe("notion", &["--version"]),
         run_cli_version_probe("blender", &["--version"]),
         async {
             tokio::task::spawn_blocking(find_blender_executable)
@@ -1173,6 +1174,23 @@ pub async fn desktop_agent_detect_plugins(
             selector: "opencli@public".to_string(),
             available: false,
             detail: "未检测到 opencli，可在授权后通过自定义 CLI 工具链执行".to_string(),
+            executable_path: None,
+            version: None,
+        },
+    });
+
+    results.push(match notion {
+        Some((exe, ver)) => DesktopPluginDetection {
+            selector: "notion@public".to_string(),
+            available: true,
+            detail: "已检测到 Notion 命令行工具，可在授权后读取页面与数据库".to_string(),
+            executable_path: Some(exe),
+            version: ver,
+        },
+        None => DesktopPluginDetection {
+            selector: "notion@public".to_string(),
+            available: false,
+            detail: "未检测到 Notion 命令行工具；可在本机接入 Notion 官方 MCP 或导出 Markdown/CSV 后上传".to_string(),
             executable_path: None,
             version: None,
         },
@@ -2382,4 +2400,491 @@ pub async fn desktop_agent_open_external(
             .command()?;
     }
     Ok(trimmed.to_string())
+}
+
+// ============================================================================
+// 扩展本地工具（对齐 LibTV libtv-desktop-local 14 工具与 SQLite 7 表内核）
+// ============================================================================
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyPatchHunk {
+    pub target: String,
+    pub replacement: String,
+    pub replace_all: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyPatchRequest {
+    pub path: String,
+    pub mode: Option<String>,
+    pub content: Option<String>,
+    pub hunks: Option<Vec<ApplyPatchHunk>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyPatchResult {
+    pub path: String,
+    pub bytes_written: usize,
+    pub applied_hunks: usize,
+    pub sha256: String,
+}
+
+#[tauri::command]
+pub async fn desktop_agent_apply_patch(
+    request: ApplyPatchRequest,
+) -> CommandResult<ApplyPatchResult> {
+    ensure_computer_capability(
+        super::general_settings::is_computer_local_files_allowed(),
+        "写入或修补本地文件",
+    )
+    .command()?;
+
+    let raw_path = request.path.trim();
+    if raw_path.is_empty() {
+        return Err(BackendError::validation("目标文件路径不能为空", Value::Null)).command();
+    }
+    let path = PathBuf::from(raw_path);
+    if !path.is_absolute() {
+        return Err(BackendError::validation(
+            "apply_patch 必须使用绝对文件路径",
+            json!({ "path": raw_path }),
+        ))
+        .command();
+    }
+    let normalized_lower = raw_path.replace('\\', "/").to_lowercase();
+    for forbidden in ["/windows/system32", "c:/windows/", "/system/", "/etc/", "/usr/bin"] {
+        if normalized_lower.contains(forbidden) {
+            return Err(BackendError::validation(
+                "禁止修改系统核心目录中的文件",
+                json!({ "path": raw_path }),
+            ))
+            .command();
+        }
+    }
+
+    let mode = request.mode.as_deref().unwrap_or("patch");
+    let (next_content, applied_hunks) = match mode {
+        "create" | "overwrite" => {
+            if mode == "create" && path.exists() {
+                return Err(BackendError::Conflict(format!("文件已存在：{raw_path}"))).command();
+            }
+            let content = request.content.unwrap_or_default();
+            (content, 1usize)
+        }
+        _ => {
+            let existing = std::fs::read_to_string(&path)
+                .map_err(|error| {
+                    BackendError::validation(
+                        format!("读取待修补文件失败：{error}"),
+                        json!({ "path": raw_path }),
+                    )
+                })
+                .command()?;
+            let hunks = request.hunks.unwrap_or_default();
+            if hunks.is_empty() {
+                return Err(BackendError::validation("patch 模式至少需要 1 个替换块", Value::Null))
+                    .command();
+            }
+            let mut updated = existing;
+            let mut count = 0usize;
+            for hunk in hunks {
+                if hunk.target.is_empty() || !updated.contains(&hunk.target) {
+                    return Err(BackendError::Conflict(format!(
+                        "目标文本未在文件中匹配：{}",
+                        hunk.target.chars().take(80).collect::<String>()
+                    )))
+                    .command();
+                }
+                if hunk.replace_all.unwrap_or(false) {
+                    updated = updated.replace(&hunk.target, &hunk.replacement);
+                } else {
+                    updated = updated.replacen(&hunk.target, &hunk.replacement, 1);
+                }
+                count += 1;
+            }
+            (updated, count)
+        }
+    };
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(BackendError::from)
+            .command()?;
+    }
+    let tmp_path = path.with_extension(format!("tmp-{}", &Uuid::new_v4().simple().to_string()[..8]));
+    std::fs::write(&tmp_path, next_content.as_bytes())
+        .map_err(BackendError::from)
+        .command()?;
+    std::fs::rename(&tmp_path, &path)
+        .or_else(|_| {
+            let res = std::fs::write(&path, next_content.as_bytes());
+            let _ = std::fs::remove_file(&tmp_path);
+            res
+        })
+        .map_err(BackendError::from)
+        .command()?;
+
+    use sha2::{Digest as _, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(next_content.as_bytes());
+    let digest = hex::encode(hasher.finalize());
+
+    Ok(ApplyPatchResult {
+        path: path.to_string_lossy().into_owned(),
+        bytes_written: next_content.len(),
+        applied_hunks,
+        sha256: digest,
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedSceneCut {
+    pub index: usize,
+    pub timestamp_sec: f64,
+    pub frame_path: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectScenesResult {
+    pub video_path: String,
+    pub output_dir: String,
+    pub threshold: f64,
+    pub scenes: Vec<DetectedSceneCut>,
+}
+
+#[tauri::command]
+pub async fn desktop_agent_detect_scenes(
+    app: AppHandle,
+    state: State<'_, BackendState>,
+    video_path: String,
+    threshold: Option<f64>,
+    max_frames: Option<usize>,
+) -> CommandResult<DetectScenesResult> {
+    ensure_computer_capability(
+        super::general_settings::is_computer_local_files_allowed(),
+        "分析本地视频镜头",
+    )
+    .command()?;
+
+    let trimmed = video_path.trim();
+    if trimmed.is_empty() || !Path::new(trimmed).is_file() {
+        return Err(BackendError::validation("视频文件不存在", json!({ "videoPath": trimmed })))
+            .command();
+    }
+    let (ffmpeg, _) = resolve_ffmpeg_and_ffprobe(&state).await.command()?;
+    let scene_threshold = threshold.unwrap_or(0.32).clamp(0.05, 0.95);
+    let limit = max_frames.unwrap_or(16).clamp(1, 48);
+
+    let base_dir = app
+        .path()
+        .app_local_data_dir()
+        .or_else(|_| app.path().download_dir())
+        .map_err(|error| BackendError::Conflict(error.to_string()))
+        .command()?;
+    let output_dir = base_dir
+        .join("agent-scenes")
+        .join(format!("scene-{}", &Uuid::new_v4().simple().to_string()[..8]));
+    std::fs::create_dir_all(&output_dir)
+        .map_err(BackendError::from)
+        .command()?;
+
+    let pattern = output_dir.join("scene_%03d.jpg");
+    let filter = format!("select='eq(n,0)+gt(scene,{scene_threshold:.3})',showinfo");
+    let mut command = Command::new(&ffmpeg);
+    command.args([
+        "-hide_banner",
+        "-y",
+        "-i",
+        trimmed,
+        "-vf",
+        &filter,
+        "-vsync",
+        "vfr",
+        "-frames:v",
+        &limit.to_string(),
+        "-q:v",
+        "3",
+        &pattern.to_string_lossy(),
+    ]);
+    configure_command_no_window(&mut command);
+
+    let output = tokio::time::timeout(Duration::from_secs(180), command.output())
+        .await
+        .map_err(|_| BackendError::protocol("视频镜头检测超时（超过 180 秒）", Value::Null))
+        .command()?
+        .map_err(|error| BackendError::protocol(format!("启动 FFmpeg 镜头检测失败：{error}"), Value::Null))
+        .command()?;
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    static PTS_TIME_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"pts_time:([0-9]+(?:\.[0-9]+)?)").expect("valid pts regex"));
+    let timestamps: Vec<f64> = PTS_TIME_RE
+        .captures_iter(&stderr)
+        .filter_map(|cap| cap.get(1)?.as_str().parse::<f64>().ok())
+        .collect();
+
+    let mut frames: Vec<PathBuf> = std::fs::read_dir(&output_dir)
+        .map_err(BackendError::from)
+        .command()?
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|p| p.is_file())
+        .collect();
+    frames.sort();
+
+    let scenes = frames
+        .into_iter()
+        .enumerate()
+        .map(|(idx, frame)| DetectedSceneCut {
+            index: idx + 1,
+            timestamp_sec: timestamps.get(idx).copied().unwrap_or(0.0),
+            frame_path: frame.to_string_lossy().into_owned(),
+        })
+        .collect();
+
+    Ok(DetectScenesResult {
+        video_path: trimmed.to_string(),
+        output_dir: output_dir.to_string_lossy().into_owned(),
+        threshold: scene_threshold,
+        scenes,
+    })
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubtitleCueInput {
+    pub start_sec: f64,
+    pub end_sec: f64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddSubtitleResult {
+    pub output_path: String,
+    pub srt_path: String,
+    pub cue_count: usize,
+}
+
+fn format_srt_timestamp(sec: f64) -> String {
+    let clamped = sec.max(0.0);
+    let total_ms = (clamped * 1000.0).round() as u64;
+    let ms = total_ms % 1000;
+    let total_sec = total_ms / 1000;
+    let s = total_sec % 60;
+    let m = (total_sec / 60) % 60;
+    let h = total_sec / 3600;
+    format!("{h:02}:{m:02}:{s:02},{ms:03}")
+}
+
+#[tauri::command]
+pub async fn desktop_agent_add_subtitle(
+    app: AppHandle,
+    state: State<'_, BackendState>,
+    video_path: String,
+    cues: Vec<SubtitleCueInput>,
+    srt_path: Option<String>,
+) -> CommandResult<AddSubtitleResult> {
+    ensure_computer_capability(
+        super::general_settings::is_computer_local_files_allowed(),
+        "为本地视频叠加字幕",
+    )
+    .command()?;
+
+    let trimmed = video_path.trim();
+    if trimmed.is_empty() || !Path::new(trimmed).is_file() {
+        return Err(BackendError::validation("源视频文件不存在", json!({ "videoPath": trimmed })))
+            .command();
+    }
+    let (ffmpeg, _) = resolve_ffmpeg_and_ffprobe(&state).await.command()?;
+    let base_downloads = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().app_local_data_dir())
+        .map_err(|error| BackendError::Conflict(error.to_string()))
+        .command()?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let out_dir = base_downloads
+        .join("无限画布")
+        .join("Agent字幕")
+        .join(format!("{stamp}-{}", &Uuid::new_v4().simple().to_string()[..6]));
+    std::fs::create_dir_all(&out_dir)
+        .map_err(BackendError::from)
+        .command()?;
+
+    let (resolved_srt, cue_count) = if let Some(existing) = srt_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if !Path::new(existing).is_file() {
+            return Err(BackendError::validation("字幕文件不存在", json!({ "srtPath": existing })))
+                .command();
+        }
+        (PathBuf::from(existing), cues.len())
+    } else {
+        if cues.is_empty() {
+            return Err(BackendError::validation("字幕条目与 srtPath 不能同时为空", Value::Null))
+                .command();
+        }
+        let mut srt_body = String::new();
+        for (index, cue) in cues.iter().enumerate() {
+            srt_body.push_str(&format!(
+                "{}\n{} --> {}\n{}\n\n",
+                index + 1,
+                format_srt_timestamp(cue.start_sec),
+                format_srt_timestamp(cue.end_sec.max(cue.start_sec + 0.2)),
+                cue.text.trim()
+            ));
+        }
+        let generated_srt = out_dir.join("subtitles.srt");
+        std::fs::write(&generated_srt, srt_body.as_bytes())
+            .map_err(BackendError::from)
+            .command()?;
+        (generated_srt, cues.len())
+    };
+
+    let output_path = out_dir.join("subtitled.mp4");
+    let escaped_srt = resolved_srt
+        .to_string_lossy()
+        .replace('\\', "/")
+        .replace(':', "\\:")
+        .replace('\'', "\\'");
+    let vf = format!("subtitles='{escaped_srt}':force_style='FontSize=20,Outline=1'");
+
+    let mut command = Command::new(&ffmpeg);
+    command.args([
+        "-hide_banner",
+        "-y",
+        "-i",
+        trimmed,
+        "-vf",
+        &vf,
+        "-c:a",
+        "copy",
+        &output_path.to_string_lossy(),
+    ]);
+    configure_command_no_window(&mut command);
+    let output = tokio::time::timeout(Duration::from_secs(300), command.output())
+        .await
+        .map_err(|_| BackendError::protocol("字幕烧录超时（超过 300 秒）", Value::Null))
+        .command()?
+        .map_err(|error| BackendError::protocol(format!("启动 FFmpeg 字幕烧录失败：{error}"), Value::Null))
+        .command()?;
+    if !output.status.success() {
+        return Err(BackendError::protocol(
+            format!("FFmpeg 字幕烧录失败：{}", truncate_utf8_tail(&output.stderr, 1200)),
+            Value::Null,
+        ))
+        .command();
+    }
+
+    Ok(AddSubtitleResult {
+        output_path: output_path.to_string_lossy().into_owned(),
+        srt_path: resolved_srt.to_string_lossy().into_owned(),
+        cue_count,
+    })
+}
+
+#[tauri::command]
+pub async fn desktop_agent_session_list(
+    state: State<'_, BackendState>,
+    canvas_id: String,
+) -> CommandResult<Vec<super::storage::AgentSessionRecord>> {
+    state.storage.list_agent_sessions(&canvas_id).command()
+}
+
+#[tauri::command]
+pub async fn desktop_agent_session_upsert(
+    state: State<'_, BackendState>,
+    input: super::storage::AgentSessionUpsertInput,
+) -> CommandResult<super::storage::AgentSessionRecord> {
+    state.storage.upsert_agent_session(input).command()
+}
+
+#[tauri::command]
+pub async fn desktop_agent_session_delete(
+    state: State<'_, BackendState>,
+    session_id: String,
+) -> CommandResult<bool> {
+    state.storage.delete_agent_session(&session_id).command()
+}
+
+#[tauri::command]
+pub async fn desktop_agent_message_append(
+    state: State<'_, BackendState>,
+    input: super::storage::AgentMessageAppendInput,
+) -> CommandResult<super::storage::AgentMessageRecord> {
+    state.storage.append_agent_message(input).command()
+}
+
+#[tauri::command]
+pub async fn desktop_agent_message_list(
+    state: State<'_, BackendState>,
+    session_id: String,
+    after_seq: Option<i64>,
+) -> CommandResult<Vec<super::storage::AgentMessageRecord>> {
+    state.storage.list_agent_messages(&session_id, after_seq).command()
+}
+
+#[tauri::command]
+pub async fn desktop_agent_queue_list(
+    state: State<'_, BackendState>,
+    session_id: String,
+) -> CommandResult<Vec<super::storage::AgentQueuedCommandRecord>> {
+    state.storage.list_agent_command_queue(&session_id).command()
+}
+
+#[tauri::command]
+pub async fn desktop_agent_queue_stage(
+    state: State<'_, BackendState>,
+    input: super::storage::AgentQueueStageInput,
+) -> CommandResult<super::storage::AgentQueuedCommandRecord> {
+    state.storage.stage_agent_queued_command(input).command()
+}
+
+#[tauri::command]
+pub async fn desktop_agent_queue_operate(
+    state: State<'_, BackendState>,
+    input: super::storage::AgentQueueOperateInput,
+) -> CommandResult<bool> {
+    state.storage.operate_agent_queued_command(input).command()
+}
+
+#[tauri::command]
+pub async fn desktop_agent_session_compact(
+    state: State<'_, BackendState>,
+    session_id: String,
+    canvas_id: Option<String>,
+    summary_text: String,
+    keep_recent: Option<usize>,
+) -> CommandResult<super::storage::AgentCompactionResult> {
+    state
+        .storage
+        .compact_agent_session(&session_id, canvas_id.as_deref(), &summary_text, keep_recent.unwrap_or(6))
+        .command()
+}
+
+#[tauri::command]
+pub async fn desktop_agent_permission_get(
+    state: State<'_, BackendState>,
+    canvas_id: String,
+) -> CommandResult<super::storage::AgentProjectPermissionRecord> {
+    state.storage.get_agent_project_permission(&canvas_id).command()
+}
+
+#[tauri::command]
+pub async fn desktop_agent_permission_set(
+    state: State<'_, BackendState>,
+    input: super::storage::AgentProjectPermissionUpdate,
+) -> CommandResult<super::storage::AgentProjectPermissionRecord> {
+    state.storage.set_agent_project_permission(input).command()
+}
+
+#[tauri::command]
+pub async fn desktop_agent_acp_append(
+    state: State<'_, BackendState>,
+    input: super::storage::AgentAcpEventInput,
+) -> CommandResult<super::storage::AgentAcpEventRecord> {
+    state.storage.record_agent_acp_event(input).command()
 }

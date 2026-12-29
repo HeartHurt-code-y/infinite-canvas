@@ -1,5 +1,6 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import * as v from "valibot";
+import { ensureUploadConsent } from "./uploadConsent";
 import type { SeedanceTaskMode } from "./seedanceTasks";
 // 跨语言契约类型由 bun run codegen 使用 ts-rs 从 src-tauri 的 Rust 类型生成。
 // 手写 union 一律不再维护；需要前端独有变体时在本地联合里显式扩展（见 StagingStatus）。
@@ -1977,6 +1978,20 @@ export interface GenerationTaskClient {
 
 export const generationClient: GenerationTaskClient = {
   start: async (command) => {
+    const localUploads = (command.explicitMedia ?? []).filter((item) => {
+      const kind = item.target.kind;
+      return kind === "local_file" || kind === "local_base64_asset" || kind === "local_result" || kind === "local_asset";
+    });
+    if (localUploads.length > 0) {
+      const allowed = await ensureUploadConsent({
+        files: localUploads.map((item) => ({
+          displayName: item.displayNameSnapshot,
+          ...(item.target.kind === "local_file" ? { localPath: item.target.path } : {}),
+        })),
+        projectId: command.canvasId,
+      });
+      if (!allowed) throw new Error("已取消上传本地素材，未提交生成任务。");
+    }
     if (command.clientTaskId) {
       return invokeDesktop("start_generation", stringSchema, { command });
     }
@@ -2024,8 +2039,24 @@ export interface TextGenerationClient {
   start(this: void, command: StartTextGenerationCommand): Promise<string>;
 }
 
+async function assertMultimodalUploadConsent(command: {
+  readonly canvasId?: string;
+  readonly multimodalInputs?: readonly PromptMultimodalInput[];
+}): Promise<void> {
+  const inputs = command.multimodalInputs;
+  if (!inputs || inputs.length === 0) return;
+  const allowed = await ensureUploadConsent({
+    files: inputs.map((item) => ({ displayName: item.displayName, localPath: item.localPath })),
+    ...(command.canvasId ? { projectId: command.canvasId } : {}),
+  });
+  if (!allowed) throw new Error("已取消上传本地文件，未发送给模型服务。");
+}
+
 export const textGenerationClient: TextGenerationClient = {
-  start: (command) => invokeDesktop("start_text_generation", stringSchema, { command }),
+  start: async (command) => {
+    await assertMultimodalUploadConsent(command);
+    return invokeDesktop("start_text_generation", stringSchema, { command });
+  },
 };
 
 /** Create a separate final task from a reviewed draft using its frozen credential scope. */
@@ -2638,7 +2669,10 @@ export interface PromptNodeClient {
 }
 
 export const promptNodeClient: PromptNodeClient = {
-  run: (command, clientTaskId) => invokeDesktop("run_prompt_node", optimizedPromptResultSchema, { command, clientTaskId }),
+  run: async (command, clientTaskId) => {
+    await assertMultimodalUploadConsent(command);
+    return invokeDesktop("run_prompt_node", optimizedPromptResultSchema, { command, clientTaskId });
+  },
 };
 
 /**

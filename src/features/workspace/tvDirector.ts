@@ -288,6 +288,7 @@ const turnSchema = v.object({
   desktopPlugins: v.optional(v.array(v.string())),
   desktopTools: v.optional(v.array(desktopToolRecordSchema)),
   folderPromptReason: v.optional(v.string()),
+  reasoning: v.optional(v.string()),
 });
 const generationModeSchema = v.picklist(["manual", "automatic"]);
 const historySchema = v.object({
@@ -296,6 +297,7 @@ const historySchema = v.object({
   directorRoleId: v.optional(v.string()),
   generationMode: v.optional(generationModeSchema),
   docked: v.optional(v.boolean()),
+  dockSide: v.optional(v.picklist(["left", "right"])),
   threads: v.array(v.object({ id: v.string(), title: v.string(), turns: v.array(turnSchema),
     createdAt: v.optional(v.number()), updatedAt: v.optional(v.number()),
     generationMode: v.optional(generationModeSchema), role: v.optional(directorRoleBindingSchema) })),

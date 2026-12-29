@@ -89,12 +89,23 @@ const FlagRuleSchema = v.object({
   overrides: v.optional(v.record(v.string(), v.boolean())),
 });
 
+const ToolbarActionSchema = v.object({
+  id: v.picklist(["node.download", "node.preview"]),
+  label: LocalizedTextSchema,
+  icon: v.pipe(v.string(), v.minLength(1), v.maxLength(100)),
+  keywords: v.optional(v.pipe(v.array(LocalizedTextSchema), v.maxLength(20))),
+  unavailable: v.optional(v.pipe(v.string(), v.maxLength(200))),
+  flag: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(100))),
+  flagInvert: v.optional(v.boolean()),
+});
+
 const LooseConfigSchema = v.object({
   schemaVersion: v.literal(1),
   revision: v.optional(v.pipe(v.string(), v.maxLength(100))),
   catalog: v.object({
     enabled: v.boolean(),
     sections: v.pipe(v.array(LooseSectionSchema), v.maxLength(20)),
+    toolbarActions: v.optional(v.pipe(v.array(ToolbarActionSchema), v.maxLength(2))),
   }),
   flags: v.optional(v.record(v.string(), FlagRuleSchema)),
 });
@@ -103,6 +114,7 @@ export type RemoteFlagRule = v.InferOutput<typeof FlagRuleSchema>;
 export type RemoteLeafItem = v.InferOutput<typeof LooseLeafItemSchema>;
 export type RemoteGroupItem = v.InferOutput<typeof LooseGroupItemSchema>;
 export type RemoteSection = v.InferOutput<typeof LooseSectionSchema>;
+export type RemoteToolbarAction = v.InferOutput<typeof ToolbarActionSchema>;
 export type RemoteFeatureConfig = v.InferOutput<typeof LooseConfigSchema>;
 
 interface CachedConfigRecord {
@@ -117,10 +129,18 @@ export interface HydratedFeatureSection {
   readonly cards: readonly FeatureCard[];
 }
 
+export interface HydratedToolbarAction {
+  readonly id: "node.download" | "node.preview";
+  readonly label: string;
+  readonly icon: LibTVMediaIconName;
+  readonly unavailable?: string;
+}
+
 export interface HydratedFeatureCatalog {
   readonly enabled: boolean;
   readonly revision: string;
   readonly sections: readonly HydratedFeatureSection[];
+  readonly toolbarActions: readonly HydratedToolbarAction[];
 }
 
 export interface FeatureRuntimeContext {
@@ -163,6 +183,10 @@ export function parseRemoteFeatureConfig(raw: unknown): RemoteFeatureConfig | nu
     if (filteredItems.length) filteredSections.push({ ...section, items: filteredItems });
   }
 
+  const filteredToolbarActions = (parsed.output.catalog.toolbarActions ?? []).filter(
+    (action) => LOCAL_FEATURE_ICONS.has(action.icon),
+  );
+
   const seenIds = new Set<string>();
   const seenOps = new Set<string>();
   for (const section of filteredSections) {
@@ -182,6 +206,10 @@ export function parseRemoteFeatureConfig(raw: unknown): RemoteFeatureConfig | nu
       }
     }
   }
+  for (const action of filteredToolbarActions) {
+    if (seenIds.has(action.id)) return null;
+    seenIds.add(action.id);
+  }
 
   return {
     schemaVersion: 1,
@@ -189,6 +217,7 @@ export function parseRemoteFeatureConfig(raw: unknown): RemoteFeatureConfig | nu
     catalog: {
       enabled: parsed.output.catalog.enabled,
       sections: filteredSections,
+      ...(filteredToolbarActions.length ? { toolbarActions: filteredToolbarActions } : {}),
     },
     ...(parsed.output.flags !== undefined ? { flags: parsed.output.flags } : {}),
   };
@@ -416,7 +445,7 @@ export function hydrateFeatureCatalog(
   evalFlag: (key: string) => boolean = isFeatureFlagEnabled,
 ): HydratedFeatureCatalog {
   if (!config.catalog.enabled) {
-    return { enabled: false, revision: config.revision ?? "bundled", sections: [] };
+    return { enabled: false, revision: config.revision ?? "bundled", sections: [], toolbarActions: [] };
   }
   const sections: HydratedFeatureSection[] = [];
   for (const section of config.catalog.sections) {
@@ -453,10 +482,21 @@ export function hydrateFeatureCatalog(
       sections.push({ id: section.id, label: resolveText(section.title), cards });
     }
   }
+  const toolbarActions: HydratedToolbarAction[] = [];
+  for (const action of config.catalog.toolbarActions ?? []) {
+    if (!matchesFlag(action, evalFlag)) continue;
+    toolbarActions.push({
+      id: action.id,
+      label: resolveText(action.label),
+      icon: action.icon as LibTVMediaIconName,
+      ...(action.unavailable !== undefined ? { unavailable: action.unavailable } : {}),
+    });
+  }
   return {
     enabled: true,
     revision: config.revision ?? "bundled",
     sections,
+    toolbarActions,
   };
 }
 

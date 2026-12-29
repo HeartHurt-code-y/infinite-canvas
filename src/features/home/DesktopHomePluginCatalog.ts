@@ -13,6 +13,7 @@ export type DesktopPluginBrandIcon =
   | "PluginFeishu"
   | "PluginBaidu"
   | "PluginGithub"
+  | "PluginNotion"
   | "PluginOpencli"
   | "PluginBrowser"
   | "PluginChrome"
@@ -415,6 +416,44 @@ export const DESKTOP_PLUGIN_CATALOG: readonly DesktopPluginDefinition[] = [
     },
   },
   {
+    selector: "notion@public",
+    label: "Notion",
+    localApp: false,
+    group: "plugin",
+    description: "读写 Notion 页面与数据库，用于整理剧本、分镜表与项目资料（需用户自行接入 Notion MCP 或 CLI）。",
+    runtimeLabel: "Notion MCP / CLI（用户自配）",
+    samplePrompt: "读取我的 Notion 分镜数据库，整理镜头清单并规划画布节点",
+    monogram: "N",
+    tileColor: "#FFFFFF",
+    tileTextColor: "#000000",
+    brandIcon: "PluginNotion",
+    showInComposerMenu: true,
+    detail: {
+      subtitle: "读写 Notion 文档与数据库",
+      description:
+        "让 Agent 按 Notion 页面与数据库结构读取剧本、分镜表与资料库。本应用不内置 Notion 凭据与客户端：需先在本机接入 Notion 官方 MCP 或可用的 Notion 命令行工具，Agent 会先检测可用工具，缺失时如实说明并给出接入指引，不会虚构读写结果。",
+      showcaseGradient:
+        "radial-gradient(circle at 82% 18%, rgba(255, 255, 255, 0.22), transparent 46%), linear-gradient(125deg, #1f1f1f 0%, #3a3a3a 52%, #242424 100%)",
+      promptTagColor: "#e6e6e6",
+      samplePrompts: [
+        "检查本机是否已接入 Notion 工具，并说明可用的读写能力。",
+        "读取我指定的 Notion 分镜数据库，整理成镜头清单。",
+        "把当前画布的镜头脚本整理成适合写入 Notion 的 Markdown 表格。",
+      ],
+      skill: {
+        name: "notion",
+        description:
+          "先核查本机可用的 Notion MCP / CLI 工具，再按授权读取或整理页面与数据库内容；无可用工具时如实告知并给出接入指引。",
+      },
+      capabilities: ["notion-pages", "notion-databases", "storyboard-sync", "shell-approval"],
+      install: {
+        canAutoInstall: false,
+        docsUrl: "https://developers.notion.com/docs/get-started-with-mcp",
+        docsLabel: "Notion MCP 接入说明",
+      },
+    },
+  },
+  {
     selector: "opencli@public",
     label: "OpenCLI",
     localApp: false,
@@ -482,6 +521,7 @@ export const DESKTOP_PLUGIN_DISPLAY_ORDER = [
   "comfyui@public",
   "feishu@public",
   "github@public",
+  "notion@public",
   "opencli@public",
 ] as const;
 
@@ -492,6 +532,7 @@ export const DESKTOP_PLUGIN_SUMMARIES: Readonly<Record<string, string>> = {
   "comfyui@public": "直连 ComfyUI HTTP API，支持自定义服务地址",
   "feishu@public": "操作飞书文档、表格、消息与日程",
   "github@public": "调用本机 gh CLI 查询与管理 GitHub 仓库",
+  "notion@public": "读写 Notion 文档与数据库（需自配 MCP 或 CLI）",
   "opencli@public": "调用本机 opencli 命令行工具，执行结构化网站或脚本工作流",
 };
 

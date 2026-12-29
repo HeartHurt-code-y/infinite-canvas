@@ -805,6 +805,7 @@ export interface OutputNodeData extends CanvasNodeOrganization {
     | "video_edit"
     | "video_preparation"
     | "av_separation"
+    | "video_dubbing"
     | "shot_breakdown"
     | "long_video"
     | "ai_media"
@@ -2550,6 +2551,7 @@ export function outputNodeReferenceTarget(node: OutputNodeData): MediaReferenceT
     node.origin === "download" ||
     node.origin === "video_preparation" ||
     node.origin === "av_separation" ||
+    node.origin === "video_dubbing" ||
     node.origin === "shot_breakdown" ||
     node.origin === "long_video" ||
     node.origin === "ai_media" ||

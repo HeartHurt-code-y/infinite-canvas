@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type Ref, type SetStateAction } from "react";
-import { ArrowRight, FolderOpen, PanelsTopLeft, ShieldAlert, Terminal, X, type LucideIcon } from "lucide-react";
+import { ArrowRight, FolderOpen, Minimize2, PanelsTopLeft, Plug, Share2, ShieldAlert, ShieldCheck, Terminal, X, type LucideIcon } from "lucide-react";
 import * as v from "valibot";
 import { CanvasSelect } from "../../components/CanvasSelect";
 import { registerReferenceSlot } from "./canvasMcpControls";
@@ -15,7 +15,7 @@ import {
   backendErrorMessage, formatRawBackendError, generalSettingsClient, generationClient, getAgentAutoGenerateEnabled,
   getAgentCompletionNotification, isDesktopRuntime, pickPromptMultimodalFiles, promptMultimodalDefinitionForPath,
   promptNodeClient, subscribeAgentSettings, subscribeGenerationTextDeltas,
-  readPromptMultimodalFiles, type AgentCompletionNotification, type GenerationTaskSummary, type PromptReferenceInput,
+  readPromptMultimodalFiles, type AgentCompletionNotification, type GenerationTaskSummary, type PromptMultimodalInput, type PromptReferenceInput,
 } from "../../lib/backend";
 import type { HomeComposerAttachment, HomeComposerPluginMention } from "../home/DesktopHomePluginCatalog";
 import {
@@ -69,11 +69,72 @@ import {
 } from "./screenplayCreation";
 import { directorResizeEdges, useDirectorFloatingWindow } from "./useDirectorFloatingWindow";
 import { createPortal } from "react-dom";
+import {
+  appendAgentMessage,
+  compactAgentSession,
+  formatThreadAsShareMarkdown,
+  getAgentProjectPermission,
+  listQueuedCommands,
+  operateQueuedCommand,
+  recordAgentAcpEvent,
+  setAgentProjectPermission,
+  splitReasoningAndContent,
+  stageQueuedCommand,
+  upsertAgentSession,
+  type AgentClarificationQuestion,
+  type AgentProjectPermissionRecord,
+  type AgentQueuedCommandRecord,
+} from "./agentLocalRuntime";
+import {
+  TvDirectorDesktopHotPresets,
+  TvDirectorMcpQuickEntry,
+  TvDirectorPermissionDialog,
+  TvDirectorQuestionPager,
+  TvDirectorQueuedCommands,
+  TvDirectorReasoningBlock,
+  TvDirectorSlashSkillMenu,
+} from "./TvDirectorAgentSubtrees";
 import "./CanvasTvDirector.css";
 
 type ScreenplayAction = { readonly kind: "answer"; readonly brief: ScreenplayBrief } | { readonly kind: "episode" };
 const DIRECTOR_NOTIFICATION_KEY = "tv-director:completion-notification";
 const DIRECTOR_DOCK_WIDTH_KEY = "tv-director:dock-width";
+const AGENT_TOOL_TIMEOUT_MS = 11 * 60 * 1000;
+const AGENT_MAX_PARALLEL_TOOLS = 5;
+
+async function runWithAgentToolTimeout<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<T>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error("工具执行超时（超过 11 分钟）")), AGENT_TOOL_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+async function mapWithAgentConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const runnerCount = Math.min(Math.max(1, limit), items.length);
+  const runners = Array.from({ length: runnerCount }, async () => {
+    while (true) {
+      const index = cursor;
+      cursor += 1;
+      if (index >= items.length) return;
+      results[index] = await worker(items[index]!);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
 
 export interface HomeDirectorLaunchRequest {
   readonly id: string;
@@ -123,38 +184,6 @@ const storyboardWelcomeIcons: Partial<Record<DirectorWelcomeAction, string>> = {
   skill: "skill", canvas: "skill", presets: "script", adapt: "adaptation", storyboard: "storyboard", optimize: "storyboard",
 };
 
-function StoryboardWelcomeOrb() {
-  const noiseId = "storyboard-orb-" + useId();
-  return <span className="tv-director__orb" aria-hidden="true">
-    <svg className="tv-director__orb-filter" width="0" height="0">
-      <defs>
-        <filter id={noiseId} x="-200%" y="-200%" width="500%" height="500%" colorInterpolationFilters="sRGB">
-          <feTurbulence type="fractalNoise" baseFrequency=".0225" numOctaves={3} result="noise" />
-          <feColorMatrix type="matrix" values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 40 -15" result="alpha" />
-          <feComposite operator="in" in="SourceGraphic" in2="alpha" />
-          <feDisplacementMap in2="noise" scale={300} xChannelSelector="R" yChannelSelector="G" />
-        </filter>
-      </defs>
-    </svg>
-    <span className="tv-director__orb-surface">
-      <span className="tv-director__orb-base" />
-      <span className="tv-director__orb-glow tv-director__orb-glow--outer" />
-      <span className="tv-director__orb-glow tv-director__orb-glow--middle" />
-      <span className="tv-director__orb-glow tv-director__orb-glow--center" />
-      <span className="tv-director__orb-highlight" />
-      <span className="tv-director__orb-depth" />
-      <span className="tv-director__orb-blob tv-director__orb-blob--right" />
-      <span className="tv-director__orb-blob tv-director__orb-blob--left" />
-      <span className="tv-director__orb-wave tv-director__orb-wave--lower" />
-      <span className="tv-director__orb-wave tv-director__orb-wave--upper" />
-      <span className="tv-director__orb-band" />
-      <span className="tv-director__orb-noise" style={{ filter: `url("#${noiseId}") blur(6px)` }} />
-      <span className="tv-director__orb-shine tv-director__orb-shine--bottom" />
-      <span className="tv-director__orb-shine tv-director__orb-shine--side" />
-    </span>
-  </span>;
-}
-
 function DirectorIconButton({ label, icon: Icon, onClick, pressed, disabled, size = 18, buttonRef }: {
   readonly label: string;
   readonly icon: LibTVMediaIconName | LucideIcon;
@@ -192,7 +221,8 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
   onImportLocalPaths,
   manuscriptEditorKey,
   manuscriptGuideStep, onManuscriptGuideAction,
-  screenplayEntry, screenplayNode, onScreenplayEntryHandled, onDirectorGuideStart, directorGuideStep, onDirectorGuideAdvance }: {
+  screenplayEntry, screenplayNode, onScreenplayEntryHandled, onDirectorGuideStart, directorGuideStep, onDirectorGuideAdvance,
+  onWorkingChange }: {
   readonly canvasId: string;
   readonly open: boolean;
   readonly onClose: () => void;
@@ -246,6 +276,7 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
   readonly onDirectorGuideStart: () => void;
   readonly directorGuideStep?: number | undefined;
   readonly onDirectorGuideAdvance: () => void;
+  readonly onWorkingChange?: ((working: boolean) => void) | undefined;
 }) {
   const storageKey = "canvas-tv-director:v1:" + canvasId;
   const draftStorageKey = storageKey + ":drafts";
@@ -293,6 +324,23 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
     readonly resolve: (approved: boolean) => void;
   } | null>(null);
   const [pendingHomeAutoSend, setPendingHomeAutoSend] = useState<HomeDirectorLaunchRequest | null>(null);
+  const [queuedCommands, setQueuedCommands] = useState<readonly AgentQueuedCommandRecord[]>([]);
+  const [mcpQuickOpen, setMcpQuickOpen] = useState(false);
+  const [permissionDialogOpen, setPermissionDialogOpen] = useState(false);
+  const [agentPermission, setAgentPermission] = useState<AgentProjectPermissionRecord>({
+    canvasId,
+    policy: "ask",
+    allowFiles: true,
+    allowTerminal: false,
+    allowInternet: true,
+    budgetThreshold: 0,
+    budgetSpent: 0,
+    updatedAt: 0,
+  });
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [clarificationQuestions, setClarificationQuestions] = useState<readonly AgentClarificationQuestion[]>([]);
+  const [compacting, setCompacting] = useState(false);
   const runControl = useRef<AbortController | null>(null);
   const [notification, setNotification] = useState<AgentCompletionNotification>(() =>
     isDesktopRuntime() ? getAgentCompletionNotification() : loadDirectorNotification());
@@ -376,6 +424,7 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
   const quality = history.quality ?? "auto";
   const generationMode = current.generationMode ?? "manual";
   const floating = present && !storyboard && !history.docked;
+  const dockSide = history.dockSide ?? "right";
   const floatingWindow = useDirectorFloatingWindow(floating);
   const roles = useMemo(() => [...DIRECTOR_ROLES, ...customRoles], [customRoles]);
   const savedRole = roles.find(role => role.id === (current.role?.id ?? history.directorRoleId)) ?? DIRECTOR_ROLES[0]!;
@@ -388,6 +437,110 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
   const screenplayDocked = present && screenplayPanel && history.docked === true;
   const pendingScreenplay = current.turns.some(turn => turn.screenplay && turn.status === "pending");
   const lastScreenplay = current.turns.filter(turn => turn.screenplay && turn.status === "complete").at(-1);
+
+  // 对齐 LibTV useClipTimelineObstacles：实时向 body 注入画布避让 CSS 变量
+  useLayoutEffect(() => {
+    const bodyStyle = document.body.style;
+    if (!present) {
+      bodyStyle.setProperty("--canvas-clip-left-inset", "0px");
+      bodyStyle.setProperty("--canvas-clip-right-inset", "0px");
+      bodyStyle.setProperty("--canvas-recovery-right-inset", "0px");
+      return;
+    }
+    const width = history.docked ? (screenplayPanel ? dockWidth : 340) : floating ? floatingWindow.rect.width : 0;
+    const leftInset = history.docked && dockSide === "left" ? width + 8 : 0;
+    const rightInset = history.docked && dockSide === "right" ? width + 8 : floating ? floatingWindow.rect.width + 24 : 0;
+    bodyStyle.setProperty("--canvas-clip-left-inset", `${leftInset}px`);
+    bodyStyle.setProperty("--canvas-clip-right-inset", `${rightInset}px`);
+    bodyStyle.setProperty("--canvas-recovery-right-inset", `${rightInset}px`);
+    return () => {
+      bodyStyle.setProperty("--canvas-clip-left-inset", "0px");
+      bodyStyle.setProperty("--canvas-clip-right-inset", "0px");
+      bodyStyle.setProperty("--canvas-recovery-right-inset", "0px");
+    };
+  }, [present, history.docked, dockSide, screenplayPanel, dockWidth, floating, floatingWindow.rect.width]);
+
+  // 向上同步 Agent 后台运行态，供折叠态按钮渲染工作光环
+  useEffect(() => {
+    onWorkingChange?.(busy || runningTurn != null);
+  }, [busy, runningTurn, onWorkingChange]);
+
+  // 同步当前项目桌面权限策略与预算配置（Rust SQLite）
+  useEffect(() => {
+    let active = true;
+    void getAgentProjectPermission(canvasId)
+      .then((perm) => {
+        if (active) setAgentPermission(perm);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [canvasId]);
+
+  // 加载当前会话的持久化排队指令（Rust SQLite agent_command_queue）
+  useEffect(() => {
+    let active = true;
+    void listQueuedCommands(current.id)
+      .then((rows) => {
+        if (active) setQueuedCommands(rows);
+      })
+      .catch(() => undefined);
+    void upsertAgentSession({
+      sessionId: current.id,
+      canvasId,
+      name: current.title,
+      executionMode: isDesktopRuntime() ? "local" : "cloud",
+      approvalMode: generationMode === "automatic" ? "auto" : "ask_for_approval",
+      runStatus: busy ? "running" : "idle",
+      currentRunId: inFlight.current,
+    }).catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [canvasId, current.id, current.title, generationMode, busy]);
+
+  // 当前轮次结束后自动消费最高优先级排队指令（steer 优先）
+  useEffect(() => {
+    if (busy || inFlight.current || queuedCommands.length === 0) return;
+    const next = queuedCommands[0];
+    if (!next) return;
+    const timer = window.setTimeout(() => {
+      if (inFlight.current) return;
+      void operateQueuedCommand(current.id, {
+        commandId: next.commandId,
+        action: "consume",
+        runId: `run_${Date.now()}`,
+      })
+        .then(() => {
+          setQueuedCommands((prev) => prev.filter((item) => item.commandId !== next.commandId));
+          void submitMessage({ overrideInput: next.text });
+        })
+        .catch(() => undefined);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [busy, queuedCommands, current.id]);
+
+  // `/` 斜杠触发技能检索列表
+  const slashQuery = !directing && !mention && !projectPicker && !slashDismissed
+    ? (draft.match(/^\/([^\s]*)$/)?.[1] ?? null)
+    : null;
+  const slashSkills = useMemo<readonly DirectorSkill[]>(() => {
+    if (slashQuery === null) return [];
+    const q = slashQuery.toLocaleLowerCase();
+    const list: DirectorSkill[] = [
+      ...archive.agentSkills.filter((item) => item.enabled).map((item) => ({ ...item, source: "library" as const })),
+      ...roles.map((role) => ({ ...role, source: "role" as const })),
+    ];
+    return list
+      .filter((item) => !q || item.name.toLocaleLowerCase().includes(q) || item.description?.toLocaleLowerCase().includes(q))
+      .slice(0, 12);
+  }, [slashQuery, archive.agentSkills, roles]);
+
+  useEffect(() => {
+    if (!draft.startsWith("/")) setSlashDismissed(false);
+    setSlashIndex(0);
+  }, [draft]);
   useLayoutEffect(() => {
     if (!screenplayDocked) return;
     const shell = panel.current?.closest<HTMLElement>(".workspace-shell");
@@ -1208,7 +1361,26 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
     const activeAttachments = options?.overrideAttachments ?? attachments;
     const activePlugins = options?.overridePlugins ?? desktopPlugins;
     const input = (options?.overrideInput ?? draft).trim();
-    if ((!input && !activeAttachments.length && !scriptDraft) || inFlight.current) return;
+    if (!input && !activeAttachments.length && !scriptDraft) return;
+    // 对齐 LibTV ChatQueuedMessages：运行中提交自动进入 SQLite 排队指令队列
+    if (inFlight.current) {
+      if (!input) return;
+      try {
+        const staged = await stageQueuedCommand({
+          sessionId: current.id,
+          canvasId,
+          text: input,
+          displayContent: input,
+          origin: "busy_turn_fallback",
+        });
+        setQueuedCommands((prev) => [...prev, staged]);
+        updateDraft((previous) => ({ ...previous, message: [] }), current.id);
+        toast.success("已加入待执行队列，当前轮次完成后自动接续");
+      } catch (err) {
+        setIssue(backendErrorMessage(err));
+      }
+      return;
+    }
     if (!isDesktopRuntime() || !model) {
       setIssue("请在桌面应用的设置中启用支持文本生成的模型。");
       return;
@@ -1283,8 +1455,38 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
     setBusy(true);
     setRolePanel(false);
     setSkillOpen(false);
+    setMcpQuickOpen(false);
     closeReferences();
     setMediaPicker(false);
+    // 异步投影用户消息与 RUN_STARTED AG-UI 事件到 SQLite 7 表内核
+    void upsertAgentSession({
+      sessionId: current.id,
+      canvasId,
+      name: current.title,
+      executionMode: isDesktopRuntime() ? "local" : "cloud",
+      approvalMode: generationMode === "automatic" ? "auto" : "ask_for_approval",
+      runStatus: "running",
+      currentRunId: turn.id,
+    }).catch(() => undefined);
+    void appendAgentMessage({
+      sessionId: current.id,
+      canvasId,
+      recordKind: "complete_message",
+      messageId: `u_${turn.id}`,
+      runId: turn.id,
+      role: "user",
+      contentJson: JSON.stringify({ text: turn.input, attachments: turn.attachments }),
+      projectToContext: true,
+    });
+    void recordAgentAcpEvent({
+      sessionId: current.id,
+      canvasId,
+      runId: turn.id,
+      connectionId: "local-desktop",
+      streamKey: current.id,
+      eventType: "RUN_STARTED",
+      envelopeJson: JSON.stringify({ turnId: turn.id, model: model.label, timestamp: Date.now() }),
+    });
     let preparedSkill: Awaited<ReturnType<typeof prepareDirectorSkill>> | undefined;
     let tool: "skill" | "plan" = skill ? "skill" : "plan";
     try {
@@ -1337,14 +1539,20 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
           }));
         };
 
-        const importToCanvasOnce = async (paths: readonly string[]) => {
-          const pending = paths.filter(p => !importedPathsSet.has(p));
-          if (!pending.length || !onImportLocalPaths) return;
-          await onImportLocalPaths(pending);
-          for (const p of pending) importedPathsSet.add(p);
+        let importChain: Promise<void> = Promise.resolve();
+        const importToCanvasOnce = (paths: readonly string[]): Promise<void> => {
+          const run = importChain.then(async () => {
+            const pending = paths.filter(p => !importedPathsSet.has(p));
+            if (!pending.length || !onImportLocalPaths) return;
+            await onImportLocalPaths(pending);
+            for (const p of pending) importedPathsSet.add(p);
+          });
+          importChain = run.catch(() => undefined);
+          return run;
         };
 
         let finalPlanJson: Record<string, unknown> | undefined;
+        const toolScreenshots: PromptMultimodalInput[] = [];
 
         for (let round = 0; round < MAX_ROUNDS; round += 1) {
           saveToolSteps(turn.id, {
@@ -1376,36 +1584,110 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
             modelDefinitionId: model.modelDefinitionId,
             userPrompt: agentPrompt,
             contextHistory: historySlice,
-            multimodalInputs: round === 0 ? visualMultimodalOnly : [],
+            multimodalInputs: [...(round === 0 ? visualMultimodalOnly : []), ...toolScreenshots],
             referenceInputs: round === 0 ? referencesForModel : [],
           });
 
           const parsedRound = parseDesktopAgentModelOutput(stepResult.optimizedPrompt);
 
           if (parsedRound.toolCalls && parsedRound.toolCalls.length > 0 && round < MAX_ROUNDS - 1) {
+            const calls = parsedRound.toolCalls.slice(0, 6);
             let stopForFolder: string | undefined;
-            for (const call of parsedRound.toolCalls.slice(0, 6)) {
-              const executed = await executeDesktopAgentToolCall(call, {
-                onImportToCanvas: importToCanvasOnce,
-                onProgressRecord: upsertToolRecord,
-                onRequestApproval: (request) =>
-                  new Promise<boolean>((resolve) => {
-                    setPendingApproval({
-                      turnId: turn.id,
-                      request,
-                      resolve: (approved) => {
-                        setPendingApproval(null);
-                        resolve(approved);
-                      },
-                    });
+            let approvalChain: Promise<unknown> = Promise.resolve();
+            const queueApproval = (request: DesktopAgentApprovalRequest): Promise<boolean> => {
+              const decide = async (): Promise<boolean> => {
+                // 项目级完全授权策略检查：满足对应三项能力授权时自动放行
+                const capAllowed =
+                  request.kind === "external"
+                    ? agentPermission.allowInternet
+                    : request.kind === "command"
+                      ? agentPermission.allowTerminal || agentPermission.allowFiles
+                      : agentPermission.allowFiles;
+                if (agentPermission.policy === "full_access" && capAllowed) {
+                  return true;
+                }
+                return new Promise<boolean>((resolve) => {
+                  setPendingApproval({
+                    turnId: turn.id,
+                    request,
+                    resolve: (approved) => {
+                      setPendingApproval(null);
+                      resolve(approved);
+                    },
+                  });
+                });
+              };
+              const result = approvalChain.then(decide, decide);
+              approvalChain = result.then(() => undefined, () => undefined);
+              return result;
+            };
+            type AgentCall = (typeof calls)[number];
+            const runOne = async (call: AgentCall): Promise<{
+              readonly record: DesktopAgentToolRecord;
+              readonly resultForModel: unknown;
+              readonly stopLoopWithFolderReason?: string;
+            }> => {
+              try {
+                return await runWithAgentToolTimeout(
+                  executeDesktopAgentToolCall(call, {
+                    onImportToCanvas: importToCanvasOnce,
+                    onProgressRecord: upsertToolRecord,
+                    onRequestApproval: queueApproval,
                   }),
-              });
+                );
+              } catch (failure) {
+                const message = backendErrorMessage(failure);
+                const record: DesktopAgentToolRecord = {
+                  id: crypto.randomUUID(),
+                  name: call.name,
+                  label: call.name,
+                  status: "failed",
+                  summary: message,
+                };
+                upsertToolRecord(record);
+                return { record, resultForModel: { error: message } };
+              }
+            };
+            const commit = (call: AgentCall, executed: Awaited<ReturnType<typeof runOne>>) => {
               toolTranscript.push({ tool: call.name, args: call.args, result: executed.resultForModel });
+              if (call.name === "computer_use" && call.args["action"] === "screenshot") {
+                for (const image of executed.record.previewImages ?? []) {
+                  if (toolScreenshots.some((item) => item.localPath === image.localPath)) continue;
+                  toolScreenshots.push({
+                    localPath: image.localPath,
+                    displayName: image.title || "主屏幕截图",
+                    kind: "image",
+                    mimeType: "image/png",
+                  });
+                }
+                if (toolScreenshots.length > 2) {
+                  toolScreenshots.splice(0, toolScreenshots.length - 2);
+                }
+              }
               if (executed.stopLoopWithFolderReason) {
-                stopForFolder = executed.stopLoopWithFolderReason;
-                break;
+                stopForFolder ??= executed.stopLoopWithFolderReason;
+              }
+            };
+            let batch: AgentCall[] = [];
+            const flushBatch = async () => {
+              if (batch.length === 0) return;
+              const current = batch;
+              batch = [];
+              const executedList = await mapWithAgentConcurrency(current, AGENT_MAX_PARALLEL_TOOLS, runOne);
+              for (let index = 0; index < current.length; index += 1) {
+                commit(current[index]!, executedList[index]!);
+              }
+            };
+            for (const call of calls) {
+              if (call.name === "apply_patch" || call.name === "request_local_folder") {
+                await flushBatch();
+                commit(call, await runOne(call));
+                if (stopForFolder) break;
+              } else {
+                batch.push(call);
               }
             }
+            await flushBatch();
             if (stopForFolder) {
               folderPromptReason = stopForFolder;
               const normalizedReason = stopForFolder.replace(/[。！!？?]+$/u, "");
@@ -1422,6 +1704,9 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
 
           if (parsedRound.requestFolderReason) {
             folderPromptReason = parsedRound.requestFolderReason;
+          }
+          if (parsedRound.questions && parsedRound.questions.length > 0) {
+            setClarificationQuestions(parsedRound.questions);
           }
           if (parsedRound.importPaths && parsedRound.importPaths.length > 0) {
             await importToCanvasOnce(parsedRound.importPaths).catch(() => undefined);
@@ -1478,11 +1763,41 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
         return { ...previous, message: [], attachments: [], scriptDraft: null, chosenMedia: [] };
       }, current.id);
       setDesktopPlugins([]);
-      const plan = scriptOriginal ? screenplayDirectorPlan(response) :
+      const rawPlan = scriptOriginal ? screenplayDirectorPlan(response) :
         optimizingShots ? { ...response, run: [], nodes: response.nodes.map(node => ({ ...node, target: undefined })) } : response;
+      const split = splitReasoningAndContent(rawPlan.reply);
+      const plan = split.reasoning ? { ...rawPlan, reply: split.answer || rawPlan.reply } : rawPlan;
       const saved = updateTurn(turn.id, previous => ({ ...previous, status: "complete", plan,
+        ...(split.reasoning ? { reasoning: split.reasoning } : {}),
         ...(folderPromptReason ? { folderPromptReason } : {}),
         toolSteps: directorToolSteps(previous, { id: "plan", status: "complete", detail: model.label }) }));
+      void appendAgentMessage({
+        sessionId: current.id,
+        canvasId,
+        recordKind: "complete_message",
+        messageId: `a_${turn.id}`,
+        runId: turn.id,
+        role: "assistant",
+        contentJson: JSON.stringify({ reply: plan.reply, reasoning: split.reasoning, nodes: plan.nodes.length }),
+        projectToContext: true,
+      });
+      void recordAgentAcpEvent({
+        sessionId: current.id,
+        canvasId,
+        runId: turn.id,
+        connectionId: "local-desktop",
+        streamKey: current.id,
+        eventType: "RUN_FINISHED",
+        envelopeJson: JSON.stringify({ turnId: turn.id, timestamp: Date.now() }),
+      });
+      void setAgentProjectPermission({ canvasId, budgetSpentDelta: 1 })
+        .then((nextPerm) => {
+          setAgentPermission(nextPerm);
+          if (nextPerm.budgetThreshold > 0 && nextPerm.budgetSpent >= nextPerm.budgetThreshold) {
+            toast.warning(`本项目 Agent 累计执行已达 ${nextPerm.budgetSpent} 次（设定阈值 ${nextPerm.budgetThreshold}）`);
+          }
+        })
+        .catch(() => undefined);
       if (saved && !roleCreation && !skillCreation && !optimizingShots && (panel.current || scriptOriginal)) {
         const completed: DirectorTurn = { ...turn, status: "complete", plan };
         const applied = plan.nodes.length ? applyTurn(completed) : completed;
@@ -2048,7 +2363,7 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
   const intentLabel = scriptOriginal ? "剧本原创" : intent === "script_adaptation" ? "剧本改编" : "导演执导";
   const content = (
     <>
-    <aside ref={panel} className={"tv-director" + (storyboard ? " tv-director--storyboard" : history.docked ? " tv-director--docked" : " tv-director--floating") + (!open ? " tv-director--leaving" : "")}
+    <aside ref={panel} className={"tv-director" + (storyboard ? " tv-director--storyboard" : history.docked ? (dockSide === "left" ? " tv-director--docked tv-director--docked-left" : " tv-director--docked") : " tv-director--floating") + (!open ? " tv-director--leaving" : "")}
       data-screenplay={screenplayPanel || undefined}
       style={floating ? floatingWindow.rect : undefined}
       aria-labelledby={titleId} onDragOver={event => {
@@ -2083,7 +2398,15 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
           <DirectorIconButton label="布局" icon="storyboard" size={16} pressed={headerMenu === "layout"}
             onClick={() => setHeaderMenu(headerMenu === "layout" ? null : "layout")} />
         </> : <>
-          <DirectorIconButton label={history.docked ? "切换为浮窗" : "停靠到右侧"}
+          {history.docked ? (
+            <DirectorIconButton
+              label={dockSide === "left" ? "切到右侧停靠" : "切到左侧停靠"}
+              icon="storyboard"
+              size={screenplayPanel ? 16 : 18}
+              onClick={() => save({ ...historyRef.current, dockSide: dockSide === "left" ? "right" : "left" })}
+            />
+          ) : null}
+          <DirectorIconButton label={history.docked ? "切换为浮窗" : "停靠到侧边"}
             icon={screenplayPanel ? history.docked ? PanelsTopLeft : "agent-dock-right" : "storyboard"} size={screenplayPanel ? 16 : 18}
             pressed={history.docked === true}
             onClick={() => save({ ...historyRef.current, docked: !historyRef.current.docked })} />
@@ -2135,6 +2458,28 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
           {storyboard ? <button type="button" onClick={() => { setHeaderMenu(null); onDirectorGuideStart(); }}>
             <LibTVMediaIcon name="text-file" size={16} />导演执导教程
           </button> : null}
+          <button type="button" onClick={() => { setHeaderMenu(null); setPermissionDialogOpen(true); }}>
+            <ShieldCheck size={15} aria-hidden="true" />桌面权限与预算（{agentPermission.policy === "full_access" ? "完全授权" : "逐次确认"}）
+          </button>
+          <button type="button" disabled={compacting || current.turns.length < 2} onClick={() => {
+            setCompacting(true);
+            const summary = current.turns.slice(0, -2).map((t, i) => `${i + 1}. ${t.input.slice(0, 80)}`).join("；");
+            void compactAgentSession({ sessionId: current.id, canvasId, summaryText: summary || current.title, keepRecent: 4 })
+              .then((res) => { toast.success(`已完成上下文压缩（归档 ${res.compactedCount} 条，保留 ${res.remainingCount} 条）`); })
+              .catch((err) => { toast.error(backendErrorMessage(err)); })
+              .finally(() => { setCompacting(false); setHeaderMenu(null); });
+          }}>
+            <Minimize2 size={15} aria-hidden="true" />{compacting ? "正在压缩上下文…" : "压缩当前会话上下文"}
+          </button>
+          <button type="button" disabled={current.turns.length === 0} onClick={() => {
+            const md = formatThreadAsShareMarkdown(current.title, current.turns.map(t => ({ input: t.input, reply: t.plan?.reply })));
+            void navigator.clipboard.writeText(md)
+              .then(() => toast.success("已复制当前对话 Markdown 分享文本"))
+              .catch(() => toast.error("复制分享内容失败"));
+            setHeaderMenu(null);
+          }}>
+            <Share2 size={15} aria-hidden="true" />复制分享当前对话
+          </button>
           <button type="button" onClick={() => setHeaderMenu(null)}>完成</button>
         </>}
       </div> : null}
@@ -2177,9 +2522,7 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
             onStoryboard={() => prefillDirecting(DIRECTOR_STORYBOARD_DRAFT)} />
           : !current.turns.length && !screenplayComposer ? (
             <div className="tv-director__welcome">
-              {storyboard ? <StoryboardWelcomeOrb /> :
-                <span className="canvas-bottom-dock__brand-mark" aria-hidden="true" />}
-              <h3>让 TV Director 辅助你的无限创意</h3>
+              <h3>让 创作Agent 辅助你的无限创意</h3>
               <div className="tv-director__choices">
                 {welcomeTasks.map(task => <button key={task.id} type="button" ref={task.id === "adapt" ? attachmentRef(true) : undefined} onClick={() => openDirectorTask(task.id)}>
                   {storyboard && storyboardWelcomeIcons[task.id] ?
@@ -2187,6 +2530,14 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
                   <span>{task.label}</span>
                 </button>)}
               </div>
+              {isDesktopRuntime() && !storyboard ? (
+                <TvDirectorDesktopHotPresets
+                  onSelect={(preset) => {
+                    updateDraft((prev) => ({ ...prev, message: [preset.prompt], intent: "omni" }));
+                    composer.current?.focus();
+                  }}
+                />
+              ) : null}
             </div>
           ) : current.turns.map((turn, index) => {
             if (turn.screenplay) {
@@ -2340,6 +2691,7 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
                 </> : null}
                 {turn.status === "stopped" ? <p role="status">已停止接收剧本生成。</p> : null}
                 {turn.status === "pending" && turn.id === screenplayRun.current?.id && screenplayPreview ? <p>{screenplayPreview}</p> : null}
+                {turn.reasoning ? <TvDirectorReasoningBlock reasoning={turn.reasoning} /> : null}
                 {plan ? <p>{plan.reply}</p> : null}
                 {plan?.roleDraft ? <div className="tv-director__plan">
                   <strong>导演角色 · {plan.roleDraft.name}</strong>
@@ -2436,6 +2788,41 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
         </div>
       )}
       {issue ? <div className="tv-director__issue"><ErrorAlert error={issue} variant="inline" /></div> : null}
+      {view === "chat" && clarificationQuestions.length > 0 ? (
+        <TvDirectorQuestionPager
+          questions={clarificationQuestions}
+          onDismiss={() => setClarificationQuestions([])}
+          onSubmit={(formattedAnswer) => {
+            setClarificationQuestions([]);
+            void submitMessage({ overrideInput: formattedAnswer });
+          }}
+        />
+      ) : null}
+      {view === "chat" && !picker ? (
+        <TvDirectorQueuedCommands
+          commands={queuedCommands}
+          onCancel={(commandId) => {
+            void operateQueuedCommand(current.id, { commandId, action: "cancel" }).then(() => {
+              setQueuedCommands((prev) => prev.filter((item) => item.commandId !== commandId));
+            });
+          }}
+          onPromoteSteer={(commandId) => {
+            void operateQueuedCommand(current.id, { commandId, action: "steer" }).then(() => {
+              setQueuedCommands((prev) => {
+                const updated = prev.map((item) => (item.commandId === commandId ? { ...item, origin: "steer" as const } : item));
+                return [...updated].sort((a, b) => (a.origin === "steer" ? 0 : 1) - (b.origin === "steer" ? 0 : 1));
+              });
+            });
+          }}
+          onEdit={(commandId, nextText) => {
+            void operateQueuedCommand(current.id, { commandId, action: "edit", text: nextText }).then(() => {
+              setQueuedCommands((prev) =>
+                prev.map((item) => (item.commandId === commandId ? { ...item, text: nextText, displayContent: nextText } : item)),
+              );
+            });
+          }}
+        />
+      ) : null}
       {view === "chat" && !picker && !directing && !screenplayComposer ? <div className="tv-director__storyboard-options">
         <div className="tv-director__storyboard-modes" role="group" aria-label="导演创作模式">
           {manuscriptGuideStep === 1 ? <button type="button" className="tv-director__script-settings-trigger"
@@ -2605,6 +2992,21 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
           anchorRef={storyboard ? modelAnchor : undefined} fallback={modelFallback}
           onText={pickTextModel} onToggle={toggleMediaModel}
           onClose={() => { setMediaPicker(false); composer.current?.focus({ preventScroll: true }); }} /> : null}
+        {slashQuery !== null ? (
+          <TvDirectorSlashSkillMenu
+            query={slashQuery}
+            skills={slashSkills}
+            activeIndex={Math.min(slashIndex, Math.max(0, slashSkills.length - 1))}
+            onHover={setSlashIndex}
+            onClose={() => setSlashDismissed(true)}
+            onSelect={(picked) => {
+              setSelectedSkill(picked);
+              updateDraft((previous) => ({ ...previous, message: [] }), current.id);
+              composer.current?.focus();
+            }}
+          />
+        ) : null}
+        {mcpQuickOpen ? <TvDirectorMcpQuickEntry onClose={() => setMcpQuickOpen(false)} /> : null}
         <TvDirectorMessageInput key={current.id} editorRef={composer} value={composing.message}
           placeholder={storyboard || screenplayComposer ? storyboardPlaceholder : undefined}
           listId={mention ? referenceListId : undefined} optionId={mention ? activeReferenceId : undefined}
@@ -2614,6 +3016,32 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
             if (mention && (caret?.start !== mention.start || caret.end !== mention.end)) closeReferences();
           }}
           onKeyDown={event => {
+            if (slashQuery !== null && slashSkills.length > 0) {
+              if (event.key === "ArrowDown") {
+                event.preventDefault();
+                setSlashIndex((idx) => (idx + 1) % slashSkills.length);
+                return true;
+              }
+              if (event.key === "ArrowUp") {
+                event.preventDefault();
+                setSlashIndex((idx) => (idx - 1 + slashSkills.length) % slashSkills.length);
+                return true;
+              }
+              if (event.key === "Enter") {
+                event.preventDefault();
+                const picked = slashSkills[Math.min(slashIndex, slashSkills.length - 1)];
+                if (picked) {
+                  setSelectedSkill(picked);
+                  updateDraft((previous) => ({ ...previous, message: [] }), current.id);
+                }
+                return true;
+              }
+              if (event.key === "Escape") {
+                event.preventDefault();
+                setSlashDismissed(true);
+                return true;
+              }
+            }
             if (navigateReferences(event)) return true;
             if (event.key !== "Enter" || event.shiftKey) return false;
             event.preventDefault();
@@ -2667,14 +3095,26 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
           </div> : <DirectorIconButton label="感知画布" icon="hand-n" pressed={useCanvas} onClick={() => setUseCanvas(!useCanvas)} />}
           {modelControl}
           <DirectorIconButton label="Skill" icon="prompt-optimize" pressed={skillOpen} onClick={toggleSkills} />
+          <DirectorIconButton label="本地 MCP 服务" icon={Plug} size={15} pressed={mcpQuickOpen} onClick={() => {
+            setSkillOpen(false);
+            setMediaPicker(false);
+            setMcpQuickOpen((prev) => !prev);
+          }} />
+          <DirectorIconButton
+            label={agentPermission.policy === "full_access" ? "桌面权限：完全授权" : "桌面权限：逐次确认"}
+            icon={agentPermission.policy === "full_access" ? ShieldAlert : ShieldCheck}
+            size={15}
+            pressed={permissionDialogOpen}
+            onClick={() => setPermissionDialogOpen(true)}
+          />
           {generationControl}
           </>}
           {canStopScreenplay ? <button type="button" className="tv-director__send" aria-label="停止接收剧本生成"
             data-tooltip="停止接收剧本生成" disabled={stoppingScreenplay} onClick={() => void stopScreenplay()}>
             <LibTVMediaIcon name="icon-pause-filled-small" size={12} />
-          </button> : <button type="submit" className="tv-director__send" aria-label="发送给 TV Director"
-            data-tooltip={screenplayComposer ? "发送" : "发送 · 使用所选模型的供应商额度"}
-            disabled={busy || (screenplayComposer && pendingScreenplay) || (!draft.trim() && !attachments.length && (screenplayComposer || !scriptDraft))}>
+          </button> : <button type="submit" className="tv-director__send" aria-label={busy ? "加入待执行队列" : "发送给创作 Agent"}
+            data-tooltip={busy ? "运行中：点击加入待执行队列" : screenplayComposer ? "发送" : "发送 · 使用所选模型的供应商额度"}
+            disabled={(screenplayComposer && pendingScreenplay) || (!draft.trim() && !attachments.length && (screenplayComposer || !scriptDraft))}>
             <LibTVMediaIcon name="up-arrow" size={storyboard || screenplayComposer ? 12 : 18} />
           </button>}
         </div>
@@ -2733,6 +3173,17 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
         await saveLocalSkillFromDirector(saved, options?.useAfterSave !== false);
       }}
     /> : null}
+    {permissionDialogOpen ? (
+      <TvDirectorPermissionDialog
+        permission={agentPermission}
+        onClose={() => setPermissionDialogOpen(false)}
+        onSave={async (next) => {
+          const saved = await setAgentProjectPermission({ canvasId, ...next });
+          setAgentPermission(saved);
+          toast.success(next.policy === "full_access" ? "已切换为本项目完全授权模式" : "已切换为逐次确认模式");
+        }}
+      />
+    ) : null}
     {presetOpen ? <TvDirectorScriptPresetDialog initial={scriptDraft?.value ?? null}
       onClose={() => { setPresetOpen(false); onManuscriptGuideAction?.("cancel-preset"); }} onConfirm={(value, settings, prefill) => {
         updateDraft(previous => {

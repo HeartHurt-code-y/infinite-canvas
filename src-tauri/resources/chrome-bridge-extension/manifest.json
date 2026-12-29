@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "无限画布 Chrome 桥接",
+  "version": "1.0.0",
+  "description": "将已登录 Chrome/Edge 标签页的读取与交互能力桥接到无限画布桌面应用（仅本地原生消息，无云端）。",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsftiNkCzTjOS+ZVhH3degOG7LRoicaZEBwIoClnerU9tE9pzKztfVQXEyy3ofFga7bJImj6d+MhbBdm60yjFww4fyREUYwAkf/tLPfdaFpQp3pqT5Mbjxm4KE6YmPjZ9KjHE55XbSWoUEAHQYljHzUnOdXPt+dQv4Xf0yYVpLahLHbMfoH8zASvi2O0gG7yLMN2o8+RNLSzXuOw5bkeySJPDuaqxcTSXGoYPgwzXVkrhv7Bdf/wNyQV5ph1tYpqxvgg9KKkUEY/zUk16PaXnk8eOeIaAE69nBVDLMGu4Zpeg3GTjwpd/riqa3wkn4cpTETamgjwaP0rTl4WxVChSlQIDAQAB",
+  "permissions": [
+    "tabs",
+    "debugger",
+    "alarms",
+    "nativeMessaging"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "无限画布 Chrome 桥接"
+  }
+}

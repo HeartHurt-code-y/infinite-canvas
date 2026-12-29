@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": "2026-12-29.1",
+  "revision": "2026-12-29.2",
   "catalog": {
     "enabled": true,
     "sections": [
@@ -8,7 +8,19 @@
         "id": "video",
         "title": "视频编辑",
         "items": [
+          {
+            "id": "video.capture",
+            "icon": "icon-group-storyboard",
+            "label": "片段截图",
+            "keywords": ["截帧", "抽帧", "截图", "capture", "frame"],
+            "children": [
+              { "id": "video.capture.currentFrame", "operationId": "video.capture.currentFrame", "icon": "icon-group-storyboard", "label": "截取当前帧", "keywords": ["current frame"] },
+              { "id": "video.capture.firstFrame", "operationId": "video.capture.firstFrame", "icon": "icon-group-storyboard", "label": "截取首帧", "keywords": ["第一帧", "first frame"] },
+              { "id": "video.capture.lastFrame", "operationId": "video.capture.lastFrame", "icon": "icon-group-storyboard", "label": "截取尾帧", "keywords": ["最后帧", "last frame"] }
+            ]
+          },
           { "id": "video.enhance", "operationId": "video.enhance", "icon": "hd", "label": "高清", "keywords": ["超清", "增强", "清晰度", "upscale", "enhance", "hd"] },
+          { "id": "video.videoSwitch", "operationId": "video.videoSwitch", "icon": "remix", "label": "元素替换", "keywords": ["视频替换", "换主体", "remix", "switch"] },
           {
             "id": "video.subtitleErase",
             "icon": "feature-glyph-subtitle",
@@ -32,18 +44,6 @@
             ]
           },
           { "id": "video.shotBreakdown", "operationId": "video.shotBreakdown", "icon": "smart-breakdown", "label": "逐帧拉片", "keywords": ["拉片", "分镜拆解", "shot breakdown"] },
-          {
-            "id": "video.capture",
-            "icon": "icon-group-storyboard",
-            "label": "片段截图",
-            "keywords": ["截帧", "抽帧", "截图", "capture", "frame"],
-            "children": [
-              { "id": "video.capture.currentFrame", "operationId": "video.capture.currentFrame", "icon": "icon-group-storyboard", "label": "截取当前帧", "keywords": ["current frame"] },
-              { "id": "video.capture.firstFrame", "operationId": "video.capture.firstFrame", "icon": "icon-group-storyboard", "label": "截取首帧", "keywords": ["第一帧", "first frame"] },
-              { "id": "video.capture.lastFrame", "operationId": "video.capture.lastFrame", "icon": "icon-group-storyboard", "label": "截取尾帧", "keywords": ["最后帧", "last frame"] }
-            ]
-          },
-          { "id": "video.videoSwitch", "operationId": "video.videoSwitch", "icon": "remix", "label": "元素替换", "keywords": ["视频替换", "换主体", "remix", "switch"] },
           { "id": "video.depthMapRef", "operationId": "video.depthMapRef", "icon": "feature-glyph-scan-man", "label": "深度动作捕捉", "keywords": ["动捕", "动作迁移", "depth", "mocap"] },
           { "id": "video.opening", "operationId": "video.opening", "icon": "icon-storyboard-gen", "label": "创意片头", "keywords": ["片头", "opening"] },
           { "id": "video.crop", "operationId": "video.crop", "icon": "cut", "label": "画面裁切", "keywords": ["视频裁剪", "比例裁切", "crop"] },
@@ -61,7 +61,9 @@
           },
           { "id": "video.clip", "operationId": "video.clip", "icon": "icon-scissors", "label": "片段截取", "keywords": ["剪辑", "截段", "clip", "trim"] },
           { "id": "video.matting", "operationId": "video.matting", "icon": "feature-glyph-matting", "label": "智能抠像", "keywords": ["抠视频", "去背景", "matting"] },
-          { "id": "video.promptReverse", "operationId": "video.promptReverse", "icon": "nt-page-text-gen", "label": "视频反推", "keywords": ["提示词反推", "视频反推", "prompt reverse", "videoToPrompt"] }
+          { "id": "video.promptReverse", "operationId": "video.promptReverse", "icon": "nt-page-text-gen", "label": "提示词反推", "keywords": ["提示词反推", "视频反推", "prompt reverse", "videoToPrompt"] },
+          { "id": "video.smartSubtitle", "operationId": "video.smartSubtitle", "icon": "smart-subtitle", "label": "智能字幕", "keywords": ["自动字幕", "加字幕", "识别字幕", "smart subtitle", "caption"] },
+          { "id": "video.dubbing", "operationId": "video.dubbing", "icon": "icon-earth", "label": "多语种翻配", "keywords": ["翻配", "配音", "多语言", "翻译配音", "dubbing", "translate"] }
         ]
       },
       {
@@ -69,7 +71,7 @@
         "title": "图片编辑",
         "items": [
           { "id": "image-tool:upscale", "operationId": "image-tool:upscale", "icon": "hd", "label": "高清", "keywords": ["增强", "超分", "清晰度", "upscale", "enhance", "hd"] },
-          { "id": "image-tool:editElements", "operationId": "image-tool:editElements", "icon": "feature-glyph-elements", "label": "元素编辑", "tags": ["new"], "keywords": ["改元素", "局部编辑", "elements"] },
+          { "id": "image-tool:editElements", "operationId": "image-tool:editElements", "icon": "feature-glyph-elements", "label": "元素编辑", "keywords": ["改元素", "局部编辑", "elements"] },
           { "id": "image-tool:angle", "operationId": "image-tool:angle", "icon": "rotate-3d", "label": "多角度", "keywords": ["转视角", "机位", "angle", "camera"] },
           {
             "id": "image-tool:gridSplit",
@@ -103,7 +105,6 @@
             "id": "image.nineGrid",
             "icon": "grid-3x3",
             "label": "九宫格",
-            "tags": ["new"],
             "keywords": ["预设", "设定图", "分镜", "storyboard", "nine grid"],
             "children": [
               { "id": "nine-grid:multi_camera_grid_9", "operationId": "nine-grid:multi_camera_grid_9", "icon": "grid-3x3", "label": "多机位九宫格", "keywords": ["multi camera"] },
@@ -124,7 +125,7 @@
           { "id": "image-tool:erase", "operationId": "image-tool:erase", "icon": "feature-glyph-remove", "label": "擦除", "keywords": ["消除", "去杂物", "erase", "remove"] },
           { "id": "image-tool:repaint", "operationId": "image-tool:repaint", "icon": "feature-glyph-pencil-ai", "label": "重绘", "keywords": ["局部重绘", "inpaint", "repaint"] },
           { "id": "image-tool:crop", "operationId": "image-tool:crop", "icon": "cut", "label": "裁剪", "keywords": ["裁切", "crop"] },
-          { "id": "image-tool:promptReverse", "operationId": "image-tool:promptReverse", "icon": "nt-page-text-gen", "label": "图片反推", "keywords": ["提示词反推", "反推", "图生词", "prompt reverse", "imageToPrompt"] }
+          { "id": "image-tool:promptReverse", "operationId": "image-tool:promptReverse", "icon": "nt-page-text-gen", "label": "提示词反推", "keywords": ["提示词反推", "反推", "图生词", "prompt reverse", "imageToPrompt"] }
         ]
       },
       {
@@ -142,13 +143,22 @@
         "title": "小工具",
         "items": [
           { "id": "utility.characterStudio", "operationId": "utility.characterStudio", "icon": "character-design", "label": "角色造型室", "keywords": ["角色", "人物", "character studio"] },
-          { "id": "utility.director", "operationId": "utility.director", "icon": "nt-director-studio", "label": "导演台", "keywords": ["3d", "白模", "director"] },
+          { "id": "utility.director", "operationId": "utility.director", "icon": "nt-director-studio", "label": "导演台", "keywords": ["3d", "白模", "director"], "flag": "libtv_3dbox_v2", "flagInvert": true },
+          { "id": "utility.studio3d", "operationId": "utility.studio3d", "icon": "studio-3d", "label": "3D-BOX", "keywords": ["3d", "3dbox", "白模", "构图", "studio3d"], "flag": "libtv_3dbox_v2" },
           { "id": "utility.scriptPreset", "operationId": "utility.scriptPreset", "icon": "icon-script", "label": "剧本设定器", "keywords": ["剧本", "脚本", "script"] },
           { "id": "utility.clipEditor", "operationId": "utility.clipEditor", "icon": "icon-scissors", "label": "剪辑器", "keywords": ["剪辑", "时间线", "clip editor"] },
           { "id": "utility.toolbox", "operationId": "utility.toolbox", "icon": "icon-generate-settings1", "label": "工具箱", "keywords": ["预设", "工作流", "toolbox", "workflow"] }
         ]
       }
+    ],
+    "toolbarActions": [
+      { "id": "node.download", "icon": "download", "label": "下载" },
+      { "id": "node.preview", "icon": "broad-picture", "label": "全屏预览" }
     ]
   },
-  "flags": {}
+  "flags": {
+    "libtv_3dbox_v2": {
+      "enabled": false
+    }
+  }
 }

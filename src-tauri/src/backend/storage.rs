@@ -74,6 +74,15 @@ mod long_video;
 mod canvas_projects;
 pub use canvas_projects::{CanvasProjectAction, CanvasProjectLibrary};
 
+#[path = "storage/agent_sessions.rs"]
+mod agent_sessions;
+pub use agent_sessions::{
+    AgentAcpEventInput, AgentAcpEventRecord, AgentCompactionResult, AgentMessageAppendInput,
+    AgentMessageRecord, AgentProjectPermissionRecord, AgentProjectPermissionUpdate,
+    AgentQueueOperateInput, AgentQueueStageInput, AgentQueuedCommandRecord, AgentSessionRecord,
+    AgentSessionUpsertInput,
+};
+
 pub use generation_lifecycle::{
     GenerationLifecycleFact, GenerationOperationalEvent, GenerationRemoteObservation,
     GenerationTaskLifecycle, PersistedTaskTransition, PersistedTaskTransitionEvent,
@@ -528,6 +537,7 @@ impl Storage {
         connection.execute_batch(SCHEMA)?;
         connection.execute_batch(brand_models::SCHEMA)?;
         connection.execute_batch(canvas_projects::SCHEMA)?;
+        connection.execute_batch(agent_sessions::SCHEMA)?;
         connection.execute(
             "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (1, ?1)",
             params![now_ms()],

@@ -434,8 +434,11 @@
 }
 
 .canvas-all-features__choices {
+  --features-hover: var(--nt-bg-overlay-hover, #ffffff12);
+  --features-float: var(--nt-bg-float, #1f1f1f);
+  --features-border: var(--nt-border-neutral-l1, #ffffff14);
   position: fixed;
-  z-index: 2;
+  z-index: calc(var(--z-modal, 400) + 20);
   display: grid;
   gap: 2px;
   overflow: auto;
@@ -443,6 +446,8 @@
   padding: 4px;
   border-radius: 12px;
   background: var(--features-float);
+  color: var(--nt-text-default, #fff);
+  font: 13px/20px var(--canvas-panel-font);
   box-shadow: inset 0 0 0 1px var(--features-border), var(--shadow-nt-elevation-300, 0 10px 30px #0006);
 }
 
@@ -450,13 +455,27 @@
   width: 100%;
   height: 32px;
   padding: 6px 8px;
+  border: 0;
   border-radius: 8px;
-  text-align: left;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   font-size: 13px;
   line-height: 20px;
+  text-align: left;
+  cursor: pointer;
 }
 
-.canvas-all-features__choices button:focus-visible { background: var(--features-hover); }
+.canvas-all-features__choices button:disabled {
+  opacity: .35;
+  cursor: not-allowed;
+}
+
+.canvas-all-features__choices button:focus-visible {
+  background: var(--features-hover);
+  outline: 2px solid var(--nt-text-tertiary, #ffffff4d);
+  outline-offset: -2px;
+}
 
 .canvas-all-features__empty {
   display: flex;
@@ -1350,5 +1369,255 @@
   font-size: 14px;
   font-weight: 500;
 }
+
+.canvas-all-features--dubbing {
+  width: min(760px, 100%);
+  max-height: min(760px, calc(100dvh - 48px));
+}
+
+.canvas-dubbing__body {
+  display: grid;
+  gap: 16px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px 20px 16px;
+  scrollbar-width: thin;
+}
+
+.canvas-dubbing__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--features-border);
+  border-radius: 12px;
+  background: var(--features-overlay);
+  font-size: 13px;
+}
+
+.canvas-dubbing__meta span {
+  color: var(--features-secondary);
+  font-size: 12px;
+}
+
+.canvas-dubbing__notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid rgb(245 158 11 / 38%);
+  border-radius: 12px;
+  background: rgb(245 158 11 / 12%);
+  font-size: 13px;
+}
+
+.canvas-dubbing__notice button,
+.canvas-dubbing__section-actions button,
+.canvas-dubbing__btn {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--features-border);
+  border-radius: 8px;
+  color: inherit;
+  background: var(--features-overlay);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.canvas-dubbing__notice button:hover,
+.canvas-dubbing__section-actions button:hover,
+.canvas-dubbing__btn:hover {
+  background: var(--features-hover);
+}
+
+.canvas-dubbing__btn--primary {
+  border-color: transparent;
+  color: #0b0d0e;
+  background: #5ddcff;
+  font-weight: 500;
+}
+
+.canvas-dubbing__btn--primary:hover {
+  background: #7ae2ff;
+}
+
+.canvas-dubbing__btn:disabled,
+.canvas-dubbing__section-actions button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.canvas-dubbing__section {
+  display: grid;
+  gap: 8px;
+}
+
+.canvas-dubbing__section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.canvas-dubbing__section-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--features-secondary);
+}
+
+.canvas-dubbing__section-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.canvas-dubbing__languages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.canvas-dubbing__lang-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--features-border);
+  border-radius: 999px;
+  color: inherit;
+  background: var(--features-overlay);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.canvas-dubbing__lang-chip[aria-pressed="true"] {
+  border-color: #5ddcff;
+  background: rgb(93 220 255 / 16%);
+}
+
+.canvas-dubbing__cues {
+  display: grid;
+  gap: 6px;
+  max-height: 180px;
+  overflow: auto;
+  padding-right: 4px;
+}
+
+.canvas-dubbing__cue-row {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.canvas-dubbing__cue-time {
+  color: var(--features-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas-dubbing__cue-row input,
+.canvas-dubbing__textarea,
+.canvas-dubbing__field select,
+.canvas-dubbing__field input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border: 1px solid var(--features-border);
+  border-radius: 8px;
+  color: inherit;
+  background: var(--features-overlay);
+  font: inherit;
+  font-size: 13px;
+}
+
+.canvas-dubbing__textarea {
+  resize: vertical;
+  min-height: 76px;
+}
+
+.canvas-dubbing__models {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+
+.canvas-dubbing__field {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--features-secondary);
+}
+
+.canvas-dubbing__checkbox {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--features-secondary);
+  cursor: pointer;
+}
+
+.canvas-dubbing__progress {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px;
+  list-style: none;
+  border: 1px solid var(--features-border);
+  border-radius: 12px;
+  background: var(--features-overlay);
+  font-size: 13px;
+}
+
+.canvas-dubbing__progress li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.canvas-dubbing__progress li[data-status="succeeded"] span:last-child {
+  color: #4ade80;
+}
+
+.canvas-dubbing__progress li[data-status="failed"] span:last-child {
+  color: #f87171;
+}
+
+.canvas-dubbing__error {
+  margin: 0;
+  color: #f87171;
+  font-size: 13px;
+}
+
+.canvas-dubbing__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--features-border);
+}
+
+.canvas-dubbing__hint {
+  color: var(--features-secondary);
+  font-size: 12px;
+}
+
+.canvas-dubbing__footer-actions {
+  display: flex;
+  gap: 8px;
+}
+
 
 

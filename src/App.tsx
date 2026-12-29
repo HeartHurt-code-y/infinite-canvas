@@ -4,6 +4,7 @@ import { Toaster } from "sonner";
 import "./App.css";
 import { createQueryClient } from "./lib/queryClient";
 import { WorkspaceErrorBoundary } from "./components/WorkspaceErrorBoundary";
+import { UploadConsentHost } from "./components/UploadConsentHost";
 import { TooltipLayer } from "./components/TooltipLayer";
 import { CanvasLicenseGate } from "./features/license/CanvasLicenseGate";
 
@@ -30,6 +31,7 @@ function App({ children }: { children: ReactNode }) {
        */}
       <WorkspaceErrorBoundary>
         <CanvasLicenseGate>{children}</CanvasLicenseGate>
+        <UploadConsentHost />
         <TooltipLayer />
       </WorkspaceErrorBoundary>
       <Toaster

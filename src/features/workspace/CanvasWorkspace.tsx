@@ -32,6 +32,11 @@ import type { CanvasAssetDrawerTab } from "./CanvasAssetDrawer";
 import { CanvasDeleteDialog } from "./CanvasDeleteDialog";
 import { DesktopHomePage, type DesktopHomeTab } from "../home/DesktopHomePage";
 import type { HomeComposerSubmitPayload } from "../home/DesktopHomePluginCatalog";
+import {
+  clearPendingPromptHandoff,
+  loadPendingPromptHandoff,
+  savePendingPromptHandoff,
+} from "../home/promptHandoff";
 import { pickCanvasUploadFiles } from "./canvasResourceUpload";
 import type { CanvasDocumentV2 } from "../canvas/canvasStore";
 import { canvasProjectClient, type ProjectLibrary } from "../canvas/canvasProjects";
@@ -206,6 +211,7 @@ export function CanvasWorkspace() {
   const [readyIds, setReadyIds] = useState<ReadonlySet<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const catalogRequest = useRef(0);
+  const promptHandoffRequest = useRef(0);
   const loadedInitialCatalog = useRef(false);
   const persistedCanvases = useRef(new Set<string>());
   const [busy, setBusy] = useState(false);
@@ -346,6 +352,31 @@ export function CanvasWorkspace() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadCatalog();
   }, [loadCatalog]);
+
+  // 首页提交先落 IndexedDB；应用重载后恢复未消费的交接并自动进入目标画布。
+  useEffect(() => {
+    if (loading || !loadedInitialCatalog.current) return;
+    const request = ++promptHandoffRequest.current;
+    void loadPendingPromptHandoff()
+      .then((pending) => {
+        if (!pending || request !== promptHandoffRequest.current) return;
+        if (!persistedCanvases.current.has(pending.canvasId)) {
+          void clearPendingPromptHandoff(pending.id).catch(() => undefined);
+          return;
+        }
+        activate(pending.canvasId);
+        setHomeTab(null);
+        setHomeLaunch({
+          id: pending.id,
+          canvasId: pending.canvasId,
+          ...(pending.payload.prompt ? { prompt: pending.payload.prompt } : {}),
+          homePayload: pending.payload,
+        });
+      })
+      .catch((failure: unknown) => {
+        frontendLog("warn", `[canvas] 读取首页交接失败：${formatRawBackendError(failure)}`);
+      });
+  }, [activate, loading]);
 
   const flushAll = useCallback(async (mode: "save" | "close" = "save") => {
     const results = await Promise.allSettled(
@@ -666,12 +697,18 @@ export function CanvasWorkspace() {
             : "技能助手"
           : "未命名项目");
       const canvasId = await saveBlankCanvas(null, titleSeed);
-      setHomeLaunch({
+      const launch = {
         id: crypto.randomUUID(),
         canvasId,
         ...(payload.prompt ? { prompt: payload.prompt } : {}),
         homePayload: payload,
-      });
+      };
+      try {
+        await savePendingPromptHandoff(launch);
+      } catch (failure) {
+        frontendLog("warn", `[canvas] 无法持久化首页交接：${formatRawBackendError(failure)}`);
+      }
+      setHomeLaunch(launch);
       setHomeTab(null);
     });
   };
@@ -972,7 +1009,10 @@ export function CanvasWorkspace() {
               projectName={projectName}
               featuresRequest={featuresRequest}
               homeLaunchRequest={homeLaunch?.canvasId === id ? homeLaunch : null}
-              onHomeLaunchHandled={handledId => setHomeLaunch(current => current?.id === handledId ? null : current)}
+              onHomeLaunchHandled={handledId => {
+                void clearPendingPromptHandoff(handledId).catch(() => undefined);
+                setHomeLaunch(current => current?.id === handledId ? null : current);
+              }}
               assetDrawerTab={assetDrawerTab}
               onAssetDrawerTabChange={setAssetDrawerTab}
               assetSourceNodeId={assetSource?.canvasId === id ? assetSource.nodeId : null}

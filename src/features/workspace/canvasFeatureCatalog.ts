@@ -29,6 +29,8 @@ export type CanvasFeatureAction = CanvasInlineFeature
   | { kind: "video-segment-trim" }
   | { kind: "video-crop" }
   | { kind: "video-subtitle-erase"; mode: "smart" | "region" }
+  | { kind: "video-smart-subtitle" }
+  | { kind: "video-dubbing" }
   | { kind: "image-hd" }
   | { kind: "image-camera" }
   | { kind: "image-relight" }
@@ -47,7 +49,7 @@ export function canvasFeatureMediaType(action: CanvasFeatureAction): "image" | "
   if (action.kind === "video-separation" || action.kind === "video-continuation") return "video";
   if (action.kind === "video-subject" || action.kind === "video-retake" || action.kind === "video-hd" || action.kind === "shot-breakdown" || action.kind === "video-depth" || action.kind === "video-matting") return "video";
   if (action.kind === "audio") return "audio";
-  if (action.kind === "frame" || action.kind === "video-crop" || action.kind === "video-subtitle-erase" || action.kind === "video-segment-trim" || action.kind === "video-draft" || action.kind === "video-opening" ||
+  if (action.kind === "frame" || action.kind === "video-crop" || action.kind === "video-subtitle-erase" || action.kind === "video-smart-subtitle" || action.kind === "video-dubbing" || action.kind === "video-segment-trim" || action.kind === "video-draft" || action.kind === "video-opening" ||
       (action.kind === "atlas-tool" && action.mode === "video_upscale")) return "video";
   return "image";
 }
@@ -96,7 +98,7 @@ export interface FeatureEntry {
   readonly unavailable?: string;
 }
 
-export type CanvasFeatureUtility = "characterStudio" | "director" | "scriptPreset" | "clipEditor" | "toolbox";
+export type CanvasFeatureUtility = "characterStudio" | "director" | "studio3d" | "scriptPreset" | "clipEditor" | "toolbox";
 
 export interface FeatureCard extends FeatureEntry {
   readonly icon: LibTVMediaIconName;
@@ -141,8 +143,13 @@ export const CANVAS_FEATURE_ICON_FIT: Partial<Record<LibTVMediaIconName, LibTVMe
   "audio-custom-split": [2.5, 2.57813, 16.66016, 16.24023, 20, 20],
   "character-design": [0, 0, 21.09, 22, 21.09, 22],
   "nt-director-studio": [2.75, 2.75, 16.5, 16.5, 22, 22],
+  "studio-3d": [1.5332, 0.5957, 16.94336, 18.26172, 20, 20],
   "icon-script": [4.64844, 7, 45.52734, 42, 56, 56],
   "icon-generate-settings1": [1.77539, 1.09863, 15.29297, 15.80273, 18, 18],
+  "icon-earth": [0.5, 0.5, 15, 15, 16, 16],
+  "smart-subtitle": [0.89844, 1.39844, 15.10156, 14.20313, 16, 16],
+  download: [2.5, 2.50977, 15, 14.99023, 20, 20],
+  "broad-picture": [0, 0, 17.8, 17.8, 17.8, 17.8],
 };
 
 export const CANVAS_FEATURE_GROUPS: readonly {
@@ -152,7 +159,13 @@ export const CANVAS_FEATURE_GROUPS: readonly {
   {
     label: "视频编辑",
     cards: [
+      { label: "片段截图", icon: "icon-group-storyboard", keywords: ["截帧", "抽帧", "截图", "capture", "frame"], children: [
+        { label: "截取当前帧", keywords: ["current frame"], action: { kind: "frame", mode: "current" } },
+        { label: "截取首帧", keywords: ["第一帧", "first frame"], action: { kind: "frame", mode: "first" } },
+        { label: "截取尾帧", keywords: ["最后帧", "last frame"], action: { kind: "frame", mode: "last" } },
+      ] },
       { label: "高清", icon: "hd", keywords: ["超清", "增强", "清晰度", "upscale", "enhance", "hd"], action: { kind: "video-hd" } },
+      { label: "元素替换", icon: "remix", keywords: ["视频替换", "换主体", "remix", "switch"], action: VIDEO_ELEMENT_REPLACE_ACTION },
       { label: "去字幕", icon: "feature-glyph-subtitle", keywords: ["擦字幕", "字幕消除", "subtitle", "erase"], children: [
         { label: "智能去字幕", keywords: ["自动去字幕", "smart subtitle"], action: { kind: "video-subtitle-erase", mode: "smart" } },
         { label: "框选去字幕", icon: "icon-remove-caption", keywords: ["区域去字幕", "region"], action: { kind: "video-subtitle-erase", mode: "region" } },
@@ -164,12 +177,6 @@ export const CANVAS_FEATURE_GROUPS: readonly {
         { label: "背景音提取", icon: "feature-glyph-background", keywords: ["伴奏", "bgm", "background"], action: { kind: "video-separation", mode: "background" } },
       ] },
       { label: "逐帧拉片", icon: "smart-breakdown", keywords: ["拉片", "分镜拆解", "shot breakdown"], action: { kind: "shot-breakdown" } },
-      { label: "片段截图", icon: "icon-group-storyboard", keywords: ["截帧", "抽帧", "截图", "capture", "frame"], children: [
-        { label: "截取当前帧", keywords: ["current frame"], action: { kind: "frame", mode: "current" } },
-        { label: "截取首帧", keywords: ["第一帧", "first frame"], action: { kind: "frame", mode: "first" } },
-        { label: "截取尾帧", keywords: ["最后帧", "last frame"], action: { kind: "frame", mode: "last" } },
-      ] },
-      { label: "元素替换", icon: "remix", keywords: ["视频替换", "换主体", "remix", "switch"], action: VIDEO_ELEMENT_REPLACE_ACTION },
       { label: "深度动作捕捉", icon: "feature-glyph-scan-man", keywords: ["动捕", "动作迁移", "depth", "mocap"], action: { kind: "video-depth" } },
       { label: "创意片头", icon: "icon-storyboard-gen", keywords: ["片头", "opening"], action: { kind: "video-opening" } },
       { label: "画面裁切", icon: "cut", keywords: ["视频裁剪", "比例裁切", "crop"], action: { kind: "video-crop" } },
@@ -181,7 +188,9 @@ export const CANVAS_FEATURE_GROUPS: readonly {
       ] },
       { label: "片段截取", icon: "icon-scissors", keywords: ["剪辑", "截段", "clip", "trim"], action: { kind: "video-segment-trim" } },
       { label: "智能抠像", icon: "feature-glyph-matting", keywords: ["抠视频", "去背景", "matting"], action: { kind: "video-matting" } },
-      { label: VIDEO_PROMPT_REVERSE_TITLE, recentLabels: ["提示词反推"], keywords: ["提示词反推", "视频反推", "图生词", "prompt reverse", "videoToPrompt"], icon: "nt-page-text-gen", action: VIDEO_PROMPT_REVERSE_ACTION },
+      { label: "提示词反推", recentLabels: ["视频反推", VIDEO_PROMPT_REVERSE_TITLE], keywords: ["提示词反推", "视频反推", "图生词", "prompt reverse", "videoToPrompt"], icon: "nt-page-text-gen", action: VIDEO_PROMPT_REVERSE_ACTION },
+      { label: "智能字幕", icon: "smart-subtitle", keywords: ["自动字幕", "加字幕", "识别字幕", "smart subtitle", "caption"], action: { kind: "video-smart-subtitle" } },
+      { label: "多语种翻配", icon: "icon-earth", keywords: ["翻配", "配音", "多语言", "翻译配音", "dubbing", "translate"], action: { kind: "video-dubbing" } },
     ],
   },
   {
@@ -224,7 +233,7 @@ export const CANVAS_FEATURE_GROUPS: readonly {
       { label: "擦除", icon: "feature-glyph-remove", keywords: ["消除", "去杂物", "erase", "remove"], action: { kind: "image-local", mode: "erase" } },
       { label: "重绘", icon: "feature-glyph-pencil-ai", keywords: ["局部重绘", "inpaint", "repaint"], action: { kind: "image", mode: "repaint" } },
       { label: "裁剪", icon: "cut", keywords: ["裁切", "crop"], action: { kind: "image", mode: "crop" } },
-      { label: IMAGE_PROMPT_REVERSE_TITLE, recentLabels: ["提示词反推"], keywords: ["提示词反推", "反推", "图生词", "prompt reverse", "imageToPrompt"], icon: "nt-page-text-gen", action: { kind: "reverse-prompt", media: "image" } },
+      { label: "提示词反推", recentLabels: ["图片反推", IMAGE_PROMPT_REVERSE_TITLE], keywords: ["提示词反推", "反推", "图生词", "prompt reverse", "imageToPrompt"], icon: "nt-page-text-gen", action: { kind: "reverse-prompt", media: "image" } },
     ],
   },
   {
@@ -281,7 +290,9 @@ const LOCAL_OPERATION_ENTRIES: readonly LocalFeatureOperationBinding[] = [
   { operationId: "video.pictureEdit.subjectReplace", group: "视频编辑", label: "主体替换", icon: "feature-glyph-replace", action: { kind: "video-subject", mode: "subjectReplace" } },
   { operationId: "video.clip", group: "视频编辑", label: "片段截取", icon: "icon-scissors", action: { kind: "video-segment-trim" } },
   { operationId: "video.matting", group: "视频编辑", label: "智能抠像", icon: "feature-glyph-matting", action: { kind: "video-matting" } },
-  { operationId: "video.promptReverse", group: "视频编辑", label: VIDEO_PROMPT_REVERSE_TITLE, icon: "nt-page-text-gen", recentLabels: ["提示词反推"], action: VIDEO_PROMPT_REVERSE_ACTION },
+  { operationId: "video.promptReverse", group: "视频编辑", label: "提示词反推", icon: "nt-page-text-gen", recentLabels: ["视频反推", VIDEO_PROMPT_REVERSE_TITLE], action: VIDEO_PROMPT_REVERSE_ACTION },
+  { operationId: "video.smartSubtitle", group: "视频编辑", label: "智能字幕", icon: "smart-subtitle", action: { kind: "video-smart-subtitle" } },
+  { operationId: "video.dubbing", group: "视频编辑", label: "多语种翻配", icon: "icon-earth", action: { kind: "video-dubbing" } },
   { operationId: "image-tool:upscale", group: "图片编辑", label: "高清", icon: "hd", action: { kind: "image-hd" } },
   { operationId: "image-tool:editElements", group: "图片编辑", label: "元素编辑", icon: "feature-glyph-elements", action: { kind: "image-local", mode: "elements" } },
   { operationId: "image-tool:angle", group: "图片编辑", label: "多角度", icon: "rotate-3d", action: { kind: "image-camera" } },
@@ -313,13 +324,14 @@ const LOCAL_OPERATION_ENTRIES: readonly LocalFeatureOperationBinding[] = [
   { operationId: "image-tool:erase", group: "图片编辑", label: "擦除", icon: "feature-glyph-remove", action: { kind: "image-local", mode: "erase" } },
   { operationId: "image-tool:repaint", group: "图片编辑", label: "重绘", icon: "feature-glyph-pencil-ai", action: { kind: "image", mode: "repaint" } },
   { operationId: "image-tool:crop", group: "图片编辑", label: "裁剪", icon: "cut", action: { kind: "image", mode: "crop" } },
-  { operationId: "image-tool:promptReverse", group: "图片编辑", label: IMAGE_PROMPT_REVERSE_TITLE, icon: "nt-page-text-gen", recentLabels: ["提示词反推"], action: { kind: "reverse-prompt", media: "image" } },
+  { operationId: "image-tool:promptReverse", group: "图片编辑", label: "提示词反推", icon: "nt-page-text-gen", recentLabels: ["图片反推", IMAGE_PROMPT_REVERSE_TITLE], action: { kind: "reverse-prompt", media: "image" } },
   { operationId: "audio_trim", group: "音频编辑", label: "截取", icon: "icon-scissors", recentLabels: ["裁剪"], action: { kind: "audio", mode: "trim" } },
   { operationId: "audio_custom_split", group: "音频编辑", label: "自定义切分", icon: "audio-custom-split", action: { kind: "audio", mode: "custom" } },
   { operationId: "audio_smart_split", group: "音频编辑", label: "智能切分", icon: "ai-clipper", action: { kind: "audio", mode: "smart" } },
   { operationId: "audio_speed", group: "音频编辑", label: "变速", icon: "clip-speed-gauge", action: { kind: "audio", mode: "speed" } },
   { operationId: "utility.characterStudio", group: "小工具", label: "角色造型室", icon: "character-design", utility: "characterStudio" },
   { operationId: "utility.director", group: "小工具", label: "导演台", icon: "nt-director-studio", utility: "director" },
+  { operationId: "utility.studio3d", group: "小工具", label: "3D-BOX", icon: "studio-3d", utility: "studio3d" },
   { operationId: "utility.scriptPreset", group: "小工具", label: "剧本设定器", icon: "icon-script", utility: "scriptPreset" },
   { operationId: "utility.clipEditor", group: "小工具", label: "剪辑器", icon: "icon-scissors", utility: "clipEditor" },
   { operationId: "utility.toolbox", group: "小工具", label: "工具箱", icon: "icon-generate-settings1", utility: "toolbox" },
