@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="38.56" height="38.56" fill="none" overflow="visible" preserveAspectRatio="none"  viewBox="0 0 38.56 38.56">
+<g filter="url(#computer-use-cursor_svg__a)">
+<path fill="#fff" fill-opacity="0.7" d="M12.487 6.149c-2.07-.715-4.053 1.269-3.338 3.338l5.98 17.306c.79 2.286 3.99 2.377 4.91.14l2.742-6.675a.88.88 0 0 1 .477-.477l6.675-2.742c2.237-.92 2.146-4.12-.14-4.91z" shape-rendering="crispEdges"/>
+</g>
+<path fill="#fff" fill-opacity="0.7" d="M9.15 9.487c-.716-2.07 1.268-4.053 3.338-3.338l17.305 5.98c2.286.79 2.378 3.99.14 4.91l-6.675 2.742a.88.88 0 0 0-.477.477l-2.742 6.675-.092.203c-.991 1.962-3.86 1.88-4.736-.136l-.081-.207zm2.956-2.235c-1.15-.397-2.251.704-1.854 1.854l5.98 17.305c.44 1.27 2.217 1.322 2.728.079l2.742-6.676.087-.184a2.04 2.04 0 0 1 1.025-.928l6.676-2.742c1.243-.51 1.191-2.289-.079-2.728z"/>
+<defs>
+<filter id="computer-use-cursor_svg__a" width="38.56" height="38.56" x="0" y="0" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feColorMatrix in="SourceAlpha" result="hardAlpha" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0"/>
+<feOffset dx="-1" dy="2"/>
+<feGaussianBlur stdDeviation="4"/>
+<feComposite in2="hardAlpha" operator="out"/>
+<feColorMatrix values="0 0 0 0 0.0156863 0 0 0 0 0.792157 0 0 0 0 0.964706 0 0 0 0.5 0"/>
+<feBlend in2="BackgroundImageFix" result="effect1_dropShadow_0_23"/>
+<feColorMatrix in="SourceAlpha" result="hardAlpha" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0"/>
+<feOffset dy="0.25"/>
+<feGaussianBlur stdDeviation="1"/>
+<feComposite in2="hardAlpha" operator="out"/>
+<feColorMatrix values="0 0 0 0 0.00880633 0 0 0 0 0.318325 0 0 0 0 0.387107 0 0 0 0.25 0"/>
+<feBlend in2="effect1_dropShadow_0_23" result="effect2_dropShadow_0_23"/>
+<feBlend in="SourceGraphic" in2="effect2_dropShadow_0_23" result="shape"/>
+</filter>
+</defs>
+</svg>
