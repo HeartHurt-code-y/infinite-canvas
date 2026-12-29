@@ -1,9 +1,12 @@
-use std::sync::Arc;
+use std::{path::{Path, PathBuf}, sync::Arc};
 
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
 
-use super::{Storage, now_ms};
+use super::{NewTask, Storage, now_ms};
+
+#[path = "generation_receipts.rs"]
+mod generation_receipts;
 use crate::backend::{
     error::{BackendError, BackendResult},
     gateway_profile::GatewayProfile,
@@ -21,11 +24,12 @@ use crate::backend::{
 #[derive(Clone)]
 pub struct GenerationTaskLifecycle {
     storage: Arc<Storage>,
+    provider_receipts: PathBuf,
 }
 
 impl GenerationTaskLifecycle {
-    pub fn new(storage: Arc<Storage>) -> Self {
-        Self { storage }
+    pub fn new(storage: Arc<Storage>, data_directory: &Path) -> Self {
+        Self { storage, provider_receipts: data_directory.join("pending-generation-receipts") }
     }
 
     pub fn create(&self, task: super::NewTask<'_>) -> BackendResult<()> {
@@ -64,6 +68,8 @@ pub enum GenerationLifecycleFact {
     CancellationRequested {
         reason: Value,
     },
+    BeginRemoteCancellation { attempt_id: String },
+    FinishRemoteCancellation { attempt_id: String, error: Option<Value> },
     BeginResolution {
         attempt_id: String,
     },
@@ -162,9 +168,12 @@ pub enum GenerationLifecycleFact {
     ProviderCallResponded {
         call_id: String,
         sent_at: i64,
+        received_at: i64,
+        receipt_phase: Option<String>,
         status: u16,
         headers: Value,
         raw_response: String,
+        submission_remote_task_id: Option<String>,
     },
     ProviderCallFailed {
         call_id: String,
@@ -179,6 +188,9 @@ pub enum GenerationLifecycleFact {
         dispatch_failed: bool,
     },
     ResultChanged {
+        result: GenerationResultRecord,
+    },
+    ResultRecoveryStarted {
         result: GenerationResultRecord,
     },
     OperationalEvent {
@@ -199,6 +211,7 @@ pub enum GenerationRemoteObservation {
     /// 被判为「未登记」而失败——任务却已经进了成功终态，于是图一张都落不了
     /// 盘，用户只看到一个「成功」但没有任何产物。
     Succeeded { results: Vec<GenerationResultRecord> },
+    Cancelled,
     Failed { progress: Option<f64>, error: Value },
     Unknown { progress: Option<f64>, error: Value },
 }
@@ -223,6 +236,7 @@ impl GenerationOperationalEvent {
 #[derive(Debug, Clone)]
 pub struct GenerationLifecycleReceipt {
     pub transition: Option<PersistedTaskTransition>,
+    pub submission_identity_conflict: bool,
 }
 
 /// 生成任务 persistence 的唯一状态写 interface。
@@ -235,6 +249,7 @@ pub enum GenerationTaskTransition {
     ScheduleSubmissionRetry,
     AcceptRemoteVideo {
         remote_task_id: String,
+        has_submit_receipt: bool,
     },
     ObserveQueued {
         progress: Option<f64>,
@@ -243,6 +258,7 @@ pub enum GenerationTaskTransition {
         progress: Option<f64>,
     },
     Succeed,
+    AcceptInlineSubmission,
     Fail {
         progress: Option<f64>,
         error: Value,
@@ -293,6 +309,7 @@ pub struct PersistedTaskTransition {
 #[derive(Debug)]
 struct CurrentTaskState {
     operation: GenerationOperation,
+    remote_audio: bool,
     status: GenerationTaskStatus,
     query_health: QueryHealth,
     remote_task_id: Option<String>,
@@ -313,22 +330,92 @@ struct NextTaskState {
 }
 
 impl Storage {
+    /// An upstream receipt and its result enter history together, with no executable submission state.
+    pub(in crate::backend) fn import_completed_video(
+        &self,
+        task: NewTask<'_>,
+        remote_id: &str,
+        submitted_at: i64,
+        completed_at: i64,
+        result: &GenerationResultRecord,
+    ) -> BackendResult<String> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let existing = transaction.query_row(
+            "SELECT id, base_url_snapshot, adapter_id_snapshot, api_key_ref_snapshot
+             FROM generation_tasks WHERE provider_connection_id = ?1 AND remote_task_id = ?2",
+            params![task.provider.id, remote_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?,
+                      row.get::<_, String>(2)?, row.get::<_, String>(3)?)),
+        ).optional()?;
+        if let Some((id, base_url, adapter, credential)) = existing {
+            if base_url != task.provider.base_url || adapter != task.provider.adapter_id || credential != task.api_key_ref {
+                return Err(BackendError::Conflict("原任务已在另一个连接或令牌分组下存档".into()));
+            }
+            return Ok(id);
+        }
+        transaction.execute(
+            "INSERT INTO generation_tasks
+              (id, canvas_id, source_node_id, operation, status, provider_connection_id,
+               provider_display_name_snapshot, adapter_id_snapshot, base_url_snapshot, api_key_ref_snapshot,
+               model_definition_id, remote_model_id_snapshot, remote_task_id, progress, logical_request_json,
+               created_at, updated_at, completed_at)
+             VALUES (?1, ?2, ?3, 'video_generation', 'succeeded', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
+                     100, ?12, ?13, ?14, ?15)",
+            params![task.id, task.canvas_id, task.source_node_id, task.provider.id, task.provider.display_name,
+                task.provider.adapter_id, task.provider.base_url, task.api_key_ref, task.model_definition_id,
+                task.remote_model_id, remote_id, serde_json::to_string(task.logical_request)?,
+                submitted_at, now_ms(), completed_at],
+        )?;
+        upsert_result(&transaction, result)?;
+        append_event(&transaction, task.id, "remote_video_imported", &json!({ "remoteTaskId": remote_id }))?;
+        transaction.commit()?;
+        Ok(task.id.to_owned())
+    }
+
     fn commit_generation_lifecycle(
         &self,
         task_id: &str,
         fact: GenerationLifecycleFact,
     ) -> BackendResult<GenerationLifecycleReceipt> {
         let mut connection = self.lock()?;
-        let transaction = connection.transaction()?;
+        let durable = match &fact {
+            GenerationLifecycleFact::ProviderCallSent { call_id, .. }
+            | GenerationLifecycleFact::ProviderCallFailed { call_id, .. } => connection.query_row(
+                "SELECT EXISTS (SELECT 1 FROM provider_calls WHERE task_id = ?1 AND id = ?2
+                                AND phase IN ('submit', 'text_generation'))",
+                params![task_id, call_id], |row| row.get(0),
+            )?,
+            GenerationLifecycleFact::ProviderCallResponded { receipt_phase, .. } => receipt_phase.is_some(),
+            GenerationLifecycleFact::SubmissionRemoteAccepted { .. }
+            | GenerationLifecycleFact::SubmissionImagesAccepted { .. }
+            | GenerationLifecycleFact::TextGenerationSucceeded { .. }
+            | GenerationLifecycleFact::ObservationApplied { observation: GenerationRemoteObservation::Succeeded { .. }, .. } => true,
+            GenerationLifecycleFact::ResultChanged { result } => result.save_status == SaveStatus::Succeeded,
+            _ => false,
+        };
+        let commit = |connection: &mut rusqlite::Connection| Self::commit_generation_lifecycle_in(connection, task_id, fact);
+        if durable { Self::with_durable_submission(&mut connection, commit) } else { commit(&mut connection) }
+    }
+
+    fn commit_generation_lifecycle_in(
+        connection: &mut rusqlite::Connection,
+        task_id: &str,
+        fact: GenerationLifecycleFact,
+    ) -> BackendResult<GenerationLifecycleReceipt> {
+        // All facts write. Reserve the writer before reading the task so another
+        // process cannot invalidate a WAL read snapshot during the write upgrade.
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         ensure_task_exists(&transaction, task_id)?;
         let mut transition = None;
+        let mut submission_identity_conflict = false;
 
         match fact {
             GenerationLifecycleFact::RecoveryRemoteResumed { remote_task_id } => {
                 transition = Some(commit_task_transition_in(
                     &transaction,
                     task_id,
-                    GenerationTaskTransition::AcceptRemoteVideo { remote_task_id },
+                    GenerationTaskTransition::AcceptRemoteVideo { remote_task_id, has_submit_receipt: false },
                 )?);
             }
             GenerationLifecycleFact::RecoveryTerminated { conclusion, error }
@@ -468,22 +555,28 @@ impl Storage {
                 transition = Some(commit_task_transition_in(
                     &transaction,
                     task_id,
-                    GenerationTaskTransition::Succeed,
+                    GenerationTaskTransition::AcceptInlineSubmission,
                 )?);
             }
             GenerationLifecycleFact::SubmissionRemoteAccepted {
                 attempt_id,
                 call_id,
                 tokens,
-                remote_task_id,
+                mut remote_task_id,
             } => {
                 require_successful_call(&transaction, task_id, &attempt_id, &call_id)?;
+                remote_task_id = remote_task_id.trim().to_owned();
+                if !submission_identity_available(&transaction, task_id, &remote_task_id)? {
+                    return Err(BackendError::Conflict(format!(
+                        "remote task {remote_task_id} conflicts with the saved identity of generation task {task_id}"
+                    )));
+                }
                 finish_attempt(&transaction, task_id, &attempt_id, "succeeded", None)?;
                 persist_tokens(&transaction, task_id, tokens.as_ref())?;
                 transition = Some(commit_task_transition_in(
                     &transaction,
                     task_id,
-                    GenerationTaskTransition::AcceptRemoteVideo { remote_task_id },
+                    GenerationTaskTransition::AcceptRemoteVideo { remote_task_id, has_submit_receipt: true },
                 )?);
             }
             GenerationLifecycleFact::SubmissionTerminated {
@@ -505,6 +598,19 @@ impl Storage {
                         "automatic_retry_exhausted",
                         &json!({ "taskId": task_id, "reason": error }),
                     )?;
+                }
+            }
+            GenerationLifecycleFact::BeginRemoteCancellation { attempt_id } => {
+                insert_attempt(
+                    &transaction, task_id, &attempt_id,
+                    next_attempt_number(&transaction, task_id, "cancel")?, "cancel", None,
+                )?;
+            }
+            GenerationLifecycleFact::FinishRemoteCancellation { attempt_id, error } => {
+                let outcome = if error.is_some() { "failed" } else { "succeeded" };
+                finish_attempt(&transaction, task_id, &attempt_id, outcome, error.as_ref())?;
+                if error.is_none() && load_current_task_state(&transaction, task_id)?.status != GenerationTaskStatus::Cancelled {
+                    transition = Some(commit_task_transition_in(&transaction, task_id, upstream_cancellation())?);
                 }
             }
             GenerationLifecycleFact::BeginObservation {
@@ -599,6 +705,8 @@ impl Storage {
                 require_successful_call(&transaction, task_id, &attempt_id, &call_id)?;
                 finish_attempt(&transaction, task_id, &attempt_id, "succeeded", None)?;
                 persist_tokens(&transaction, task_id, tokens.as_ref())?;
+                let already_cancelled = matches!(&observation, GenerationRemoteObservation::Cancelled)
+                    && load_current_task_state(&transaction, task_id)?.status == GenerationTaskStatus::Cancelled;
                 let applied = match observation {
                     GenerationRemoteObservation::Queued { progress } => {
                         GenerationTaskTransition::ObserveQueued { progress }
@@ -623,11 +731,14 @@ impl Storage {
                     GenerationRemoteObservation::Failed { progress, error } => {
                         GenerationTaskTransition::Fail { progress, error }
                     }
+                    GenerationRemoteObservation::Cancelled => upstream_cancellation(),
                     GenerationRemoteObservation::Unknown { progress, error } => {
                         GenerationTaskTransition::BecomeUnknown { progress, error }
                     }
                 };
-                transition = Some(commit_task_transition_in(&transaction, task_id, applied)?);
+                if !already_cancelled {
+                    transition = Some(commit_task_transition_in(&transaction, task_id, applied)?);
+                }
             }
             GenerationLifecycleFact::TextGenerationSucceeded {
                 attempt_id,
@@ -651,7 +762,7 @@ impl Storage {
                 transition = Some(commit_task_transition_in(
                     &transaction,
                     task_id,
-                    GenerationTaskTransition::Succeed,
+                    GenerationTaskTransition::AcceptInlineSubmission,
                 )?);
             }
             GenerationLifecycleFact::TextGenerationFailed {
@@ -700,28 +811,63 @@ impl Storage {
             GenerationLifecycleFact::ProviderCallResponded {
                 call_id,
                 sent_at,
+                received_at,
+                receipt_phase,
                 status,
                 headers,
                 raw_response,
+                submission_remote_task_id,
             } => {
-                let received_at = now_ms();
+                let headers_json = serde_json::to_string(&headers)?;
                 let updated = transaction.execute(
                     "UPDATE provider_calls SET response_received_at = ?4, duration_ms = ?5,
                             http_status = ?6, response_headers_json = ?7, raw_response = ?8
                      WHERE task_id = ?1 AND id = ?2
-                       AND sent_at = ?3 AND response_received_at IS NULL",
+                       AND sent_at = ?3 AND response_received_at IS NULL AND (?9 IS NULL OR phase = ?9)",
                     params![
                         task_id,
                         call_id,
                         sent_at,
                         received_at,
-                        received_at - sent_at,
+                        (received_at - sent_at).max(0),
                         status,
-                        serde_json::to_string(&headers)?,
+                        headers_json,
                         raw_response,
+                        receipt_phase,
                     ],
                 )?;
-                require_single_call_update(task_id, &call_id, updated)?;
+                if updated == 0 && receipt_phase.is_some() && transaction.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM provider_calls
+                     WHERE task_id = ?1 AND id = ?2 AND phase = ?8 AND sent_at = ?3
+                       AND response_received_at = ?4 AND http_status = ?5
+                       AND response_headers_json = ?6 AND raw_response = ?7)",
+                    params![task_id, call_id, sent_at, received_at, status, headers_json, raw_response, receipt_phase],
+                    |row| row.get::<_, bool>(0),
+                )? {
+                    // A restart (or another process) may already have archived this exact receipt.
+                    if let Some(remote_task_id) = submission_remote_task_id {
+                        let current = load_current_task_state(&transaction, task_id)?;
+                        submission_identity_conflict = current.remote_task_id.as_deref() != Some(remote_task_id.trim());
+                    }
+                } else {
+                    require_single_call_update(task_id, &call_id, updated)?;
+                    if let Some(remote_task_id) = submission_remote_task_id {
+                        let remote_task_id = remote_task_id.trim();
+                        submission_identity_conflict =
+                            remote_task_id.is_empty() || !submission_identity_available(&transaction, task_id, remote_task_id)?;
+                        if !submission_identity_conflict {
+                            transaction.execute(
+                                "UPDATE generation_tasks SET remote_task_id = ?2, updated_at = ?3 WHERE id = ?1",
+                                params![task_id, remote_task_id, received_at],
+                            )?;
+                        }
+                        append_event_at(
+                            &transaction, task_id, "submission_receipt",
+                            &json!({ "callId": call_id, "remoteTaskId": remote_task_id, "linked": !submission_identity_conflict }),
+                            received_at,
+                        )?;
+                    }
+                }
             }
             GenerationLifecycleFact::ProviderCallFailed {
                 call_id,
@@ -747,12 +893,28 @@ impl Storage {
                 )?;
                 require_single_call_update(task_id, &call_id, updated)?;
             }
-            GenerationLifecycleFact::ResultChanged { result } => {
+            GenerationLifecycleFact::ResultChanged { .. } | GenerationLifecycleFact::ResultRecoveryStarted { .. } => {
+                let (mut result, recovering) = match fact {
+                    GenerationLifecycleFact::ResultChanged { result } => (result, false),
+                    GenerationLifecycleFact::ResultRecoveryStarted { result } => (result, true),
+                    _ => unreachable!(),
+                };
                 if result.task_id != task_id {
                     return Err(BackendError::Conflict(format!(
                         "result belongs to task {}, not {task_id}",
                         result.task_id
                     )));
+                }
+                if recovering {
+                    let stored_status: String = transaction.query_row(
+                        "SELECT save_status FROM generation_results WHERE task_id = ?1 AND result_index = ?2",
+                        params![task_id, result.result_index], |row| row.get(0),
+                    )?;
+                    if stored_status != result.save_status.as_str() || stored_status == "writing" {
+                        return Err(BackendError::Conflict("产物保存状态已变化，请刷新后查看".into()));
+                    }
+                    result.save_status = SaveStatus::Writing;
+                    result.error = None;
                 }
                 validate_result_change(&transaction, task_id, &result)?;
                 upsert_result(&transaction, &result)?;
@@ -774,7 +936,7 @@ impl Storage {
         }
 
         transaction.commit()?;
-        Ok(GenerationLifecycleReceipt { transition })
+        Ok(GenerationLifecycleReceipt { transition, submission_identity_conflict })
     }
 }
 
@@ -851,7 +1013,7 @@ fn load_current_task_state(
     let row = transaction
         .query_row(
             "SELECT operation, status, query_health, remote_task_id, progress,
-                    final_error_json, completed_at
+                    final_error_json, completed_at, adapter_id_snapshot, remote_model_id_snapshot
              FROM generation_tasks WHERE id = ?1",
             params![task_id],
             |row| {
@@ -863,6 +1025,8 @@ fn load_current_task_state(
                     row.get::<_, Option<f64>>(4)?,
                     row.get::<_, Option<String>>(5)?,
                     row.get::<_, Option<i64>>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, Option<String>>(8)?,
                 ))
             },
         )
@@ -874,6 +1038,7 @@ fn load_current_task_state(
                 "generation task {task_id} has invalid persisted operation: {error}"
             ))
         })?,
+        remote_audio: crate::backend::provider::canvas_audio::is_remote_audio_identity(&row.7, row.8.as_deref()),
         status: GenerationTaskStatus::try_from(row.1.as_str()).map_err(|error| {
             BackendError::Conflict(format!(
                 "generation task {task_id} has invalid persisted status: {error}"
@@ -1088,6 +1253,7 @@ fn validate_result_change(
     if current.0 != result.media_type.as_str()
         || current.1 != result.remote_task_id
         || (stored_source != result.source
+            && !allowed_image_size_annotation(&current.3, result, &stored_source)
             && (!matches!(current.3.as_str(), "pending" | "writing" | "interrupted")
                 || !allowed_sp25_signed_url_refresh(transaction, task_id, result, &stored_source)?))
     {
@@ -1096,9 +1262,9 @@ fn validate_result_change(
             result.result_index
         )));
     }
-    let sp25_recovery = matches!(current.3.as_str(), "failed" | "local_missing" | "conflict")
+    let remote_save_retry = matches!(current.3.as_str(), "failed" | "local_missing" | "conflict")
         && result.save_status == SaveStatus::Writing
-        && is_reobservable_video_result_task(transaction, task_id, result)?;
+        && is_resumable_remote_result(transaction, task_id, result)?;
     let allowed = match current.3.as_str() {
         "pending" => matches!(
             result.save_status,
@@ -1120,9 +1286,9 @@ fn validate_result_change(
             result.save_status,
             SaveStatus::Succeeded | SaveStatus::LocalMissing | SaveStatus::Conflict
         ),
-        "failed" => result.save_status == SaveStatus::Failed || sp25_recovery,
-        "local_missing" => result.save_status == SaveStatus::LocalMissing || sp25_recovery,
-        "conflict" => result.save_status == SaveStatus::Conflict || sp25_recovery,
+        "failed" => result.save_status == SaveStatus::Failed || remote_save_retry,
+        "local_missing" => result.save_status == SaveStatus::LocalMissing || remote_save_retry,
+        "conflict" => result.save_status == SaveStatus::Conflict || remote_save_retry,
         status => {
             return Err(BackendError::Conflict(format!(
                 "generation result {task_id}/{} has invalid persisted save status {status}",
@@ -1139,6 +1305,25 @@ fn validate_result_change(
         )));
     }
     Ok(())
+}
+
+fn allowed_image_size_annotation(
+    previous_status: &str,
+    result: &GenerationResultRecord,
+    stored_source: &Value,
+) -> bool {
+    if previous_status != "writing" || result.save_status != SaveStatus::Succeeded
+        || result.media_type != MediaType::Image || stored_source.get("sizeAdjustment").is_some()
+    {
+        return false;
+    }
+    let Some(mut source) = result.source.as_object().cloned() else {
+        return false;
+    };
+    // This annotation describes the saved bytes. The existing URL or Base64
+    // archive reference still has to match exactly.
+    source.remove("sizeAdjustment").is_some_and(|value| value.is_object())
+        && stored_source.as_object() == Some(&source)
 }
 
 fn allowed_sp25_signed_url_refresh(
@@ -1186,28 +1371,33 @@ fn allowed_sp25_signed_url_refresh(
     is_sp25_video_result_task(transaction, task_id, result)
 }
 
-/// 该结果属于「可以按远程任务重查后重新保存」的视频结果。
-///
-/// 判据：视频、有远程任务号、且任务所属家族已登记协议。**不要求产物是签名直链**——
-/// Atlas Cloud 的视频产物是公开托管链接（重查任务拿到的是同一个链接），同样允许
-/// 「failed → writing」的恢复重跑；把它排除在外会让一次成功的生成再也无法落盘。
-fn is_reobservable_video_result_task(
+/// 允许登记过协议的远程产物重试保存，结果与原任务编号必须匹配。
+fn is_resumable_remote_result(
     transaction: &Transaction<'_>,
     task_id: &str,
     result: &GenerationResultRecord,
 ) -> BackendResult<bool> {
-    if result.media_type != MediaType::Video || result.remote_task_id.is_none() {
+    if !matches!(result.media_type, MediaType::Video | MediaType::Audio) || result.remote_task_id.is_none() {
         return Ok(false);
     }
-    let (model_id, task_remote_id, adapter_id): (Option<String>, Option<String>, String) = transaction.query_row(
-        "SELECT remote_model_id_snapshot, remote_task_id, adapter_id_snapshot FROM generation_tasks WHERE id = ?1",
+    let (model_id, task_remote_id, adapter_id, imported): (Option<String>, Option<String>, String, bool) = transaction.query_row(
+        "SELECT remote_model_id_snapshot, remote_task_id, adapter_id_snapshot,
+                COALESCE(json_extract(logical_request_json, '$.importedRemoteVideo') = 1, 0)
+         FROM generation_tasks WHERE id = ?1",
         params![task_id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
-    Ok(
-        GatewayProfile::for_frozen_snapshot(model_id.as_deref(), &adapter_id).is_some()
-            && task_remote_id == result.remote_task_id,
-    )
+    if task_remote_id != result.remote_task_id {
+        return Ok(false);
+    }
+    if result.media_type == MediaType::Audio {
+        return Ok(result.source["kind"].as_str() == Some("url")
+            && crate::backend::provider::canvas_audio::is_remote_audio_identity(&adapter_id, model_id.as_deref()));
+    }
+    Ok(result.source["kind"].as_str() == Some("url")
+        || (result.source["kind"].as_str() == Some("content")
+            && (crate::backend::provider_adapter::is_dreamina_video_gateway(&adapter_id, model_id.as_deref())
+                || (imported && adapter_id == crate::backend::provider_adapter::MOYU_ADAPTER_ID))))
 }
 
 /// 该结果属于「产物是带签名的直链」家族：链接会过期，允许重查任务换新链接。
@@ -1319,6 +1509,26 @@ fn insert_provider_call(
     Ok(())
 }
 
+fn submission_identity_available(
+    transaction: &Transaction<'_>,
+    task_id: &str,
+    remote_task_id: &str,
+) -> BackendResult<bool> {
+    Ok(transaction.query_row(
+        "SELECT EXISTS (
+            SELECT 1 FROM generation_tasks task
+            WHERE task.id = ?1 AND (task.remote_task_id IS NULL OR task.remote_task_id = ?2)
+              AND NOT EXISTS (
+                  SELECT 1 FROM generation_tasks previous
+                  WHERE previous.provider_connection_id = task.provider_connection_id
+                    AND previous.remote_task_id = ?2 AND previous.id <> task.id
+              )
+        )",
+        params![task_id, remote_task_id],
+        |row| row.get(0),
+    )?)
+}
+
 fn require_successful_call(
     transaction: &Transaction<'_>,
     task_id: &str,
@@ -1420,6 +1630,14 @@ fn retry_payload(
     })
 }
 
+fn upstream_cancellation() -> GenerationTaskTransition {
+    GenerationTaskTransition::Cancel { reason: json!({
+        "kind": "upstream_generation_cancelled",
+        "message": "供应商已确认取消任务。",
+        "remoteStatus": "cancelled",
+    }) }
+}
+
 fn terminal_transition(
     task_id: &str,
     conclusion: GenerationTaskStatus,
@@ -1449,7 +1667,11 @@ fn decide_transition(
     transition: GenerationTaskTransition,
     timestamp: i64,
 ) -> BackendResult<NextTaskState> {
-    if current.status.is_terminal() {
+    let recovered_inline = matches!(transition, GenerationTaskTransition::AcceptInlineSubmission)
+        && current.status == GenerationTaskStatus::Unknown
+        && current.remote_task_id.is_none()
+        && can_recover_submission(current);
+    if current.status.is_terminal() && !recovered_inline {
         return decide_terminal_replay(task_id, current, transition);
     }
 
@@ -1487,7 +1709,7 @@ fn decide_transition(
             )?;
             next.status = GenerationTaskStatus::RetryWait;
         }
-        GenerationTaskTransition::AcceptRemoteVideo { remote_task_id } => {
+        GenerationTaskTransition::AcceptRemoteVideo { remote_task_id, .. } => {
             require_status(
                 task_id,
                 current.status,
@@ -1498,7 +1720,7 @@ fn decide_transition(
                 ],
                 "accept remote video task",
             )?;
-            if !polls_remote_generation(current.operation) {
+            if !polls_remote_generation(current) {
                 return Err(illegal_transition(
                     task_id,
                     current.status,
@@ -1538,17 +1760,19 @@ fn decide_transition(
             next.query_health = QueryHealth::Healthy;
             next.progress = merge_progress(task_id, current.progress, progress)?;
         }
-        GenerationTaskTransition::Succeed => {
-            require_status(
-                task_id,
-                current.status,
-                &[
-                    GenerationTaskStatus::Submitting,
-                    GenerationTaskStatus::Queued,
-                    GenerationTaskStatus::Running,
-                ],
-                "succeed",
-            )?;
+        GenerationTaskTransition::Succeed | GenerationTaskTransition::AcceptInlineSubmission => {
+            if !recovered_inline {
+                require_status(
+                    task_id,
+                    current.status,
+                    &[
+                        GenerationTaskStatus::Submitting,
+                        GenerationTaskStatus::Queued,
+                        GenerationTaskStatus::Running,
+                    ],
+                    "succeed",
+                )?;
+            }
             next.status = GenerationTaskStatus::Succeeded;
             if matches!(
                 current.status,
@@ -1611,7 +1835,7 @@ fn decide_transition(
                 ],
                 "cancel",
             )?;
-            // 取消不回收远端身份：远端任务由供应商继续跑完，我们只是不再认领结果。
+            // 保留远端身份，便于核对取消回执与历史记录。
             next.status = GenerationTaskStatus::Cancelled;
             next.final_error = Some(reason);
             next.completed_at = Some(timestamp);
@@ -1657,13 +1881,49 @@ fn decide_transition(
     Ok(next)
 }
 
+fn can_recover_submission(current: &CurrentTaskState) -> bool {
+    current.final_error.as_ref().is_some_and(|error| {
+        error["kind"] == "process_interrupted" || error["details"]["submissionReceiptSaved"] == true
+    })
+}
+
 fn decide_terminal_replay(
     task_id: &str,
     current: &CurrentTaskState,
     transition: GenerationTaskTransition,
 ) -> BackendResult<NextTaskState> {
+    if let GenerationTaskTransition::AcceptRemoteVideo { remote_task_id, has_submit_receipt } = &transition
+        && matches!(current.status, GenerationTaskStatus::Unknown | GenerationTaskStatus::Failed)
+        && polls_remote_generation(current)
+        && !remote_task_id.trim().is_empty()
+    {
+        let saved_id = current.remote_task_id.as_deref();
+        let kind = current.final_error.as_ref().and_then(|error| error["kind"].as_str());
+        let interrupted_submit = current.status == GenerationTaskStatus::Unknown
+            && *has_submit_receipt && can_recover_submission(current)
+            && (saved_id.is_none() || saved_id == Some(remote_task_id.as_str()));
+        let legacy_kling = current.status == GenerationTaskStatus::Unknown
+            && current.operation == GenerationOperation::VideoGeneration
+            && kind == Some("remote_generation_unknown") && saved_id == Some(remote_task_id.as_str());
+        let locked_observation = current.status == GenerationTaskStatus::Failed
+            && kind == Some("database") && saved_id == Some(remote_task_id.as_str())
+            && current.final_error.as_ref().and_then(|error| error["details"]["sqliteExtendedCode"].as_i64())
+                .is_some_and(|code| matches!(code & 255, 5 | 6));
+        if interrupted_submit || legacy_kling || locked_observation {
+            return Ok(NextTaskState {
+                status: GenerationTaskStatus::Queued, query_health: QueryHealth::Healthy,
+                remote_task_id: Some(remote_task_id.clone()), progress: current.progress,
+                final_error: None, completed_at: None,
+                event: Some(PersistedTaskTransitionEvent::StateChanged {
+                    from_status: current.status, status: GenerationTaskStatus::Queued,
+                    from_query_health: current.query_health, query_health: QueryHealth::Healthy,
+                    progress: current.progress, error: None,
+                }),
+            });
+        }
+    }
     let replayed_status = match &transition {
-        GenerationTaskTransition::Succeed => Some(GenerationTaskStatus::Succeeded),
+        GenerationTaskTransition::Succeed | GenerationTaskTransition::AcceptInlineSubmission => Some(GenerationTaskStatus::Succeeded),
         GenerationTaskTransition::Fail { .. } => Some(GenerationTaskStatus::Failed),
         GenerationTaskTransition::BecomeUnknown { .. } => Some(GenerationTaskStatus::Unknown),
         GenerationTaskTransition::Interrupt { .. } => Some(GenerationTaskStatus::Interrupted),
@@ -1726,7 +1986,7 @@ fn require_remote_observation(task_id: &str, current: &CurrentTaskState) -> Back
         &[GenerationTaskStatus::Queued, GenerationTaskStatus::Running],
         "record remote observation",
     )?;
-    if !polls_remote_generation(current.operation) || current.remote_task_id.is_none() {
+    if !polls_remote_generation(current) || current.remote_task_id.is_none() {
         return Err(illegal_transition(
             task_id,
             current.status,
@@ -1736,13 +1996,13 @@ fn require_remote_observation(task_id: &str, current: &CurrentTaskState) -> Back
     Ok(())
 }
 
-fn polls_remote_generation(operation: GenerationOperation) -> bool {
+fn polls_remote_generation(current: &CurrentTaskState) -> bool {
     matches!(
-        operation,
+        current.operation,
         GenerationOperation::VideoGeneration
             | GenerationOperation::TextToImage
             | GenerationOperation::ImageToImage
-    )
+    ) || (current.operation == GenerationOperation::SpeechGeneration && current.remote_audio)
 }
 
 fn merge_progress(

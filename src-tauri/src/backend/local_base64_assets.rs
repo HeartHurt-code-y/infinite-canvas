@@ -68,13 +68,30 @@ impl LocalBase64Library {
         &self,
         command: ImportLocalBase64AssetCommand,
     ) -> BackendResult<LocalBase64AssetRecord> {
-        self.import_with_status(command).map(|(record, _)| record)
+        self.import_in_canvas(command, None)
+    }
+
+    pub fn import_in_canvas(
+        &self,
+        command: ImportLocalBase64AssetCommand,
+        canvas_id: Option<&str>,
+    ) -> BackendResult<LocalBase64AssetRecord> {
+        self.import_record(command, canvas_id).map(|(record, _)| record)
     }
 
     pub fn import_with_status(
         &self,
         command: ImportLocalBase64AssetCommand,
     ) -> BackendResult<(LocalBase64AssetRecord, bool)> {
+        self.import_record(command, None)
+    }
+
+    fn import_record(
+        &self,
+        command: ImportLocalBase64AssetCommand,
+        canvas_id: Option<&str>,
+    ) -> BackendResult<(LocalBase64AssetRecord, bool)> {
+        let canvas_id = canvas_id.map(str::trim).filter(|value| !value.is_empty());
         let source_path = Path::new(command.local_path.trim());
         if !source_path.is_absolute() {
             return Err(BackendError::validation(
@@ -119,6 +136,9 @@ impl LocalBase64Library {
             BackendError::Conflict(format!("local material import lock was poisoned: {error}"))
         })?;
         if let Some(existing) = self.existing_by_content(media_type, metadata.len(), &sha256)? {
+            if let Some(canvas_id) = canvas_id {
+                self.storage.record_canvas_local_asset_upload(canvas_id, &existing.id)?;
+            }
             return Ok((existing, true));
         }
         let id = format!("local-b64-{}", Uuid::new_v4());
@@ -154,7 +174,7 @@ impl LocalBase64Library {
                 ));
             }
             fs::rename(&temporary, &destination)?;
-            self.storage.insert_local_base64_asset(&record, &sha256)?;
+            self.storage.insert_local_base64_asset(&record, &sha256, canvas_id)?;
             Ok(())
         })();
         if write_result.is_err() {
@@ -232,13 +252,18 @@ impl LocalBase64Library {
     }
 
     pub fn get(&self, id: &str, expected: MediaType) -> BackendResult<LocalBase64AssetRecord> {
-        let mut record = self.storage.get_local_base64_asset(id)?;
+        let record = self.get_by_id(id)?;
         if record.media_type != expected {
             return Err(BackendError::validation(
                 "local material media type does not match its reference",
                 json!({ "assetId": id, "expected": expected, "actual": record.media_type }),
             ));
         }
+        Ok(record)
+    }
+
+    pub fn get_by_id(&self, id: &str) -> BackendResult<LocalBase64AssetRecord> {
+        let mut record = self.storage.get_local_base64_asset(id)?;
         let path = self.path(id)?;
         if !path.is_file() {
             return Err(BackendError::NotFound(format!(
@@ -299,6 +324,24 @@ impl LocalBase64Library {
             let _ = fs::remove_file(temporary);
         }
         result.map(|_| cache)
+    }
+
+    pub fn toolbox_preview_path(&self, id: &str, expected: MediaType) -> BackendResult<PathBuf> {
+        let record = self.get(id, expected)?;
+        let directory = self.root.join("toolbox-media");
+        fs::create_dir_all(&directory)?;
+        let path = directory.join(format!("{id}.{}", extension_for_mime(&record.mime_type)));
+        if fs::metadata(&path).is_ok_and(|entry| entry.len() == record.byte_size) {
+            return Ok(path);
+        }
+        let mut decoder = base64::read::DecoderReader::new(File::open(self.path(id)?)?, &STANDARD);
+        let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
+        if std::io::copy(&mut decoder, &mut temporary)? != record.byte_size {
+            return Err(BackendError::validation("工具箱素材文件不完整。", json!({})));
+        }
+        temporary.as_file().sync_all()?;
+        temporary.persist(&path).map_err(|error| error.error)?;
+        Ok(path)
     }
 
     pub fn sha256_path(path: &Path) -> BackendResult<String> {
@@ -558,6 +601,14 @@ fn detect_media(path: &Path, head: &[u8]) -> BackendResult<(MediaType, String)> 
             ));
         }
         return Ok((kind, actual.to_string()));
+    }
+    // These image formats have a recognizable signature. A mislabeled file
+    // should fail import rather than leave a broken preview on the canvas.
+    if matches!(extension.as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "tif" | "tiff") {
+        return Err(BackendError::validation(
+            "图片文件内容无法识别，请确认文件格式正确且未损坏",
+            json!({ "extension": extension }),
+        ));
     }
     Ok((kind, fallback_mime.to_string()))
 }

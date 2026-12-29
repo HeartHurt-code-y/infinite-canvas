@@ -8,20 +8,20 @@
  * overflow 裁掉。创作台的参数工具条是 `overflow-x: auto` 的横向滚动容器，
  * 浮层朝上弹出时整块被裁，用户看到的就是「点了没反应」。
  *
- * ── 锚定规则（对齐即梦实测）─────────────────────────────────────
- * 即梦的浮层用 `lv-trigger-position-bl` 挂在触发器上：面板**底边**贴住
+ * ── 锚定规则（对齐原站实测）─────────────────────────────────────
+ * 原站的浮层用 `lv-trigger-position-bl` 挂在触发器上：面板**底边**贴住
  * 触发器**顶边**，留 7～8px 缝隙。实测（2026-10-22，1720×876 视口）：
  *   · 参数面板 336×213.3，触发器顶边 807.3，面板底边 799.6 → 缝隙 7.7px；
  *   · 创作类型下拉 200×317，面板底边 799.6、触发器顶边 807.3 → 同样 7.7px。
  * 所以本模块的契约是：**面板底边 = 触发器顶边 − 8px**。
  *
- * ── 左边缘：即梦的浮层比触发器左边缘**左移 16px** ────────────────────
+ * ── 左边缘：原站的浮层比触发器左边缘**左移 16px** ────────────────────
  * 2026-10-22 二次实测（1707×876、DPR 1.5）逐个点开四块浮层量到的：
  *   · 创作类型下拉：触发器左 476.33 → 浮层左 460.33，差 **−16**；
  *   · 技能下拉：    触发器左 661.38 → 浮层左 645.38，差 **−16**；
  *   · 主体选择器：  触发器左 725.38 → 浮层左 709.38，差 **−16**；
  *   · 生成偏好面板：触发器左 379.38 → 浮层左 363.38，差 **−16**。
- * 四处完全一致，说明这是即梦统一的浮层偏移（Arco Trigger 的 offset
+ * 四处完全一致，说明这是原站统一的浮层偏移（Arco Trigger 的 offset
  * `[-16, -8]`），不是某个下拉的特例。创作台的浮层一律按 −16 贴；
  * 画布节点自己的菜单不走这条规则，用默认的 0（见 `leftOffset`）。
  *
@@ -38,8 +38,21 @@
 /** 浮层与视口边缘的最小留白。 */
 export const FLOATING_LAYER_MARGIN = 8;
 
-/** 浮层与触发器之间的缝隙；对齐即梦实测的 7～8px。 */
+/** 浮层与触发器之间的缝隙；对齐原站实测的 7～8px。 */
 export const FLOATING_LAYER_GAP = 8;
+
+/** Measured side menu placement shared by canvas reference and media action menus. */
+export function placeSideMenu(parent: HTMLElement, anchor: HTMLElement, menu: HTMLElement) {
+  const parentBox = parent.getBoundingClientRect();
+  const anchorBox = anchor.getBoundingClientRect();
+  const box = menu.getBoundingClientRect();
+  const right = parentBox.right + 4;
+  return {
+    left: right + box.width <= document.documentElement.clientWidth - 8
+      ? right : Math.max(8, parentBox.left - box.width - 4),
+    top: Math.max(8, Math.min(anchorBox.top, window.innerHeight - box.height - 8)),
+  };
+}
 
 /** 说明气泡与视口边缘的最小留白。 */
 export const TOOLTIP_LAYER_MARGIN = 8;
@@ -75,12 +88,16 @@ export interface FloatingLayerPlacement {
 }
 
 export interface FloatingLayerOptions {
+  readonly placement?: "right-start" | undefined;
+  readonly maxWidth?: number | undefined;
   /** 水平贴靠方式；摄像机面板在触发器中心展开，其余浮层默认左对齐。 */
   readonly align?: "start" | "center" | "end" | undefined;
   /** 浮层最小宽度；最终宽度取触发器宽度与它的较大者。 */
   readonly minWidth?: number | undefined;
   /** 上下空间都不够时是否翻到上方。默认按空间自动判断。 */
   readonly preferAbove?: boolean | undefined;
+  /** Use the menu's measured height to decide when to flip. */
+  readonly fitContent?: boolean | undefined;
   /** 最大高度上限（视口空间更小时以视口为准）。 */
   readonly maxHeight?: number | undefined;
   /** 视口留白。 */
@@ -88,14 +105,14 @@ export interface FloatingLayerOptions {
   /**
    * 浮层左边缘相对触发器左边缘的额外偏移；负数向左。
    *
-   * 即梦创作台的浮层统一是 −16（见文件头实测）；画布节点菜单不需要，
+   * 原站创作台的浮层统一是 −16（见文件头实测）；画布节点菜单不需要，
    * 保持默认 0。
    */
   readonly leftOffset?: number | undefined;
   /**
    * 浮层与触发器之间的缝隙。
    *
-   * 默认 8（即梦朝上浮层的实测 7.7px 取整）；顶栏筛选那种朝下弹的
+   * 默认 8（原站朝上浮层的实测 7.7px 取整）；顶栏筛选那种朝下弹的
    * 浮层实测是 12px，单独传。
    */
   readonly gap?: number | undefined;
@@ -112,11 +129,11 @@ export interface FloatingLayerOptions {
  * 计算浮层位置。
  *
  * 规则：宽度贴着触发器（至少 `minWidth`）；优先贴在触发器**顶边上方**
- * （即梦的 `lv-trigger-position-bl` 语义），空间不足时才翻到下方；
+ * （原站的 `lv-trigger-position-bl` 语义），空间不足时才翻到下方；
  * 高度用**实测值**而不是上限；左右不越出视口。
  */
 export function placeFloatingLayer(
-  anchor: HTMLElement,
+  anchor: Pick<HTMLElement, "getBoundingClientRect">,
   options: FloatingLayerOptions = {},
 ): FloatingLayerPlacement {
   const margin = options.margin ?? FLOATING_LAYER_MARGIN;
@@ -126,7 +143,7 @@ export function placeFloatingLayer(
   const leftOffset = options.leftOffset ?? 0;
   const rect = anchor.getBoundingClientRect();
   const viewportWidth = document.documentElement.clientWidth;
-  const width = Math.min(Math.max(rect.width, minWidth), Math.max(0, viewportWidth - margin * 2));
+  const width = Math.min(Math.max(rect.width, minWidth), options.maxWidth ?? Infinity, Math.max(0, viewportWidth - margin * 2));
   const spaceBelow = window.innerHeight - rect.bottom - margin;
   const spaceAbove = rect.top - margin;
   /*
@@ -138,8 +155,23 @@ export function placeFloatingLayer(
    *   - 不传 → 与 `true` 同义（浮坞类浮层的默认语义）。
    */
   const wantAbove = options.preferAbove ?? true;
-  const fitsAbove = spaceAbove >= 140;
-  const placeAbove = wantAbove ? fitsAbove : spaceBelow < 160 && spaceAbove > spaceBelow;
+  const measured = options.measuredHeight ?? null;
+  if (options.placement === "right-start") {
+    const maxHeight = Math.max(0, Math.min(heightCap, window.innerHeight - margin * 2));
+    const height = Math.min(maxHeight, measured ?? heightCap);
+    const right = rect.right + gap;
+    const preferredLeft = right + width <= viewportWidth - margin ? right : rect.left - gap - width;
+    return {
+      top: Math.min(Math.max(margin, rect.top), window.innerHeight - height - margin),
+      left: Math.min(Math.max(margin, preferredLeft), viewportWidth - width - margin),
+      width, maxHeight, measuredHeight: measured,
+    };
+  }
+  const desiredHeight = options.fitContent && measured != null ? Math.min(heightCap, measured) : null;
+  const placeAbove = desiredHeight == null
+    ? wantAbove ? spaceAbove >= 140 : spaceBelow < 160 && spaceAbove > spaceBelow
+    : wantAbove ? spaceAbove >= desiredHeight || spaceAbove > spaceBelow
+      : spaceBelow < desiredHeight && spaceAbove > spaceBelow;
   const available = placeAbove ? spaceAbove : spaceBelow;
   // An anchor can move outside the viewport during a canvas resize. Its available
   // space must never make the popover taller than the visible viewport itself.
@@ -150,7 +182,6 @@ export function placeFloatingLayer(
    * 高度用实测值。量不到（首次渲染）时退回一个保守估计，
    * 避免用上限把面板顶到天上去。
    */
-  const measured = options.measuredHeight ?? null;
   const effectiveHeight = Math.min(maxHeight, measured ?? 320);
 
   const preferredLeft = options.align === "center" ? rect.left + (rect.width - width) / 2
@@ -190,6 +221,7 @@ export interface TooltipPlacement {
 }
 
 export interface TooltipPlacementOptions {
+  readonly preferAbove?: boolean | undefined;
   /** 视口留白。 */
   readonly margin?: number | undefined;
   /** 说明与触发器之间的缝隙。 */
@@ -265,7 +297,9 @@ export function placeTooltip(
    * 但至少文字完整可读，不会被切成半行。
    */
   const side: TooltipSide =
-    spaceBelow < bubbleHeight && spaceAbove > spaceBelow ? "top" : "bottom";
+    options.preferAbove
+      ? spaceAbove >= bubbleHeight || spaceAbove > spaceBelow ? "top" : "bottom"
+      : spaceBelow < bubbleHeight && spaceAbove > spaceBelow ? "top" : "bottom";
 
   const top =
     side === "top"

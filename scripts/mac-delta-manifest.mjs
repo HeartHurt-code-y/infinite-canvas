@@ -16,10 +16,10 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { tosUpdatesPublicBaseUrl } from "./tos-updates-config.mjs";
+import { githubMacDeltaObjectBaseUrl } from "./github-updates-config.mjs";
 
 export const MAC_DELTA_PLATFORM = "darwin-aarch64";
-export const MAC_DELTA_OBJECT_BASE_URL = `${tosUpdatesPublicBaseUrl()}/mac-delta/objects/`;
+export const MAC_DELTA_OBJECT_BASE_URL = githubMacDeltaObjectBaseUrl();
 const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
 const MAX_ENTRIES = 200_000;
 const MAX_TOTAL_BYTES = 20 * 1024 * 1024 * 1024;

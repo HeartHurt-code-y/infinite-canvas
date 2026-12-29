@@ -238,8 +238,8 @@ export function useModalFocusTrap({
       const last = focusable[focusable.length - 1];
       if (first == null || last == null) return;
       const current = document.activeElement;
-      if (current == null || !container.contains(current)) {
-        // 焦点已经跑到弹窗外面：把它收回来，别让用户掉进被遮住的背景。
+      if (current == null || current === container || !container.contains(current)) {
+        // 弹窗自身收到焦点时，反向 Tab 也应从最后一个控件开始。
         event.preventDefault();
         (event.shiftKey ? last : first).focus();
         return;

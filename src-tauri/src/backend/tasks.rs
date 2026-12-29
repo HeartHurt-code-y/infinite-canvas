@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use tauri::{AppHandle, Emitter as _};
 use tauri_plugin_log::log::{error, info, warn};
-use tauri_plugin_notification::NotificationExt as _;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::{
@@ -21,10 +21,12 @@ use super::{
     media::{MediaResolver, ResolvedBundle},
     model_schema::{
         RequestDialect, apply_request_dialect, atlascloud_image_operation_schema_for,
-        default_model_schema, is_seedance_draft_video_model, normalize_parameters,
+        default_model_schema, is_ark_seedance_draft_video_model, is_seedance_draft_video_model,
+        moyu_happywan_video_operation, moyu_magi2_video_operation,
+        normalize_parameters,
         refresh_pixverse_video_defaults,
     },
-    provider::{GenerationObservation, GenerationSubmission, ProviderRuntime, parse_token_usage},
+    provider::{GenerationObservation, GenerationSubmission, ProviderRuntime, parse_task_image_submission, parse_token_usage, submitted_remote_identity},
     staging::StagingService,
     storage::{
         GenerationLifecycleFact, GenerationOperationalEvent, GenerationRemoteObservation,
@@ -74,6 +76,7 @@ struct VideoPollRegistry {
 #[derive(Default)]
 struct VideoPollSlot {
     gate: Arc<tokio::sync::Mutex<()>>,
+    cancel_gate: tokio::sync::Mutex<()>,
     wake: tokio::sync::Notify,
 }
 
@@ -197,6 +200,12 @@ fn operation_schema_for_start(
         && let Some(family) = GatewayProfile::from_model_id(model_id)
     {
         match family {
+            GatewayProfile::HappyWan if family.available_on(dialect) => {
+                return Some(moyu_happywan_video_operation());
+            }
+            GatewayProfile::Magi2 if family.available_on(dialect) => {
+                return Some(moyu_magi2_video_operation());
+            }
             // PixVerse 的已知合同属于兼容网关；同名模型在其他连接上，不能把
             // 供应商自定义的原生路径替换成魔芋路径。
             GatewayProfile::PixVerse if dialect == RequestDialect::OpenAiCompatible => {
@@ -233,6 +242,7 @@ pub struct GenerationTaskService {
     video_polls: Arc<VideoPollRegistry>,
     draft_promotions: Arc<Mutex<()>>,
     cancellations: Arc<CancellationRegistry>,
+    director_text_runs: Arc<Mutex<HashMap<String, CancellationToken>>>,
 }
 
 impl GenerationTaskService {
@@ -256,6 +266,7 @@ impl GenerationTaskService {
             video_polls: Arc::new(VideoPollRegistry::default()),
             draft_promotions: Arc::new(Mutex::new(())),
             cancellations: Arc::new(CancellationRegistry::default()),
+            director_text_runs: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -279,12 +290,12 @@ impl GenerationTaskService {
 
     /// 找到已接受的客户端任务身份时，只允许返回同一份请求的原任务。
     fn existing_client_task(&self, task_id: &str, request_hash: &str) -> BackendResult<Option<String>> {
-        match self.storage.get_task_detail(task_id) {
-            Ok(detail) => {
-                if detail.logical_request.get("clientRequestHash").and_then(Value::as_str) == Some(request_hash) {
+        match self.storage.get_task_execution(task_id) {
+            Ok(task) => {
+                if task.logical_request.get("clientRequestHash").and_then(Value::as_str) == Some(request_hash) {
                     Ok(Some(task_id.to_string()))
                 } else {
-                    Err(BackendError::Conflict("生成任务身份已被另一份请求使用，请重新创建批次。".into()))
+                    Err(BackendError::Conflict("生成任务身份已被另一份请求使用，请重新创建任务。".into()))
                 }
             }
             Err(BackendError::NotFound(_)) => Ok(None),
@@ -293,10 +304,11 @@ impl GenerationTaskService {
     }
 
     fn start_inner(&self, mut command: StartGenerationCommand) -> BackendResult<String> {
+        self.providers.require_creation()?;
         validate_start_command(&command)?;
         let client_identity = if let Some(raw_id) = command.client_task_id.as_deref() {
             let parsed = Uuid::parse_str(raw_id).map_err(|_| BackendError::validation(
-                "批量任务身份无效", json!({ "clientTaskId": raw_id }),
+                "生成任务身份无效", json!({ "clientTaskId": raw_id }),
             ))?;
             let task_id = parsed.to_string();
             let request_hash = hex::encode(Sha256::digest(serde_json::to_vec(&command)?));
@@ -355,23 +367,22 @@ impl GenerationTaskService {
                 }),
             )
         })?;
-        if command.operation == GenerationOperation::VideoGeneration
-            && let Some(model_id) = binding.remote_model_id.as_deref()
-            && is_seedance_draft_video_model(model_id)
-        {
-            let mut schema =
-                default_model_schema(model_id, &[GenerationOperation::VideoGeneration]);
-            apply_request_dialect(
-                &mut schema,
-                model_id,
-                RequestDialect::for_adapter(&provider.adapter_id),
-            );
-            operation_schema = schema["video_generation"].clone();
+        if command.operation == GenerationOperation::VideoGeneration {
             if command.parameters.get("draft_task_id").is_some() {
                 return Err(BackendError::validation(
                     "请从已成功的草稿样片历史详情生成正片",
                     json!({ "sourceNodeId": command.source_node_id }),
                 ));
+            }
+            let dialect = RequestDialect::for_adapter(&provider.adapter_id);
+            if let Some(model_id) = binding.remote_model_id.as_deref()
+                && (is_seedance_draft_video_model(model_id)
+                    || (dialect == RequestDialect::VolcengineArk && is_ark_seedance_draft_video_model(model_id)))
+            {
+                let mut schema =
+                    default_model_schema(model_id, &[GenerationOperation::VideoGeneration]);
+                apply_request_dialect(&mut schema, model_id, dialect);
+                operation_schema = schema["video_generation"].clone();
             }
         }
         if !operation_schema.is_object() {
@@ -384,12 +395,30 @@ impl GenerationTaskService {
                 }),
             ));
         }
-        let supplied_parameters = if command.parameters.is_null() {
+        let mut supplied_parameters = if command.parameters.is_null() {
             json!({})
         } else {
             command.parameters.clone()
         };
+        if GatewayProfile::from_operation_schema(&operation_schema) == Some(GatewayProfile::HappyWan)
+            && command.video_task_type == Some(super::types::VideoTaskType::Edit)
+            && let Some(parameters) = supplied_parameters.as_object_mut()
+        {
+            parameters.entry("duration").or_insert(json!(-1));
+        }
         command.parameters = normalize_parameters(&operation_schema, &supplied_parameters)?;
+        if let Some(model_id) = binding.remote_model_id.as_deref() {
+            super::canvas_model_capabilities::validate_operation(&provider.adapter_id, model_id, command.operation)?;
+            if command.operation == GenerationOperation::VideoGeneration {
+                if operation_schema.pointer("/request/mediaEncoding").and_then(Value::as_str) == Some("veo_image_urls")
+                    && let Some(version) = super::canvas_model_capabilities::video_capabilities(&provider.adapter_id, model_id)
+                        .and_then(|policy| policy.veo.as_deref())
+                {
+                    operation_schema["request"]["veoMediaVersion"] = json!(version);
+                }
+                super::media::validate_new_video_request(&provider.adapter_id, model_id, &mut command, &operation_schema)?;
+            }
+        }
         command.model_operation_schema_snapshot = Some(operation_schema);
         // 模型绑定指定了令牌分组时，用该分组的密钥；否则用供应商主 API Key。
         // 先解析出密钥引用并校验其可用（resolve 会读取凭据），再冻结进任务快照。
@@ -485,49 +514,71 @@ impl GenerationTaskService {
         self.storage.get_task_progress(task_id)
     }
 
-    /// 用户主动取消在途生成任务。
-    ///
-    /// 先置运行时取消位（让正在跑的轮询与提交尽快停下），再把任务落成
-    /// `cancelled` 终态。终态任务不动：已经成功/失败的历史不该被改写。
-    pub fn cancel(&self, task_id: &str) -> BackendResult<GenerationTaskDetail> {
+    pub(super) async fn run_director_text<T>(
+        &self,
+        task_id: &str,
+        run: impl std::future::Future<Output = BackendResult<T>>,
+    ) -> BackendResult<T> {
+        let stop = CancellationToken::new();
+        self.director_text_runs.lock().unwrap_or_else(|error| error.into_inner())
+            .insert(task_id.to_string(), stop.clone());
+        let result = tokio::select! {
+            result = run => result,
+            () = stop.cancelled() => Err(BackendError::Conflict("已停止接收剧本生成。".into())),
+        };
+        self.director_text_runs.lock().unwrap_or_else(|error| error.into_inner()).remove(task_id);
+        result
+    }
+
+    /// 远程视频任务由供应商确认取消。剧本写作关闭本机与文本流的连接。
+    pub async fn cancel(&self, task_id: &str) -> BackendResult<GenerationTaskDetail> {
+        let slot = self.video_polls.slot(task_id)?;
+        let _guard = slot.cancel_gate.lock().await;
         let task = self.storage.get_task_execution(task_id)?;
         if task.status == GenerationTaskStatus::Cancelled {
             return self.get(task_id);
         }
         if task.status.is_terminal() {
             return Err(BackendError::Conflict(format!(
-                "生成任务已经结束（{}），无法取消。",
-                task_status_label(task.status)
+                "生成任务已经结束（{}），无法取消。", task_status_label(task.status)
             )));
         }
+        let director_stop = self.director_text_runs.lock().unwrap_or_else(|error| error.into_inner())
+            .get(task_id).cloned();
+        if let Some(stop) = director_stop {
+            self.stop_locally(task_id)?;
+            stop.cancel();
+            return self.get(task_id);
+        }
+        let remote_id = task.remote_task_id.as_deref();
+        if !super::provider_adapter::ark_can_cancel_video(
+            &task.adapter_id_snapshot, &task.base_url_snapshot, task.operation, task.status, remote_id,
+        ) {
+            return Err(BackendError::Conflict("当前供应商或任务状态不支持上游取消。".into()));
+        }
+        let attempt_id = Uuid::new_v4().to_string();
+        self.commit_fact(task_id, GenerationLifecycleFact::BeginRemoteCancellation { attempt_id: attempt_id.clone() })?;
+        let result = self.providers.cancel_ark_video(&task, &attempt_id, remote_id.unwrap_or_default()).await;
+        self.commit_fact(task_id, GenerationLifecycleFact::FinishRemoteCancellation {
+            attempt_id, error: result.as_ref().err().map(BackendError::runtime_record),
+        })?;
+        result?;
+        slot.wake.notify_one();
+        info!("[generation] 供应商已确认取消: taskId={task_id}");
+        self.get(task_id)
+    }
+
+    /// Internal cleanup for a stopped local rendering job.
+    pub(super) fn stop_locally(&self, task_id: &str) -> BackendResult<()> {
+        if self.storage.get_task_execution(task_id)?.status.is_terminal() {
+            return Ok(());
+        }
         self.cancellations.request_cancel(task_id);
-        // 唤醒正在等待的轮询，让它立刻看到取消位，而不是干等一个轮询周期。
         if let Ok(slot) = self.video_polls.slot(task_id) {
             slot.wake.notify_one();
         }
-        let reason = json!({
-            "kind": "generation_cancelled",
-            "message": "任务已被取消，不再继续查询供应商或保存产物。",
-        });
-        match self.commit_fact(
-            task_id,
-            GenerationLifecycleFact::CancellationRequested { reason },
-        ) {
-            Ok(()) => {}
-            Err(error) => {
-                // 取消与收尾并发：任务可能刚好跑完了，以库里的事实为准。
-                let current = self.storage.get_task_execution(task_id)?;
-                if current.status.is_terminal() {
-                    return Err(BackendError::Conflict(format!(
-                        "生成任务已经结束（{}），无法取消。",
-                        task_status_label(current.status)
-                    )));
-                }
-                return Err(error);
-            }
-        }
-        info!("[generation] 生成任务已取消: taskId={task_id}");
-        self.get(task_id)
+        self.stop_for_cancellation(task_id)?;
+        Ok(())
     }
 
     /// 画布被删除时收敛在途任务：先置运行时取消位，让轮询尽快停下。
@@ -597,14 +648,15 @@ impl GenerationTaskService {
         }
     }
 
-    pub fn promote_seedance_draft(&self, source_task_id: &str) -> BackendResult<String> {
+    pub fn promote_seedance_draft(&self, source_task_id: &str, resolution: &str) -> BackendResult<String> {
+        self.providers.require_creation()?;
         let _guard = self.draft_promotions.lock().map_err(|_| {
             BackendError::Conflict("draft promotion registry is unavailable".into())
         })?;
         let source = self.storage.get_task_execution(source_task_id)?;
         let observed_response = self.storage.last_successful_observe_response(source_task_id)?;
-        let prepared = super::seedance_draft::prepare_promotion(&source, observed_response.as_deref())?;
-        if let Some(task_id) = self.storage.seedance_draft_final_task_id(source_task_id)? {
+        let prepared = super::seedance_draft::prepare_promotion(&source, observed_response.as_deref(), resolution)?;
+        if let Some(task_id) = self.storage.seedance_draft_final_task_id(source_task_id, resolution)? {
             return Ok(task_id);
         }
         // Validate the original credential scope before persisting a new task.
@@ -640,31 +692,88 @@ impl GenerationTaskService {
         Ok(task_id)
     }
 
+    fn recover_submit_receipt(&self, task: &mut TaskExecutionRecord) -> BackendResult<()> {
+        let phase = if task.operation == GenerationOperation::TextGeneration { "text_generation" } else { "submit" };
+        let Some((attempt_id, response)) = self.storage.unfinished_provider_receipt(&task.id, phase)? else {
+            return Ok(());
+        };
+        if task.operation == GenerationOperation::TextGeneration {
+            let fact = match super::prompt_optimize::recover_recorded_text_output(task, attempt_id.clone(), response) {
+                Ok(fact) => fact,
+                Err(error) if task.status == GenerationTaskStatus::Submitting => GenerationLifecycleFact::TextGenerationFailed {
+                    attempt_id, conclusion: GenerationTaskStatus::Failed, error: error.runtime_record(),
+                },
+                Err(error) => return Err(error),
+            };
+            self.commit_fact(&task.id, fact)?;
+            task.status = self.storage.get_task_execution(&task.id)?.status;
+        } else if let Some(remote_task_id) = submitted_remote_identity(task, &response) {
+            self.commit_fact(&task.id, GenerationLifecycleFact::SubmissionRemoteAccepted {
+                attempt_id, tokens: parse_token_usage(&response),
+                call_id: response.call_id, remote_task_id: remote_task_id.clone(),
+            })?;
+            task.remote_task_id = Some(remote_task_id);
+            task.status = GenerationTaskStatus::Queued;
+        } else if matches!(task.operation, GenerationOperation::TextToImage | GenerationOperation::ImageToImage)
+            && let Ok(GenerationSubmission::Images(images)) = parse_task_image_submission(task, &response)
+        {
+            self.commit_fact(&task.id, GenerationLifecycleFact::SubmissionImagesAccepted {
+                attempt_id, tokens: parse_token_usage(&response), call_id: response.call_id.clone(),
+                results: self.local_results.pending_image_results(&task.id, &response.call_id, &images),
+            })?;
+            // The local-save recovery below will write the result from the archived response.
+            task.status = GenerationTaskStatus::Succeeded;
+        } else if task.operation == GenerationOperation::SpeechGeneration
+            && let Some((mime_type, byte_size)) = self.lifecycle.audio_receipt_metadata(&task.id, &response.call_id)?
+        {
+            let result = self.local_results.pending_audio_result(&task.id, Some(&response.call_id), &mime_type, byte_size);
+            self.commit_fact(&task.id, GenerationLifecycleFact::SubmissionImagesAccepted {
+                attempt_id, tokens: parse_token_usage(&response), call_id: response.call_id, results: vec![result],
+            })?;
+            task.status = GenerationTaskStatus::Succeeded;
+        }
+        Ok(())
+    }
+
     pub fn recover(&self) -> BackendResult<RecoveryReport> {
-        let tasks = self.storage.list_nonterminal_tasks()?;
         let mut report = RecoveryReport {
             recovered_video_tasks: 0,
             interrupted_image_tasks: 0,
             resumed_local_saves: 0,
             failed_to_recover: Vec::new(),
         };
-        for task in tasks {
+        report.failed_to_recover.extend(self.lifecycle.replay_provider_receipts()?);
+        let tasks = self.storage.list_generation_recovery_tasks()?;
+        let mut remote_to_resume = Vec::new();
+        for mut task in tasks {
+            let remote_audio = super::provider::canvas_audio::is_remote_audio_task(&task);
+            if matches!(task.status, GenerationTaskStatus::Submitting | GenerationTaskStatus::Unknown) {
+                match self.recover_submit_receipt(&mut task) {
+                    Ok(()) if task.status.is_terminal() => continue,
+                    Ok(()) => {}
+                    Err(error) => {
+                        report.failed_to_recover.push(format!("{}: {}", task.id, error));
+                        continue;
+                    }
+                }
+            }
             let resumable = task
                 .remote_task_id
                 .as_deref()
                 .is_some_and(|id| !id.trim().is_empty())
-                && matches!(
+                && (remote_audio || matches!(
                     task.operation,
                     GenerationOperation::VideoGeneration
                         | GenerationOperation::TextToImage
                         | GenerationOperation::ImageToImage
-                );
+                ));
             if resumable {
                 if matches!(
                     task.status,
                     GenerationTaskStatus::Created
                         | GenerationTaskStatus::Submitting
                         | GenerationTaskStatus::RetryWait
+                        | GenerationTaskStatus::Failed
                 ) {
                     if let Err(error) = self.commit_fact(
                         &task.id,
@@ -682,7 +791,9 @@ impl GenerationTaskService {
                     }
                 }
                 report.recovered_video_tasks += 1;
-                let kind = if task.operation == GenerationOperation::VideoGeneration {
+                let kind = if remote_audio {
+                    "音频"
+                } else if task.operation == GenerationOperation::VideoGeneration {
                     "视频"
                 } else {
                     "图片"
@@ -692,17 +803,9 @@ impl GenerationTaskService {
                     task.id,
                     task.remote_task_id.as_deref().unwrap_or("<缺失>")
                 );
-                let service = self.clone();
-                let task_id = task.id.clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Err(error) = service.poll_video(&task_id).await {
-                        let _ = service.finish_with_execution_error(&task_id, error);
-                    }
-                });
+                remote_to_resume.push(task.id);
             } else {
-                let detail = self.storage.get_task_detail(&task.id)?;
-                let request_may_have_been_sent =
-                    detail.calls.iter().any(|call| call.sent_at.is_some());
+                let request_may_have_been_sent = self.storage.may_have_dispatched_submission(&task.id)?;
                 let status = if request_may_have_been_sent {
                     GenerationTaskStatus::Unknown
                 } else {
@@ -716,7 +819,11 @@ impl GenerationTaskService {
                 );
                 let error = json!({
                     "kind": "process_interrupted",
-                    "message": "application restarted while a non-recoverable local request was incomplete",
+                    "message": if request_may_have_been_sent {
+                        "应用重启前可能已发出生成请求，但本机没有可查询的任务号。请先核对供应商任务。"
+                    } else {
+                        "应用在发出生成请求前中断，本次生成未提交。"
+                    },
                     "requestMayHaveReachedProvider": request_may_have_been_sent
                 });
                 if let Err(recovery_error) = self.commit_fact(
@@ -827,6 +934,16 @@ impl GenerationTaskService {
                 }
             });
         }
+        // An archived observation can produce a result immediately. Resume
+        // remote workers after collecting the previous process's pending saves.
+        for task_id in remote_to_resume {
+            let service = self.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) = service.poll_video(&task_id).await {
+                    let _ = service.finish_with_execution_error(&task_id, error);
+                }
+            });
+        }
         info!(
             "[generation] 启动恢复完成: 恢复远程任务 {} 个, 标记中断任务 {} 个, 恢复本地保存 {} 个, 恢复失败 {} 个{}",
             report.recovered_video_tasks,
@@ -845,7 +962,9 @@ impl GenerationTaskService {
     pub fn query_remote_now(&self, task_id: &str) -> BackendResult<()> {
         info!("[generation] 用户手动触发视频任务状态查询: taskId={task_id}");
         let task = self.storage.get_task_execution(task_id)?;
-        let pollable = matches!(
+        let kling_transient = task.status == GenerationTaskStatus::Unknown
+            && task.remote_model_id_snapshot.as_deref().is_some_and(super::model_schema::is_moyu_kling_v4_model);
+        let pollable = super::provider::canvas_audio::is_remote_audio_task(&task) || matches!(
             task.operation,
             GenerationOperation::VideoGeneration
                 | GenerationOperation::TextToImage
@@ -856,10 +975,10 @@ impl GenerationTaskService {
                 .remote_task_id
                 .as_deref()
                 .is_none_or(|id| id.trim().is_empty())
-            || !matches!(
+            || (!kling_transient && !matches!(
                 task.status,
                 GenerationTaskStatus::Queued | GenerationTaskStatus::Running
-            )
+            ))
         {
             return Err(BackendError::validation(
                 "only a queued or running remote generation task with a remote task id can resume polling",
@@ -872,7 +991,9 @@ impl GenerationTaskService {
             slot.wake.notify_one();
             return Ok(());
         };
-        self.commit_fact(task_id, GenerationLifecycleFact::ManualObservationRequested)?;
+        self.commit_fact(task_id, if kling_transient {
+            GenerationLifecycleFact::RecoveryRemoteResumed { remote_task_id: task.remote_task_id.clone().unwrap_or_default() }
+        } else { GenerationLifecycleFact::ManualObservationRequested })?;
         let service = self.clone();
         let task_id = task_id.to_string();
         tauri::async_runtime::spawn(async move {
@@ -895,21 +1016,21 @@ impl GenerationTaskService {
         }
         let task = self.storage.get_task_execution(task_id)?;
         let resolve_attempt_id = Uuid::new_v4().to_string();
-        self.commit_fact(
+        self.commit_fact_waiting_for_database(
             task_id,
             GenerationLifecycleFact::BeginResolution {
                 attempt_id: resolve_attempt_id.clone(),
             },
-        )?;
+        ).await?;
         let bundle = match self.media.resolve(&task, &resolve_attempt_id).await {
             Ok(bundle) => {
-                self.commit_fact(
+                self.commit_fact_waiting_for_database(
                     task_id,
                     GenerationLifecycleFact::ResolutionSucceeded {
                         attempt_id: resolve_attempt_id.clone(),
                         resolved_request: bundle.generation.archive(),
                     },
-                )?;
+                ).await?;
                 info!(
                     "[generation] 媒体引用解析完成: taskId={task_id}, 渲染后提示词 {} 字符, 图片 {} 个, 视频 {} 个, 音频 {} 个, TOS 暂存 {} 个",
                     bundle.generation.rendered_prompt.chars().count(),
@@ -925,13 +1046,13 @@ impl GenerationTaskService {
                 error!(
                     "[generation] 媒体引用解析失败，任务转入 failed（未发送任何供应商请求）: taskId={task_id}, 错误: {record}"
                 );
-                self.commit_fact(
+                self.commit_fact_waiting_for_database(
                     task_id,
                     GenerationLifecycleFact::ResolutionFailed {
                         attempt_id: resolve_attempt_id,
                         error: record,
                     },
-                )?;
+                ).await?;
                 return Ok(());
             }
         };
@@ -949,15 +1070,16 @@ impl GenerationTaskService {
                 );
                 self.cleanup_staging_leases(task_id, &bundle.staging_leases)
                     .await;
-                self.commit_fact(
+                let pending = self.local_results.pending_image_results(task_id, &success.call_id, &images);
+                self.commit_fact_waiting_for_database(
                     task_id,
                     GenerationLifecycleFact::SubmissionImagesAccepted {
                         attempt_id: success.attempt_id,
                         call_id: success.call_id,
                         tokens: success.tokens,
-                        results: self.local_results.pending_image_results(task_id, &images),
+                        results: pending,
                     },
-                )?;
+                ).await?;
                 let event_service = self.clone();
                 let progress_service = self.clone();
                 let progress_task_id = task_id.to_string();
@@ -1001,40 +1123,33 @@ impl GenerationTaskService {
                 }
                 Ok(())
             }
-            GenerationSubmission::Audio {
-                bytes,
-                mime_type,
-                extension,
-            } => {
+            GenerationSubmission::Audio(audio) => {
                 info!(
                     "[generation] 供应商返回音频结果（{} 字节），开始本地保存: taskId={task_id}",
-                    bytes.len()
+                    audio.bytes.len()
                 );
                 self.cleanup_staging_leases(task_id, &bundle.staging_leases)
                     .await;
                 // 生命周期事实（`SubmissionImagesAccepted`）本身与媒体类型无关：
                 // 它登记待写结果并把任务推进到成功终态，音频复用同一条路径。
-                self.commit_fact(
+                let result = self.local_results.pending_audio_result(task_id, Some(&success.call_id), &audio.mime_type, audio.bytes.len() as u64);
+                self.commit_fact_waiting_for_database(
                     task_id,
                     GenerationLifecycleFact::SubmissionImagesAccepted {
                         attempt_id: success.attempt_id,
                         call_id: success.call_id,
                         tokens: success.tokens,
-                        results: vec![self.local_results.pending_audio_result(
-                            task_id,
-                            &mime_type,
-                            bytes.len() as u64,
-                        )],
+                        results: vec![result],
                     },
-                )?;
+                ).await?;
                 let event_service = self.clone();
                 let result = self
                     .local_results
                     .save_audio(
                         task_id,
-                        bytes,
-                        &mime_type,
-                        &extension,
+                        audio.bytes,
+                        &audio.mime_type,
+                        &audio.extension,
                         move |record, preview_src| {
                             event_service.emit_result_ready(record, preview_src);
                         },
@@ -1066,8 +1181,11 @@ impl GenerationTaskService {
             }
             | GenerationSubmission::RemoteVideoTask {
                 task_id: remote_task_id,
+            }
+            | GenerationSubmission::RemoteAudioTask {
+                task_id: remote_task_id,
             } => {
-                self.commit_fact(
+                self.commit_fact_waiting_for_database(
                     task_id,
                     GenerationLifecycleFact::SubmissionRemoteAccepted {
                         attempt_id: success.attempt_id,
@@ -1075,11 +1193,11 @@ impl GenerationTaskService {
                         tokens: success.tokens,
                         remote_task_id: remote_task_id.clone(),
                     },
-                )?;
-                let kind = if task.operation == GenerationOperation::VideoGeneration {
-                    "视频"
-                } else {
-                    "图片"
+                ).await?;
+                let kind = match task.operation {
+                    GenerationOperation::VideoGeneration => "视频",
+                    GenerationOperation::SpeechGeneration => "音频",
+                    _ => "图片",
                 };
                 info!(
                     "[generation] {kind}任务已提交成功，获得远程任务 ID，进入轮询阶段: taskId={task_id}, remoteTaskId={remote_task_id}"
@@ -1122,13 +1240,13 @@ impl GenerationTaskService {
                 );
                 return Ok(None);
             }
-            self.commit_fact(
+            self.commit_fact_waiting_for_database(
                 &task.id,
                 GenerationLifecycleFact::BeginSubmission {
                     attempt_id: attempt_id.clone(),
                     backoff_ms,
                 },
-            )?;
+            ).await?;
             info!(
                 "[generation] 提交尝试开始: taskId={}, attemptId={}, 第 {} 次尝试（共最多 {} 次）, operation={}",
                 task.id,
@@ -1157,18 +1275,21 @@ impl GenerationTaskService {
                         }
                         | GenerationSubmission::RemoteVideoTask {
                             task_id: remote_task_id,
+                        }
+                        | GenerationSubmission::RemoteAudioTask {
+                            task_id: remote_task_id,
                         } => {
                             info!(
                                 "[generation] 提交尝试成功: taskId={}, attemptId={}, 返回远程任务 {remote_task_id}",
                                 task.id, attempt_id
                             );
                         }
-                        GenerationSubmission::Audio { bytes, .. } => {
+                        GenerationSubmission::Audio(audio) => {
                             info!(
                                 "[generation] 提交尝试成功: taskId={}, attemptId={}, 返回音频结果 {} 字节",
                                 task.id,
                                 attempt_id,
-                                bytes.len()
+                                audio.bytes.len()
                             );
                         }
                     }
@@ -1181,6 +1302,16 @@ impl GenerationTaskService {
                 }
                 Err(error) => {
                     let record = error.runtime_record();
+                    if matches!(&error, BackendError::Protocol { details, .. }
+                        if details["submissionReceiptSaved"] == true)
+                    {
+                        // Keep this attempt open. The local receipt is proof for recovery.
+                        self.commit_fact_waiting_for_database(&task.id, GenerationLifecycleFact::ExecutionTerminated {
+                            conclusion: GenerationTaskStatus::Unknown,
+                            error: record,
+                        }).await?;
+                        return Ok(None);
+                    }
                     let retryable = is_retryable_generation_error(&error);
                     warn!(
                         "[generation] 提交尝试失败: taskId={}, attemptId={}, 第 {} 次尝试, 可自动重试={retryable}, 错误: {record}",
@@ -1190,7 +1321,8 @@ impl GenerationTaskService {
                     );
                     if !retryable || retry_index == MAX_AUTOMATIC_RETRIES {
                         let exhausted = retry_index == MAX_AUTOMATIC_RETRIES && retryable;
-                        let conclusion = if matches!(error, BackendError::Transport(_))
+                        let conclusion = if matches!(&error, BackendError::Transport(transport)
+                            if !super::provider::is_dispatch_failure(transport))
                             || matches!(&error, BackendError::Protocol { details, .. }
                                 if details.get("ambiguousPaidSubmission").and_then(Value::as_bool) == Some(true))
                             /*
@@ -1206,7 +1338,7 @@ impl GenerationTaskService {
                         } else {
                             GenerationTaskStatus::Failed
                         };
-                        self.commit_fact(
+                        self.commit_fact_waiting_for_database(
                             &task.id,
                             GenerationLifecycleFact::SubmissionTerminated {
                                 attempt_id,
@@ -1214,14 +1346,14 @@ impl GenerationTaskService {
                                 error: record,
                                 retries_exhausted: exhausted,
                             },
-                        )?;
+                        ).await?;
                         if exhausted {
                             self.emit_retry_exhausted_notice(&task.id, &error);
                         }
                         return Ok(None);
                     }
                     let delay = retry_delay_ms(retry_index + 1);
-                    self.commit_fact(
+                    self.commit_fact_waiting_for_database(
                         &task.id,
                         GenerationLifecycleFact::SubmissionRetryScheduled {
                             attempt_id,
@@ -1229,7 +1361,7 @@ impl GenerationTaskService {
                             delay_ms: delay,
                             error: record,
                         },
-                    )?;
+                    ).await?;
                     self.emit_retry_notice(&task.id, retry_index + 1, delay, Some(&error), false);
                     tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                     backoff_ms = Some(delay);
@@ -1265,7 +1397,7 @@ impl GenerationTaskService {
                 "message": "image task completed without an image payload",
                 "remoteStatus": remote_status
             });
-            self.commit_fact(
+            self.commit_fact_waiting_for_database(
                 task_id,
                 GenerationLifecycleFact::ObservationApplied {
                     attempt_id,
@@ -1276,7 +1408,7 @@ impl GenerationTaskService {
                         error: failure,
                     },
                 },
-            )?;
+            ).await?;
             self.cleanup_staging_leases(task_id, staging_leases).await;
             return Ok(());
         }
@@ -1289,14 +1421,14 @@ impl GenerationTaskService {
         // 也有 3 张，张数由上游当次决定）：必须把**全部**结果登记进生命周期事实。
         // 只登记第一条的话，其余结果写库时会被守卫判为「未登记」而失败，
         // 图片一张都落不了盘。
-        let pending = self.local_results.pending_image_results(task_id, &images);
+        let pending = self.local_results.pending_image_results(task_id, &call_id, &images);
         if pending.is_empty() {
             return Err(BackendError::protocol(
                 "image task completed without an image payload",
                 json!({ "taskId": task_id, "remoteStatus": remote_status }),
             ));
         }
-        self.commit_fact(
+        self.commit_fact_waiting_for_database(
             task_id,
             GenerationLifecycleFact::ObservationApplied {
                 attempt_id,
@@ -1304,7 +1436,7 @@ impl GenerationTaskService {
                 tokens,
                 observation: GenerationRemoteObservation::Succeeded { results: pending },
             },
-        )?;
+        ).await?;
         let event_service = self.clone();
         let progress_service = self.clone();
         let progress_task_id = task_id.to_string();
@@ -1383,6 +1515,7 @@ impl GenerationTaskService {
             initial_task.remote_model_id_snapshot.as_deref(),
             RequestDialect::for_adapter(&initial_task.adapter_id_snapshot),
         );
+        let mut recovered_response = self.storage.unfinished_provider_receipt(task_id, "observe")?;
         // Each observation worker gets a bounded window. Manual recovery starts
         // another window against the existing frozen remote identity; it never
         // returns to the paid submission path.
@@ -1408,16 +1541,19 @@ impl GenerationTaskService {
                     )?;
                     return Ok(());
                 }
-                let attempt_id = Uuid::new_v4().to_string();
-                self.commit_fact(
-                    task_id,
-                    GenerationLifecycleFact::BeginObservation {
-                        attempt_id: attempt_id.clone(),
-                        backoff_ms,
-                    },
-                )?;
                 let task = self.storage.get_task_execution(task_id)?;
-                match self.providers.observe(&task, &attempt_id).await {
+                let (attempt_id, outcome) = if let Some((attempt_id, response)) = recovered_response.take() {
+                    let outcome = self.providers.decode_observation(&task, &attempt_id, &response).await;
+                    (attempt_id, outcome.map(|observation| (observation, response)))
+                } else {
+                    let attempt_id = Uuid::new_v4().to_string();
+                    self.commit_fact_waiting_for_database(task_id, GenerationLifecycleFact::BeginObservation {
+                        attempt_id: attempt_id.clone(), backoff_ms,
+                    }).await?;
+                    let outcome = self.providers.observe(&task, &attempt_id).await;
+                    (attempt_id, outcome)
+                };
+                match outcome {
                     Ok((value, response)) => {
                         successful_observation = Some(SuccessfulObservation {
                             attempt_id,
@@ -1428,6 +1564,7 @@ impl GenerationTaskService {
                         break;
                     }
                     Err(error) => {
+                        if error.has_saved_provider_receipt() { return Err(error); }
                         let record = error.runtime_record();
                         warn!(
                             "[generation] 视频状态查询尝试失败: taskId={}, attemptId={}, 第 {} 次观察尝试, 可自动重试={}, 错误: {record}",
@@ -1445,24 +1582,24 @@ impl GenerationTaskService {
                             } else {
                                 GenerationTaskStatus::Failed
                             };
-                            self.commit_fact(
+                            self.commit_fact_waiting_for_database(
                                 task_id,
                                 GenerationLifecycleFact::ObservationTerminated {
                                     attempt_id,
                                     conclusion,
                                     error: record,
                                 },
-                            )?;
+                            ).await?;
                             return Ok(());
                         }
                         if retry_index == MAX_AUTOMATIC_RETRIES {
-                            self.commit_fact(
+                            self.commit_fact_waiting_for_database(
                                 task_id,
                                 GenerationLifecycleFact::ObservationDegraded {
                                     attempt_id,
                                     error: record,
                                 },
-                            )?;
+                            ).await?;
                             error!(
                                 "[generation] 视频状态查询重试耗尽，标记查询健康状态为 degraded 并停止自动轮询（用户可手动重新查询）: taskId={task_id}"
                             );
@@ -1480,7 +1617,7 @@ impl GenerationTaskService {
                             "[generation] 视频状态查询失败，进入查询重试: taskId={task_id}, 第 {}/{MAX_AUTOMATIC_RETRIES} 次查询重试, 退避 {delay}ms（只重试查询，不会重新提交生成）",
                             retry_index + 1
                         );
-                        self.commit_fact(
+                        self.commit_fact_waiting_for_database(
                             task_id,
                             GenerationLifecycleFact::ObservationRetryScheduled {
                                 attempt_id,
@@ -1488,7 +1625,7 @@ impl GenerationTaskService {
                                 delay_ms: delay,
                                 error: record,
                             },
-                        )?;
+                        ).await?;
                         self.emit_retry_notice(task_id, retry_index + 1, delay, Some(&error), true);
                         let retry_wait = std::time::Duration::from_millis(delay);
                         let retry_wait = poll_policy
@@ -1516,7 +1653,8 @@ impl GenerationTaskService {
                 self.storage.get_task_execution(task_id)?.operation,
                 GenerationOperation::TextToImage | GenerationOperation::ImageToImage
             );
-            let kind = if image_task { "图片" } else { "视频" };
+            let audio_task = initial_task.operation == GenerationOperation::SpeechGeneration;
+            let kind = if audio_task { "音频" } else if image_task { "图片" } else { "视频" };
             let remote_status = observation.remote_status.to_ascii_uppercase();
             let remote_status = if poll_policy
                 .family
@@ -1535,7 +1673,7 @@ impl GenerationTaskService {
                         "[generation] {kind}任务远端排队中: taskId={}, 远端状态={}, 进度={:?}",
                         task_id, observation.remote_status, observation.progress
                     );
-                    self.commit_fact(
+                    self.commit_fact_waiting_for_database(
                         task_id,
                         GenerationLifecycleFact::ObservationApplied {
                             attempt_id,
@@ -1545,14 +1683,14 @@ impl GenerationTaskService {
                                 progress: observation.progress,
                             },
                         },
-                    )?;
+                    ).await?;
                 }
                 "IN_PROGRESS" | "PROCESSING" | "RUNNING" => {
                     info!(
                         "[generation] {kind}任务远端生成中: taskId={}, 远端状态={}, 进度={:?}",
                         task_id, observation.remote_status, observation.progress
                     );
-                    self.commit_fact(
+                    self.commit_fact_waiting_for_database(
                         task_id,
                         GenerationLifecycleFact::ObservationApplied {
                             attempt_id,
@@ -1562,7 +1700,7 @@ impl GenerationTaskService {
                                 progress: observation.progress,
                             },
                         },
-                    )?;
+                    ).await?;
                 }
                 "SUCCESS" | "SUCCEEDED" | "COMPLETED" => {
                     if image_task {
@@ -1580,6 +1718,29 @@ impl GenerationTaskService {
                             .await;
                     }
                     let task = self.storage.get_task_execution(task_id)?;
+                    if audio_task {
+                        let url = observation.audio_url.as_deref().ok_or_else(|| BackendError::protocol(
+                            "音乐任务已完成，但供应商未返回可下载音频。请核对该任务。",
+                            json!({ "taskId": task_id, "remoteTaskId": task.remote_task_id }),
+                        ))?;
+                        let remote_id = task.remote_task_id.as_deref().ok_or_else(|| BackendError::protocol(
+                            "音频任务没有远端任务编号。", json!({ "taskId": task_id }),
+                        ))?;
+                        let pending = self.local_results.pending_remote_audio_result(task_id, remote_id, url);
+                        self.commit_fact_waiting_for_database(task_id, GenerationLifecycleFact::ObservationApplied {
+                            attempt_id, call_id, tokens,
+                            observation: GenerationRemoteObservation::Succeeded { results: vec![pending.clone()] },
+                        }).await?;
+                        let progress = self.clone();
+                        let progress_id = task_id.to_owned();
+                        let result = self.local_results.resume_interrupted_result(pending, move |item| {
+                            progress.emit_save_progress(&progress_id, 1, item);
+                        }).await?;
+                        self.emit_result_ready(&result, None);
+                        self.emit("generation:result-saved", &json!({ "taskId": task_id, "result": result }));
+                        self.cleanup_staging_leases(task_id, &staging_leases).await;
+                        return Ok(());
+                    }
                     let remote_task_id = task.remote_task_id.as_deref().ok_or_else(|| {
                         BackendError::protocol(
                             "successful video task has no remote task id",
@@ -1596,7 +1757,7 @@ impl GenerationTaskService {
                             remote_task_id,
                             text.chars().count()
                         );
-                        self.commit_fact(
+                        self.commit_fact_waiting_for_database(
                             task_id,
                             GenerationLifecycleFact::ObservationApplied {
                                 attempt_id,
@@ -1610,7 +1771,7 @@ impl GenerationTaskService {
                                     )],
                                 },
                             },
-                        )?;
+                        ).await?;
                         self.local_results
                             .save_text(task_id, remote_task_id, text, move |record, preview_src| {
                                 event_service.emit_result_ready(record, preview_src);
@@ -1625,7 +1786,7 @@ impl GenerationTaskService {
                                     remote_task_id,
                                     super::provider::redact_url_string(video_url)
                                 );
-                                self.commit_fact(
+                                self.commit_fact_waiting_for_database(
                                     task_id,
                                     GenerationLifecycleFact::ObservationApplied {
                                         attempt_id,
@@ -1639,7 +1800,7 @@ impl GenerationTaskService {
                                             )],
                                         },
                                     },
-                                )?;
+                                ).await?;
                                 self.local_results
                                     .save_video(
                                         task_id,
@@ -1666,6 +1827,20 @@ impl GenerationTaskService {
                                     )
                                     .await?
                             }
+                            None if super::provider_adapter::is_dreamina_video_gateway(
+                                &task.adapter_id_snapshot, task.remote_model_id_snapshot.as_deref(),
+                            ) => {
+                                let pending = self.local_results.pending_video_content_result(task_id, remote_task_id);
+                                self.commit_fact_waiting_for_database(task_id, GenerationLifecycleFact::ObservationApplied {
+                                    attempt_id, call_id, tokens,
+                                    observation: GenerationRemoteObservation::Succeeded { results: vec![pending.clone()] },
+                                }).await?;
+                                let save_progress = self.clone();
+                                let progress_task_id = task_id.to_owned();
+                                self.local_results.resume_interrupted_result(pending, move |progress| {
+                                    save_progress.emit_save_progress(&progress_task_id, 1, progress);
+                                }).await?
+                            }
                             None => {
                                 info!(
                                     "[generation] 视频生成成功但观察响应缺失 result_url，尝试通过 content 接口获取视频字节: taskId={}, remoteTaskId={}",
@@ -1681,7 +1856,7 @@ impl GenerationTaskService {
                                     remote_task_id,
                                     bytes.len()
                                 );
-                                self.commit_fact(
+                                self.commit_fact_waiting_for_database(
                                     task_id,
                                     GenerationLifecycleFact::ObservationApplied {
                                         attempt_id,
@@ -1696,7 +1871,7 @@ impl GenerationTaskService {
                                             ],
                                         },
                                     },
-                                )?;
+                                ).await?;
                                 self.local_results
                                     .save_video_bytes(
                                         task_id,
@@ -1733,12 +1908,25 @@ impl GenerationTaskService {
                     self.cleanup_staging_leases(task_id, &staging_leases).await;
                     return Ok(());
                 }
-                "FAILURE" | "FAILED" | "CANCELED" | "CANCELLED" | "VIOLATION" | "EXPIRED" => {
+                "CANCELED" | "CANCELLED" => {
+                    self.commit_fact_waiting_for_database(task_id, GenerationLifecycleFact::ObservationApplied {
+                        attempt_id, call_id, tokens, observation: GenerationRemoteObservation::Cancelled,
+                    }).await?;
+                    self.cleanup_staging_leases(task_id, &staging_leases).await;
+                    return Ok(());
+                }
+                "FAILURE" | "FAILED" | "VIOLATION" | "EXPIRED" => {
+                    let details = observation.failure.as_ref().unwrap_or(&Value::Null);
+                    let message = observation.failure.as_ref()
+                        .filter(|_| poll_policy.family == Some(GatewayProfile::HappyWan))
+                        .and_then(super::provider::happywan_failure_message)
+                        .unwrap_or_else(|| super::provider::video_failure_message(
+                            kind, remote_status, details,
+                            initial_task.resolved_request.as_ref().and_then(|request| request.get("parameters")),
+                        ));
                     let failure = json!({
                         "kind": "remote_generation_failure",
-                        "message": if remote_status == "EXPIRED" {
-                            format!("远端{kind}任务已过期，请查看原任务详情并确认结算状态后再决定是否重新生成。")
-                        } else { format!("远端{kind}任务失败，请展开完整报错查看原因。") },
+                        "message": message,
                         "remoteStatus": observation.remote_status,
                         "remote": observation.failure
                     });
@@ -1746,7 +1934,7 @@ impl GenerationTaskService {
                         "[generation] 远端视频任务报告失败: taskId={}, 进度={:?}, 详情: {failure}",
                         task_id, observation.progress
                     );
-                    self.commit_fact(
+                    self.commit_fact_waiting_for_database(
                         task_id,
                         GenerationLifecycleFact::ObservationApplied {
                             attempt_id,
@@ -1757,7 +1945,7 @@ impl GenerationTaskService {
                                 error: failure,
                             },
                         },
-                    )?;
+                    ).await?;
                     self.cleanup_staging_leases(task_id, &staging_leases).await;
                     return Ok(());
                 }
@@ -1768,7 +1956,7 @@ impl GenerationTaskService {
                         "message": "remote video task reported UNKNOWN",
                         "remoteStatus": observation.remote_status,
                     });
-                    self.commit_fact(
+                    self.commit_fact_waiting_for_database(
                         task_id,
                         GenerationLifecycleFact::ObservationApplied {
                             attempt_id,
@@ -1779,7 +1967,7 @@ impl GenerationTaskService {
                                 error: unknown,
                             },
                         },
-                    )?;
+                    ).await?;
                     self.cleanup_staging_leases(task_id, &staging_leases).await;
                     return Ok(());
                 }
@@ -1807,7 +1995,7 @@ impl GenerationTaskService {
                         "[generation] 远端视频任务返回未知状态，任务转入 unknown: taskId={}, 远端状态={other}",
                         task_id
                     );
-                    self.commit_fact(
+                    self.commit_fact_waiting_for_database(
                         task_id,
                         GenerationLifecycleFact::ObservationApplied {
                             attempt_id,
@@ -1818,7 +2006,7 @@ impl GenerationTaskService {
                                 error,
                             },
                         },
-                    )?;
+                    ).await?;
                     self.cleanup_staging_leases(task_id, &staging_leases).await;
                     return Ok(());
                 }
@@ -1856,13 +2044,12 @@ impl GenerationTaskService {
             "generation:polling-stopped",
             &json!({ "taskId": task_id, "reason": reason, "queryOnly": true }),
         );
-        let _ = self
-            .app
-            .notification()
-            .builder()
-            .title("生成任务自动查询已停止")
-            .body("PixVerse 任务已查询 10 分钟，可手动查询原任务继续获取结果")
-            .show();
+        super::general_settings::notify_if_enabled(
+            &self.app,
+            super::general_settings::NotificationTaskKind::Generation,
+            "生成任务自动查询已停止",
+            "PixVerse 任务已查询 10 分钟，可手动查询原任务继续获取结果",
+        );
         Ok(())
     }
 
@@ -1902,15 +2089,12 @@ impl GenerationTaskService {
             "risk": "请求可能已被供应商接收，自动重试可能造成重复生成或重复计费"
         });
         self.emit("generation:retry", &payload);
-        let _ = self
-            .app
-            .notification()
-            .builder()
-            .title("生成任务自动重试")
-            .body(format!(
-                "任务 {task_id} 将进行第 {retry_index}/{MAX_AUTOMATIC_RETRIES} 次重试"
-            ))
-            .show();
+        super::general_settings::notify_if_enabled(
+            &self.app,
+            super::general_settings::NotificationTaskKind::Generation,
+            "生成任务自动重试",
+            format!("任务 {task_id} 将进行第 {retry_index}/{MAX_AUTOMATIC_RETRIES} 次重试"),
+        );
     }
 
     fn emit_retry_exhausted_notice(&self, task_id: &str, error: &BackendError) {
@@ -1925,17 +2109,24 @@ impl GenerationTaskService {
             "reason": error.runtime_record()
         });
         self.emit("generation:retry-exhausted", &payload);
-        let _ = self
-            .app
-            .notification()
-            .builder()
-            .title("生成任务自动重试已耗尽")
-            .body(format!("任务 {task_id} 已停止自动重试"))
-            .show();
+        super::general_settings::notify_if_enabled(
+            &self.app,
+            super::general_settings::NotificationTaskKind::Generation,
+            "生成任务自动重试已耗尽",
+            format!("任务 {task_id} 已停止自动重试"),
+        );
     }
 
     fn commit_fact(&self, task_id: &str, fact: GenerationLifecycleFact) -> BackendResult<()> {
         let receipt = self.lifecycle.commit(task_id, fact)?;
+        if let Some(persisted) = receipt.transition.as_ref() {
+            self.emit_persisted_transition(persisted);
+        }
+        Ok(())
+    }
+
+    async fn commit_fact_waiting_for_database(&self, task_id: &str, fact: GenerationLifecycleFact) -> BackendResult<()> {
+        let receipt = self.lifecycle.commit_waiting_for_database(task_id, fact).await?;
         if let Some(persisted) = receipt.transition.as_ref() {
             self.emit_persisted_transition(persisted);
         }
@@ -1948,6 +2139,7 @@ impl GenerationTaskService {
         };
         match event {
             PersistedTaskTransitionEvent::StateChanged {
+                from_status,
                 status,
                 progress,
                 error,
@@ -1969,6 +2161,29 @@ impl GenerationTaskService {
                         "error": error,
                     }),
                 );
+                if from_status != status {
+                    match status {
+                        GenerationTaskStatus::Succeeded => {
+                            let body = self.generation_notification_body(&persisted.task_id, "已完成");
+                            super::general_settings::notify_if_enabled(
+                                &self.app,
+                                super::general_settings::NotificationTaskKind::Generation,
+                                "生成任务已完成",
+                                body,
+                            );
+                        }
+                        GenerationTaskStatus::Failed => {
+                            let body = self.generation_notification_body(&persisted.task_id, "执行失败");
+                            super::general_settings::notify_if_enabled(
+                                &self.app,
+                                super::general_settings::NotificationTaskKind::Generation,
+                                "生成任务失败",
+                                body,
+                            );
+                        }
+                        _ => {}
+                    }
+                }
             }
             PersistedTaskTransitionEvent::QueryHealthChanged { health, .. } => {
                 info!(
@@ -1980,16 +2195,40 @@ impl GenerationTaskService {
         }
     }
 
+    fn generation_notification_body(&self, task_id: &str, suffix: &str) -> String {
+        if let Ok(task) = self.storage.get_task_execution(task_id) {
+            let op = match task.operation {
+                GenerationOperation::TextToImage | GenerationOperation::ImageToImage => "图片生成",
+                GenerationOperation::VideoGeneration => "视频生成",
+                GenerationOperation::TextGeneration => "文本生成",
+                GenerationOperation::SpeechGeneration => "语音生成",
+            };
+            return format!("{op}任务{suffix}");
+        }
+        format!("生成任务 {task_id} {suffix}")
+    }
+
     fn finish_with_execution_error(&self, task_id: &str, error: BackendError) -> BackendResult<()> {
-        // 任务已经落成终态（例如被取消）时不再改写它：终态历史不能被覆盖。
-        if let Ok(task) = self.storage.get_task_execution(task_id)
-            && task.status.is_terminal()
-        {
-            info!(
-                "[generation] 任务已是终态（{}），忽略后台异常: taskId={task_id}",
-                task.status.as_str()
-            );
+        if error.has_saved_provider_receipt() {
+            warn!("[generation] 已保存供应商回执，等待恢复: taskId={task_id}, error={error}");
             return Ok(());
+        }
+        // 任务已经落成终态（例如被取消）时不再改写它：终态历史不能被覆盖。
+        if let Ok(task) = self.storage.get_task_execution(task_id) {
+            if task.status.is_terminal() {
+                info!(
+                    "[generation] 任务已是终态（{}），忽略后台异常: taskId={task_id}",
+                    task.status.as_str()
+                );
+                return Ok(());
+            }
+            if task.status == GenerationTaskStatus::Submitting && matches!(error, BackendError::Database(_))
+                && (task.remote_task_id.is_some()
+                    || self.storage.unfinished_provider_receipt(task_id, "submit").is_ok_and(|receipt| receipt.is_some()))
+            {
+                error!("[generation] 已保存提交回执，等待恢复: taskId={task_id}, error={error}");
+                return Ok(());
+            }
         }
         let status = if matches!(error, BackendError::Transport(_)) {
             GenerationTaskStatus::Unknown
@@ -2127,11 +2366,12 @@ fn is_retryable_generation_error(error: &BackendError) -> bool {
             details
                 .get("retryable")
                 .and_then(Value::as_bool)
-                .unwrap_or(false)
-                || details
-                    .get("httpStatus")
-                    .and_then(Value::as_u64)
-                    .is_some_and(|status| (500..600).contains(&status))
+                .unwrap_or_else(|| {
+                    details
+                        .get("httpStatus")
+                        .and_then(Value::as_u64)
+                        .is_some_and(|status| (500..600).contains(&status))
+                })
         }
         _ => false,
     }

@@ -95,14 +95,41 @@ pub(crate) async fn stream_duration(
     stream_duration_with_timeout(ffmpeg, source, audio, Duration::from_secs(180)).await
 }
 
-/// 探测指定流（音频或视频）的时长，`timeout` 限制单次探测的最长等待。
-///
-/// `source` 可以是本地路径，也可以是 ffprobe 能直接读取的 http(s) 地址。
-pub(crate) async fn stream_duration_with_timeout(
+fn parse_positive_seconds(value: &Value) -> Option<f64> {
+    value
+        .as_f64()
+        .or_else(|| value.as_str().and_then(|text| text.trim().parse::<f64>().ok()))
+        .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+}
+
+fn parse_time_base(value: &Value) -> Option<f64> {
+    let text = value.as_str()?.trim();
+    if let Some((num, den)) = text.split_once('/') {
+        let num = num.parse::<f64>().ok()?;
+        let den = den.parse::<f64>().ok()?;
+        if num.is_finite() && den.is_finite() && num > 0.0 && den > 0.0 {
+            return Some(num / den);
+        }
+    }
+    None
+}
+
+fn parse_stream_duration(stream: &Value) -> Option<f64> {
+    if let Some(duration) = parse_positive_seconds(&stream["duration"]) {
+        return Some(duration);
+    }
+    let duration_ts = parse_positive_seconds(&stream["duration_ts"])?;
+    let time_base = parse_time_base(&stream["time_base"])?;
+    let duration = duration_ts * time_base;
+    (duration.is_finite() && duration > 0.0).then_some(duration)
+}
+
+async fn probe_stream_and_format_duration(
     ffmpeg: &Path,
     source: &str,
     audio: bool,
     timeout: Duration,
+    take_max_with_container: bool,
 ) -> BackendResult<f64> {
     // 公网地址交给 ffprobe 自己取；本地路径必须是真的存在的文件。
     let remote = source.starts_with("http://") || source.starts_with("https://");
@@ -123,7 +150,7 @@ pub(crate) async fn stream_duration_with_timeout(
                 "-select_streams".into(),
                 if audio { "a:0".into() } else { "v:0".into() },
                 "-show_entries".into(),
-                "stream=duration,duration_ts,time_base".into(),
+                "stream=duration,duration_ts,time_base:format=duration".into(),
                 "-of".into(),
                 "json".into(),
                 source.into(),
@@ -142,11 +169,17 @@ pub(crate) async fn stream_duration_with_timeout(
                     "文件没有可读取的视频轨。"
                 })
             })?;
-        if let Some(duration) = stream["duration"]
-            .as_str()
-            .and_then(|value| value.parse::<f64>().ok())
-            .filter(|value| value.is_finite() && *value > 0.0)
-        {
+        let stream_duration = parse_stream_duration(stream);
+        let format_duration = parse_positive_seconds(&parsed["format"]["duration"]);
+        let resolved = if take_max_with_container {
+            match (stream_duration, format_duration) {
+                (Some(stream), Some(format)) => Some(stream.max(format)),
+                (stream, format) => stream.or(format),
+            }
+        } else {
+            stream_duration.or(format_duration)
+        };
+        if let Some(duration) = resolved {
             return Ok(duration);
         }
     }
@@ -156,6 +189,29 @@ pub(crate) async fn stream_duration_with_timeout(
         return Err(invalid("无法读取公网素材的时长。"));
     }
     decoded_stream_duration(ffmpeg, source, audio).await
+}
+
+/// 探测指定流（音频或视频）的时长，`timeout` 限制单次探测的最长等待。
+///
+/// `source` 可以是本地路径，也可以是 ffprobe 能直接读取的 http(s) 地址。
+pub(crate) async fn stream_duration_with_timeout(
+    ffmpeg: &Path,
+    source: &str,
+    audio: bool,
+    timeout: Duration,
+) -> BackendResult<f64> {
+    probe_stream_and_format_duration(ffmpeg, source, audio, timeout, false).await
+}
+
+/// 探测参考素材时长（取流时长与容器 `format.duration` 的较大值），与上游
+/// 视频生成服务按容器/最长轨道统计参考素材总时长的口径一致。
+pub(crate) async fn reference_media_duration_with_timeout(
+    ffmpeg: &Path,
+    source: &str,
+    audio: bool,
+    timeout: Duration,
+) -> BackendResult<f64> {
+    probe_stream_and_format_duration(ffmpeg, source, audio, timeout, true).await
 }
 
 async fn decoded_stream_duration(ffmpeg: &Path, source: &str, audio: bool) -> BackendResult<f64> {

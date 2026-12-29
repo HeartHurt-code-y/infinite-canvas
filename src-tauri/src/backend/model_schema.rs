@@ -95,6 +95,8 @@ const GATEWAY_VIDEO_PATH: &str = "/v1/video/generations";
 /// 方舟原生 Seedream 文生图接口（网关对应 `/v1/images/generations`）。
 const ARK_IMAGE_PATH: &str = "/images/generations";
 const GATEWAY_IMAGE_PATH: &str = "/v1/images/generations";
+pub(crate) const MOYU_KLING_IMAGE_PROFILE: &str = "moyu_kling_image_v1";
+pub(crate) const MOYU_KLING_IMAGE_OBSERVE_PATH: &str = "/v1/video/generations/{task_id}";
 /// doubao 文本模型的原生对话接口（网关对应 `/v1/chat/completions`）。
 const ARK_CHAT_PATH: &str = "/chat/completions";
 const GATEWAY_CHAT_PATH: &str = "/v1/chat/completions";
@@ -118,12 +120,162 @@ pub const DOUBAO_TTS_REQUEST_PROFILE: &str = "doubao_voice_tts_v3_sse";
 ///
 /// 返回是否发生改写，调用方据此决定是否需要把定义写回数据库。
 pub fn apply_request_dialect(schema: &mut Value, model_id: &str, dialect: RequestDialect) -> bool {
+    if GatewayProfile::for_dialect(Some(model_id), dialect) == Some(GatewayProfile::HappyWan) {
+        let current = json!({"video_generation": moyu_happywan_video_operation()});
+        let changed = *schema != current;
+        *schema = current;
+        return changed;
+    }
+    if GatewayProfile::for_dialect(Some(model_id), dialect) == Some(GatewayProfile::Magi2) {
+        let current = json!({"video_generation": moyu_magi2_video_operation()});
+        let changed = *schema != current;
+        *schema = current;
+        return changed;
+    }
+    if dialect == RequestDialect::OpenAiCompatible && model_id.eq_ignore_ascii_case("kling-image-4.0") {
+        let operation = moyu_kling_image_operation();
+        let current = json!({"text_to_image": operation.clone(), "image_to_image": operation});
+        let changed = *schema != current;
+        *schema = current;
+        return changed;
+    }
     let identity = model_id.to_ascii_lowercase();
     let video = apply_video_dialect(schema, &identity, dialect);
+    let duration = matches!(
+        dialect,
+        RequestDialect::OpenAiCompatible | RequestDialect::VolcengineArk
+    ) && refresh_seedance_25_output_duration(schema, &identity);
     let image = apply_image_dialect(schema, &identity, dialect);
     let text = apply_text_dialect(schema, &identity, dialect);
     let speech = apply_speech_dialect(schema, &identity);
-    video || image || text || speech
+    video || duration || image || text || speech
+}
+
+pub(super) fn moyu_happywan_video_operation() -> Value {
+    // https://doc.moyu.info/9789968m0.md
+    let mut durations = vec![json!(-1)];
+    durations.extend((2..=45).map(Value::from));
+    json!({
+        "resultType": "video",
+        "requestProfileId": GatewayProfile::HappyWan.profile_id(),
+        "profileVersion": 1,
+        "request": {
+            "path": GATEWAY_VIDEO_PATH,
+            "observePath": "/v1/video/generations/{task_id}",
+            "encoding": "json",
+            "parameterContainer": "root",
+            "mediaEncoding": "wan_media_array",
+            "mediaField": "media"
+        },
+        "parameters": {
+            "resolution": {"type": "string", "label": "分辨率", "default": "720P",
+                "enum": ["480P", "720P", "1080P"], "order": 0},
+            "ratio": {"type": "string", "label": "画幅", "default": "adaptive",
+                "enum": ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"], "order": 1},
+            "duration": {"type": "integer", "label": "时长", "default": 5,
+                "enum": durations, "order": 2},
+            "audio": {"type": "boolean", "label": "生成声音", "default": true, "order": 3},
+            "watermark": {"type": "boolean", "label": "添加水印", "default": false, "order": 4}
+        }
+    })
+}
+
+pub(super) fn moyu_magi2_video_operation() -> Value {
+    // https://doc.moyu.info/9785538m0.md
+    let durations: Vec<Value> = (4..=30).map(Value::from).collect();
+    json!({
+        "resultType": "video",
+        "requestProfileId": GatewayProfile::Magi2.profile_id(),
+        "profileVersion": 1,
+        "request": {
+            "path": "/v2/generations",
+            "observePath": "/v2/generations/{task_id}",
+            "encoding": "json",
+            "parameterContainer": "root"
+        },
+        "parameters": {
+            "aspect_ratio": {
+                "type": "string",
+                "label": "画幅",
+                "default": "16:9",
+                "enum": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+                "requestField": "aspectRatio",
+                "order": 0
+            },
+            "resolution": {
+                "type": "string",
+                "label": "分辨率",
+                "default": "1080p",
+                "enum": ["1080p"],
+                "order": 1
+            },
+            "duration": {
+                "type": "integer",
+                "label": "时长",
+                "default": 5,
+                "minimum": 4,
+                "maximum": 30,
+                "enum": durations,
+                "order": 2
+            },
+            "generate_audio": {
+                "type": "boolean",
+                "label": "生成声音",
+                "default": true,
+                "requestField": "generateAudio",
+                "order": 3
+            },
+            "enhance_prompt": {
+                "type": "boolean",
+                "label": "提示词增强",
+                "optional": true,
+                "requestField": "enhancePrompt",
+                "order": 4
+            },
+            "seed": {
+                "type": "integer",
+                "label": "随机种子",
+                "optional": true,
+                "minimum": -1,
+                "maximum": 4294967295_u64,
+                "order": 5
+            }
+        }
+    })
+}
+
+fn moyu_kling_image_operation() -> Value {
+    // Moyu's async relay chooses the long-image endpoint from metadata.skill.
+    // https://kling.ai/document-api/api/image/4-0/image-generation
+    // https://kling.ai/document-api/api/image/4-0/long-image-generation
+    json!({
+        "resultType": "image", "requestProfileId": MOYU_KLING_IMAGE_PROFILE, "profileVersion": 2,
+        "request": {
+            "path": GATEWAY_VIDEO_PATH, "observePath": MOYU_KLING_IMAGE_OBSERVE_PATH,
+            "encoding": "json", "parameterContainer": "metadata"
+        },
+        "parameters": {
+            "aspect_ratio": {"type": "string", "label": "画幅", "default": "auto",
+                "enum": ["auto", "16:9", "9:16", "1:1", "4:3", "3:4", "3:2", "2:3", "21:9"], "order": 0},
+            "resolution": {"type": "string", "label": "分辨率", "default": "2k",
+                "enum": ["2k", "4k", {"value": "8k", "label": "8K"}],
+                "requestLocation": "root", "requestField": "size", "order": 1},
+            "long_resolution": {"type": "string", "label": "分辨率", "default": "1k",
+                "enum": ["1k", "2k"], "order": 1},
+            "n": {"type": "integer", "label": "单图张数", "default": 1, "minimum": 1, "maximum": 9,
+                "enum": [1, 2, 3, 4, 5, 6, 7, 8, 9], "order": 2},
+            "result_type": {"type": "string", "label": "出图模式", "default": "single",
+                "description": "网页长图每次生成一张。电商详情页需要 1–3 张商品参考图。",
+                "enum": [{"value": "single", "label": "单图"}, {"value": "series", "label": "组图"},
+                    {"value": "webpage", "label": "网页长图"}, {"value": "ecommerce", "label": "电商详情页"}], "order": -1},
+            "series_amount": {"type": "integer", "label": "组图张数", "default": 4,
+                "description": "用于组图模式。选择自动时由模型决定张数。",
+                "enum": [2, 3, 4, 5, 6, 7, 8, 9, 10, "auto"], "order": 4},
+            "length": {"type": "string", "label": "详情页长度", "default": "medium",
+                "enum": [{"value": "short", "label": "短图"}, {"value": "medium", "label": "中图"},
+                    {"value": "long", "label": "长图"}], "order": 5}
+        }
+    })
 }
 
 fn operation_object_mut(
@@ -158,6 +310,47 @@ fn set_request_field(request: &mut Map<String, Value>, field: &str, value: Value
     }
     request.insert(field.to_string(), value);
     true
+}
+
+/// 方舟、BytePlus 与魔芋均声明 Seedance 2.5 标准生视频支持 4–30 秒。
+/// 修复旧绑定的时长档位，保留渠道的参数容器、自定义字段与有效默认值。
+fn refresh_seedance_25_output_duration(schema: &mut Value, model_id: &str) -> bool {
+    if !is_seedance_25_video_model(model_id) {
+        return false;
+    }
+    let Some(operation) = operation_object_mut(schema, GenerationOperation::VideoGeneration) else {
+        return false;
+    };
+    let profile = operation.get("requestProfileId").and_then(Value::as_str);
+    if profile.is_some_and(|value| {
+        value != "moyu_video_metadata_v1"
+            && value != GatewayProfile::SeedanceDraft.profile_id()
+            && value != GatewayProfile::RdVideo.profile_id()
+    }) {
+        return false;
+    }
+    let defaults = default_operation_schema(model_id, GenerationOperation::VideoGeneration);
+    let Some(default_duration) = defaults.pointer("/parameters/duration") else {
+        return false;
+    };
+    let Some(options) = default_duration.get("enum").and_then(Value::as_array) else {
+        return false;
+    };
+    let Some(parameters) = operation.get_mut("parameters").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    let mut duration = parameters.get("duration").and_then(Value::as_object)
+        .cloned().unwrap_or_default();
+    if !duration.get("default").is_some_and(|value| options.contains(value)) {
+        duration.insert("default".into(), default_duration["default"].clone());
+    }
+    duration.entry("label").or_insert_with(|| json!("时长"));
+    duration.insert("type".into(), json!("integer"));
+    duration.insert("enum".into(), Value::Array(options.clone()));
+    for key in ["minimum", "maximum", "step"] {
+        duration.remove(key);
+    }
+    set_request_field(parameters, "duration", Value::Object(duration))
 }
 
 /// 视频：网关 `/v1/video/generations` ↔ 方舟原生 `/contents/generations/tasks`
@@ -202,8 +395,16 @@ fn apply_video_dialect(schema: &mut Value, identity: &str, dialect: RequestDiale
         // 方舟只承载自家 Seedance（含 1.x）。Vidu / Wan / Veo / MiniMax 在方舟上
         // 没有端点，它们自己的契约保持原样。
         RequestDialect::VolcengineArk => {
-            let native_seedance =
-                identity.contains("seedance") && !is_dreamina_seedance_video_model(identity);
+            let byteplus = matches!(
+                identity,
+                "dreamina-seedance-2-0-260128"
+                    | "dreamina-seedance-2-0-fast-260128"
+                    | "dreamina-seedance-2-0-mini-260615"
+                    | "dreamina-seedance-2-5-260628"
+                    | "dreamina-seedance-2-5-flash-261115"
+            );
+            let native_seedance = identity.contains("seedance")
+                && (!is_dreamina_seedance_video_model(identity) || byteplus);
             if !native_seedance {
                 return draft_profile_changed || pixverse_profile_changed;
             }
@@ -215,6 +416,31 @@ fn apply_video_dialect(schema: &mut Value, identity: &str, dialect: RequestDiale
             // 原生任务接口的轮询是 `GET /contents/generations/tasks/{id}`；默认的
             // `/v1/video/generations/{id}` 在方舟上不存在。
             changed |= set_request_field(request, "observePath", json!(ARK_VIDEO_OBSERVE_PATH));
+            let draft = is_ark_seedance_draft_video_model(identity);
+            if (draft || identity == "dreamina-seedance-2-0-260128")
+                && let Some(parameters) = operation
+                    .get_mut("parameters")
+                    .and_then(Value::as_object_mut)
+            {
+                if let Some(values) = parameters
+                    .get_mut("resolution")
+                    .and_then(|definition| definition.get_mut("enum"))
+                    .and_then(Value::as_array_mut)
+                {
+                    for resolution in ["1080p", "4k"] {
+                        if !values.iter().any(|value| value == resolution) {
+                            values.push(json!(resolution));
+                            changed = true;
+                        }
+                    }
+                }
+                if draft {
+                    changed |= set_request_field(
+                        parameters, "draft",
+                        json!({ "type": "boolean", "label": "生成草稿样片", "default": false }),
+                    );
+                }
+            }
             changed
         }
         RequestDialect::OpenAiCompatible => {
@@ -335,14 +561,67 @@ fn apply_image_dialect(schema: &mut Value, identity: &str, dialect: RequestDiale
     if dialect == RequestDialect::AtlasCloud {
         return apply_atlascloud_image_dialect(schema, identity);
     }
-    let mut changed = false;
+    let flexible_gpt_image_size = dialect == RequestDialect::OpenAiCompatible
+        && matches!(identity, "gpt-image-2" | "gpt-image-2(按次)");
+    let mut changed = flexible_gpt_image_size && refresh_legacy_image_parameter_defaults(schema, identity);
     for operation in [
         GenerationOperation::TextToImage,
         GenerationOperation::ImageToImage,
     ] {
         changed |= apply_image_operation_dialect(schema, identity, dialect, operation);
+        if flexible_gpt_image_size {
+            changed |= mark_flexible_gpt_image_size(schema, operation);
+        }
+        if dialect == RequestDialect::VolcengineArk
+            && seedream_image_version(identity) == Some("5.0-pro")
+            && let Some(parameters) = operation_object_mut(schema, operation)
+                .and_then(|definition| definition.get_mut("parameters"))
+                .and_then(Value::as_object_mut)
+        {
+            // quality is a Moyu extension, absent from the native Pro API.
+            changed |= parameters.remove("quality").is_some();
+        }
     }
     changed
+}
+
+const GPT_IMAGE_SIZE_FORMAT: &str = "gpt_image_size";
+
+pub(super) fn explicit_gpt_image_size(logical_request: &Value) -> Option<&str> {
+    if logical_request.pointer("/modelOperationSchemaSnapshot/parameters/size/format")
+        .and_then(Value::as_str) != Some(GPT_IMAGE_SIZE_FORMAT)
+    {
+        return None;
+    }
+    logical_request.pointer("/parameters/size").and_then(Value::as_str).filter(|size| *size != "auto")
+}
+
+/// The native Images routes on OpenAI and the Konjac per-use model accept WIDTHxHEIGHT.
+/// Keep the standard sizes as shortcuts and leave provider-specific routes untouched.
+fn mark_flexible_gpt_image_size(schema: &mut Value, operation: GenerationOperation) -> bool {
+    let (profile, path) = match operation {
+        GenerationOperation::TextToImage => ("openai_images_v1", GATEWAY_IMAGE_PATH),
+        GenerationOperation::ImageToImage => ("openai_image_edits_v1", "/v1/images/edits"),
+        _ => return false,
+    };
+    let Some(definition) = schema.get_mut(operation.as_str()) else {
+        return false;
+    };
+    if definition["requestProfileId"] != profile
+        || definition.pointer("/request/path").and_then(Value::as_str) != Some(path)
+    {
+        return false;
+    }
+    let Some(size) = definition.pointer_mut("/parameters/size").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    if size.get("format").is_some()
+        || size.get("enum").is_some_and(|options| *options != gpt_image_size_parameter()["enum"])
+        || size.get("requestField").is_some_and(|field| field != "size")
+    {
+        return false;
+    }
+    set_request_field(size, "format", json!(GPT_IMAGE_SIZE_FORMAT))
 }
 
 fn apply_image_operation_dialect(
@@ -434,9 +713,12 @@ fn apply_speech_dialect(schema: &mut Value, identity: &str) -> bool {
 }
 
 pub fn infer_catalog_schema(item: &Value, model_id: &str, display_name: &str) -> Value {
-    // 两个完整 PixVerse 型号有明确的视频合同，不能被目录通用 chat 标签覆盖。
+    if super::provider::canvas_audio::contract(model_id).is_some() {
+        return default_model_schema(model_id, &[GenerationOperation::SpeechGeneration]);
+    }
+    // PixVerse 和 Seedance 2.5 Flash 的视频能力不能被目录通用 chat 标签覆盖。
     // 若目录提供视频扩展 Schema，仍保留其中的自定义参数与标记。
-    if is_pixverse_video_model(model_id) {
+    if is_pixverse_video_model(model_id) || is_seedance_25_flash_video_model(model_id) {
         if let Some(schema) = advertised_schema(item)
             && schema.get("video_generation").is_some_and(Value::is_object)
         {
@@ -458,7 +740,7 @@ pub fn infer_catalog_schema(item: &Value, model_id: &str, display_name: &str) ->
         return default_model_schema(model_id, &[GenerationOperation::VideoGeneration]);
     }
     // RD 网关的三个模型同理：目录能力字段可能把它们误报成 chat/文本。
-    if is_rd_video_model(model_id) {
+    if is_rd_video_model(model_id) || model_id.eq_ignore_ascii_case("magi-2") {
         return default_model_schema(model_id, &[GenerationOperation::VideoGeneration]);
     }
     if is_doubao_voice_tts_model(model_id) || is_gateway_tts_model(model_id) {
@@ -498,8 +780,21 @@ pub fn infer_catalog_schema(item: &Value, model_id: &str, display_name: &str) ->
         );
     }
     if is_image_model_identity(&identity) {
-        // 仅凭名称能可靠判断输出类型，不能可靠判断是否支持参考图；默认只开启
-        // 文生图，供应商明确声明 image_to_image 时仍由上面的能力字段完整采用。
+        let name = model_id.to_ascii_lowercase();
+        let can_edit = is_gemini_image_model(model_id)
+            || matches!(
+                seedream_image_version(model_id),
+                Some("4.0" | "4.5" | "5.0" | "5.0-lite" | "5.0-pro" | "5.5")
+            );
+        if name.contains("image-to-image") || name.ends_with("/edit") {
+            return default_model_schema(model_id, &[GenerationOperation::ImageToImage]);
+        }
+        if can_edit && !name.contains("text-to-image") {
+            return default_model_schema(
+                model_id,
+                &[GenerationOperation::TextToImage, GenerationOperation::ImageToImage],
+            );
+        }
         return default_model_schema(model_id, &[GenerationOperation::TextToImage]);
     }
     if is_text_model_identity(&identity) {
@@ -522,7 +817,8 @@ fn is_wan_30_video_model(model_id: &str) -> bool {
 
 /// 只接受文档的完整型号，避免把 PixVerse-V5 或未来后缀型号误套 V6/C1 能力。
 pub(crate) fn is_pixverse_video_model(model_id: &str) -> bool {
-    model_id.eq_ignore_ascii_case("PixVerse-V6") || model_id.eq_ignore_ascii_case("PixVerse-C1")
+    ["PixVerse-V6", "PixVerse-C1", "PixVerse-V6-Max"].iter()
+        .any(|id| model_id.eq_ignore_ascii_case(id))
 }
 
 fn pixverse_video_operation_schema(model_id: &str) -> Option<Value> {
@@ -549,7 +845,7 @@ fn pixverse_video_operation_schema(model_id: &str) -> Option<Value> {
             "requestLocation": "metadata", "order": 3
         },
         "seed": {
-            "type": "integer", "label": "随机种子", "optional": true, "order": 5
+            "type": "integer", "label": "随机种子", "optional": true, "minimum": 0, "maximum": 2147483647, "order": 5
         },
         "template_id": {
             "type": "integer", "label": "特效模板 ID", "optional": true,
@@ -565,6 +861,10 @@ fn pixverse_video_operation_schema(model_id: &str) -> Option<Value> {
             "type": "string", "label": "源视频任务 ID", "optional": true,
             "requestLocation": "metadata", "order": 8
         },
+        "video_media_id": {"type": "string", "label": "已上传视频 ID", "optional": true, "requestLocation": "metadata", "order": 8.1},
+        "audio_media_id": {"type": "string", "label": "已上传音频 ID", "optional": true, "requestLocation": "metadata", "order": 10.1},
+        "sound_effect_content": {"type": "string", "label": "音效描述", "optional": true, "requestLocation": "metadata", "order": 10.2},
+        "sound_effect_switch": {"type": "boolean", "label": "生成音效", "default": true, "requestLocation": "metadata", "order": 10.3},
         "restyle_id": {
             "type": "string", "label": "重绘风格 ID", "optional": true,
             "requestLocation": "metadata", "order": 9
@@ -579,10 +879,15 @@ fn pixverse_video_operation_schema(model_id: &str) -> Option<Value> {
         }
     });
     if model_id.eq_ignore_ascii_case("PixVerse-V6") {
+        parameters["reference_mode"] = json!({"type": "string", "label": "参考模式", "optional": true, "enum": ["omni"], "requestLocation": "metadata", "order": 7.1});
         parameters["generate_multi_clip_switch"] = json!({
             "type": "boolean", "label": "多镜头", "default": false,
             "requestLocation": "metadata", "order": 4
         });
+    }
+    if let Some(actions) = parameters["action"]["enum"].as_array_mut() {
+        actions.retain(|action| action.as_str().is_some_and(|action|
+            super::canvas_model_capabilities::pixverse_action_restriction(model_id, action).is_none()));
     }
     Some(json!({
         "resultType": "video",
@@ -599,14 +904,28 @@ fn pixverse_video_operation_schema(model_id: &str) -> Option<Value> {
     }))
 }
 
-fn is_seedance_20_video_model(model_id: &str) -> bool {
+pub(crate) fn is_seedance_20_video_model(model_id: &str) -> bool {
     let identity = model_id.to_ascii_lowercase();
     identity.contains("seedance-2-0") || identity.contains("seedance-2.0")
 }
 
+/// 方舟把 Seedance 2.6 与 2.5 归为同一合同（4–30 秒、30/10/10 参考素材、任务类型），
+/// 故 2.6 复用本判定；与 2.5 的差异（无 480p、无样片）在 `is_seedance_26_video_model` 处理。
 pub(crate) fn is_seedance_25_video_model(model_id: &str) -> bool {
     let identity = model_id.to_ascii_lowercase();
-    identity.contains("seedance-2-5") || identity.contains("seedance-2.5")
+    identity.contains("seedance-2-5") || identity.contains("seedance-2.5") || is_seedance_26_video_model(&identity)
+}
+
+pub(crate) fn is_seedance_26_video_model(model_id: &str) -> bool {
+    let identity = model_id.to_ascii_lowercase();
+    identity.contains("seedance-2-6") || identity.contains("seedance-2.6")
+}
+
+pub(crate) const SEEDANCE_25_FLASH_MODEL: &str = "doubao-seedance-2-5-flash-261115";
+pub(crate) const SEEDANCE_25_FLASH_DISPLAY_NAME: &str = "Seedance 2.5 Flash";
+
+pub(crate) fn is_seedance_25_flash_video_model(model_id: &str) -> bool {
+    model_id.eq_ignore_ascii_case(SEEDANCE_25_FLASH_MODEL)
 }
 
 pub(crate) fn is_seedance_draft_video_model(model_id: &str) -> bool {
@@ -616,22 +935,32 @@ pub(crate) fn is_seedance_draft_video_model(model_id: &str) -> bool {
     )
 }
 
+pub(crate) fn is_ark_seedance_draft_video_model(model_id: &str) -> bool {
+    is_seedance_draft_video_model(model_id)
+        || model_id.eq_ignore_ascii_case("dreamina-seedance-2-5-260628")
+}
+
 /// Seedance 系列「全模态参考」的素材上限。
 ///
-/// 来源：火山方舟《创建视频生成任务 API · 模型能力 / 传入单个音频要求》与
-/// 《视频生成教程 · 使用限制》：
+/// 来源：火山方舟与 BytePlus ModelArk（海外 Dreamina）《创建视频生成任务 API ·
+/// 模型能力》与《视频生成教程 · 使用限制》：
 ///
-/// - Seedance 2.5：参考图片 0–30 张、参考视频 0–10 个（单个 2–30 秒、
+/// - Seedance 2.5（国内 `doubao-seedance-2-5-*` 与海外 `dreamina-seedance-2.5` /
+///   `dreamina-seedance-2-5-*`）：参考图片 0–30 张、参考视频 0–10 个（单个 2–30 秒、
 ///   所有参考视频合计 ≤ 30 秒）、参考音频 0–10 段（单个 2–30 秒、
 ///   所有参考音频合计 ≤ 30 秒）；
-/// - Seedance 2.0 系列：参考图片 0–9 张、参考视频 0–3 个（单个 2–15 秒、
-///   合计 ≤ 15 秒）、参考音频 0–3 段（单个 2–15 秒、合计 ≤ 15 秒）。
+/// - Seedance 2.5 Flash：参考图片 0–10 张、参考视频 0–5 个、参考音频 0–5 段，
+///   参考视频与参考音频各自合计 ≤ 30 秒；
+/// - Seedance 2.0 系列（国内与海外 Dreamina）：参考图片 0–9 张、参考视频 0–3 个
+///   （单个 2–15 秒、合计 ≤ 15 秒）、参考音频 0–3 段（单个 2–15 秒、合计 ≤ 15 秒）。
 ///
-/// 供应商只在**提交之后**校验这些上限，越限一律 400 InvalidParameter
-/// （典型文案："the parameter audio total duration (seconds) specified in the
-/// request is not valid: ... must be less than or equal to 30.2 for model
-/// doubao-seedance-2-5 in r2v"）。应用侧按同一份契约先校验，失败发生在本地、
-/// 不产生远程请求，错误直接说清是哪段素材、实际多长、上限多少。
+/// 供应商对参考视频/参考音频时长给予约 0.2 秒容器/编码帧取整容差（例如 2.5 上游
+/// 实际校验 `<= 30.2`，2.0 为 `<= 15.2`），超限一律返回 400 InvalidParameter
+/// （"The parameter `content` specified in the request is not valid: the parameter
+/// video/audio total duration (seconds) specified in the request must be less than
+/// or equal to 30.2 for model dreamina-seedance-2-5 / doubao-seedance-2-5 in r2v"）。
+/// 应用侧按上游真实上限先校验：既不误杀 30.0 秒裁剪后因编码帧填充变成 30.05 秒
+/// 的合法片段，又能在明显超限时于本地提前拦下并说清每段参考素材的实测时长。
 #[derive(Clone, Copy)]
 pub(crate) struct SeedanceReferenceLimits {
     pub max_images: usize,
@@ -639,23 +968,28 @@ pub(crate) struct SeedanceReferenceLimits {
     pub max_audios: usize,
     /// 单个参考视频 / 参考音频的时长下限（秒）。
     pub min_media_seconds: f64,
-    /// 单个参考视频 / 参考音频的时长上限（秒）。
+    /// 单个参考视频 / 参考音频的文档时长上限（秒）。
     pub max_single_seconds: f64,
-    /// 所有参考视频合计时长上限（秒）。
+    /// 所有参考视频合计时长的文档上限（秒）。
     pub max_video_total_seconds: f64,
-    /// 所有参考音频合计时长上限（秒）。
+    /// 所有参考音频合计时长的文档上限（秒）。
     pub max_audio_total_seconds: f64,
+    /// 供应商校验允许的容器/帧对齐容差（秒，例如 30.0 → 30.2、15.0 → 15.2）。
+    pub max_duration_tolerance_seconds: f64,
 }
 
-/// 该模型是否走「全模态参考」契约（`content` 数组里的参考图 / 参考视频 /
+/// 该模型是否走 Seedance「全模态参考」契约（`content` 数组里的参考图 / 参考视频 /
 /// 参考音频），并返回它的素材上限。
 ///
-/// 不套用本表的三类模型：
+/// 不套用本表的两类模型：
 /// - RD 网关（`rd-seedance-2.5-*`）：顶层字段契约，参考素材走
 ///   `reference_videos` / `reference_audios`，上限与方舟原生不同；
-/// - 按次系列（`sp2.5-*`）：自有契约与档位表；
-/// - 海外 Dreamina（即梦）Seedance：方舟文档未登记其参考素材上限，套用国内
-///   限制会把本来能提交成功的请求挡在本地。
+/// - 按次系列（`sp2.5-*`）：自有契约与档位表。
+///
+/// 海外 Dreamina Seedance（BytePlus ModelArk 及海外聚合网关）同样走 `content`
+/// 全模态参考契约，且实测与文档均按相同上限校验（2.5 合计 ≤ 30.2s，2.0 合计 ≤ 15.2s），
+/// 因此纳入本表；其国内专属的任务合同与素材身份透传由
+/// [`is_domestic_seedance_reference_model`] 单独区分，不与本表混用。
 ///
 /// 注意**草稿样片不在排除名单里**：`doubao-seedance-2-5-260628` 在魔芋等
 /// 网关上既是普通 Seedance 2.5 的模型 ID，也被草稿样片档案复用，而「样片
@@ -665,18 +999,23 @@ pub(crate) fn seedance_reference_limits(model_id: &str) -> Option<SeedanceRefere
     if is_rd_video_model(model_id) || is_sp25_per_use_video_model(model_id) {
         return None;
     }
-    if is_dreamina_seedance_video_model(model_id) {
-        return None;
-    }
     if is_seedance_25_video_model(model_id) {
+        let flash = is_seedance_25_flash_video_model(model_id)
+            || model_id.to_ascii_lowercase().contains("flash");
+        let (max_images, max_videos, max_audios) = if flash {
+            (10, 5, 5)
+        } else {
+            (30, 10, 10)
+        };
         return Some(SeedanceReferenceLimits {
-            max_images: 30,
-            max_videos: 10,
-            max_audios: 10,
+            max_images,
+            max_videos,
+            max_audios,
             min_media_seconds: 2.0,
             max_single_seconds: 30.0,
             max_video_total_seconds: 30.0,
             max_audio_total_seconds: 30.0,
+            max_duration_tolerance_seconds: 0.2,
         });
     }
     if is_seedance_20_video_model(model_id) {
@@ -688,13 +1027,20 @@ pub(crate) fn seedance_reference_limits(model_id: &str) -> Option<SeedanceRefere
             max_single_seconds: 15.0,
             max_video_total_seconds: 15.0,
             max_audio_total_seconds: 15.0,
+            max_duration_tolerance_seconds: 0.2,
         });
     }
     None
 }
 
+/// 国内 Seedance 全模态参考（非海外 Dreamina）：启用国内任务合同
+/// （`omni_reference_task_type`）、云素材身份透传与 `@视频N` 提示词规范。
+pub(crate) fn is_domestic_seedance_reference_model(model_id: &str) -> bool {
+    !is_dreamina_seedance_video_model(model_id) && seedance_reference_limits(model_id).is_some()
+}
+
 /// 同名模型在方舟上保留原生能力，只有 OpenAI 兼容网关采用本次草稿样片合同。
-/// 普通生成提供 480p/720p/1080p；样片另以 draft_task 复用生成正片。
+/// 普通生成提供 480p/720p/1080p/4k；网关样片转正片使用固定 1080p 的 draft_task。
 /// 客户端保留用户显式选择，实际能力由连接对应的服务端判断。
 fn apply_seedance_draft_video_dialect(
     schema: &mut Value,
@@ -729,7 +1075,7 @@ fn apply_seedance_draft_video_dialect(
                     },
                     "resolution": {
                         "type": "string", "label": "分辨率", "default": "720p",
-                        "enum": ["720p", "480p", "1080p"]
+                        "enum": ["720p", "480p", "1080p", "4k"]
                     },
                     "duration": {
                         "type": "integer", "label": "时长", "default": 5, "enum": durations
@@ -739,6 +1085,13 @@ fn apply_seedance_draft_video_dialect(
                     },
                     "draft": {
                         "type": "boolean", "label": "生成草稿样片", "default": false
+                    },
+                    "omni_reference_task_type": {
+                        "type": "string", "label": "任务类型", "default": "auto",
+                        "enum": ["auto", "reference", "edit", "extend"]
+                    },
+                    "output_format": {
+                        "type": "string", "label": "输出格式", "default": "mp4", "enum": ["mp4", "mov"]
                     }
                 }
             })
@@ -769,7 +1122,7 @@ fn apply_seedance_draft_video_dialect(
     true
 }
 
-fn is_dreamina_seedance_video_model(model_id: &str) -> bool {
+pub(crate) fn is_dreamina_seedance_video_model(model_id: &str) -> bool {
     model_id.to_ascii_lowercase().contains("dreamina-seedance")
 }
 
@@ -802,6 +1155,12 @@ fn is_minimax_h3_video_model(model_id: &str) -> bool {
     identity.contains("minimax-h3")
         || identity.contains("minimax_h3")
         || identity.contains("minimax h3")
+}
+
+fn minimax_h3_uses_standard_resolution(model_id: &str) -> bool {
+    ["minimax-h3-fast", "minimax-h3-max"]
+        .iter()
+        .any(|id| model_id.eq_ignore_ascii_case(id))
 }
 
 /// 按次系列只接受文档列出的八个完整 ID；相近名称或后缀版本不能套用此契约。
@@ -996,7 +1355,7 @@ fn rd_video_operation_schema(model_id: &str) -> Option<Value> {
 /// 已知视频生成家族与常见生成方向缩写。这里不使用宽泛的厂商品牌名，避免把
 /// 同一厂商的文本模型误判为视频；供应商显式声明的 operations 永远拥有更高优先级。
 fn is_video_model_identity(identity: &str) -> bool {
-    const VIDEO_FRAGMENTS: [&str; 22] = [
+    const VIDEO_FRAGMENTS: [&str; 23] = [
         "seedance",
         "wan3.0-video",
         "wan3-0-video",
@@ -1017,6 +1376,7 @@ fn is_video_model_identity(identity: &str) -> bool {
         "ray-2",
         "ray2",
         "vidu",
+        "magi-2",
         "视频生成",
         "视频模型",
     ];
@@ -1064,20 +1424,38 @@ fn is_image_model_identity(identity: &str) -> bool {
             && contains_identity_token(identity, "image"))
 }
 
-/// Gemini 图片生成模型（如 `gemini-2.5-flash-image`、`gemini-3-pro-image-preview`）。
-/// 走 OpenAI Images API（`POST /v1/images/generations`），但 `size` 使用画幅比例
-/// （`1:1`/`16:9`/…）而非像素尺寸，不声明 `quality`；上游忽略 `n`（一次只返回
-/// 一张，多张需业务侧并发调用）。
+/// Gemini 图片生成家族。旧型号使用 OpenAI Images 比例参数；Nano Banana 2.1
+/// 使用独立原生档案传递分辨率和思考配置。多张由业务侧拆分调用。
 fn is_gemini_image_model(model_id: &str) -> bool {
     let identity = model_id.to_ascii_lowercase();
-    identity.contains("gemini") && contains_identity_token(&identity, "image")
+    is_nano_banana_21_model(&identity)
+        || (identity.contains("gemini") && contains_identity_token(&identity, "image"))
+}
+
+pub(crate) const NANO_BANANA_21_PROFILE: &str = "gemini_native_image_v1";
+pub(crate) const NANO_BANANA_21_RATIOS: &[&str] = &["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "4:5", "5:4", "21:9", "1:4", "4:1", "1:8", "8:1"];
+
+pub(crate) fn is_nano_banana_21_model(model_id: &str) -> bool {
+    model_id.eq_ignore_ascii_case("gemini-nano-banana-2.1")
+}
+
+fn nano_banana_21_operation_schema() -> Value {
+    json!({
+        "resultType": "image", "requestProfileId": NANO_BANANA_21_PROFILE, "profileVersion": 1,
+        "request": {"path": "/v1beta/models/gemini-nano-banana-2.1:generateContent", "encoding": "json", "parameterContainer": "root", "mediaEncoding": "gemini_native_parts"},
+        "parameters": {
+            "aspect_ratio": {"type": "string", "label": "画幅", "default": "1:1", "enum": NANO_BANANA_21_RATIOS, "order": 0},
+            "resolution": {"type": "string", "label": "分辨率", "default": "1K", "enum": ["1K", "2K", "4K"], "order": 1},
+            "thinking_level": {"type": "string", "label": "思考强度", "default": "medium", "enum": ["minimal", "medium", "high"], "description": "快速模式延迟更低；深入模式投入更多推理，耗时与费用可能增加。", "order": 2}
+        }
+    })
 }
 
 /// Doubao Seedream 图片生成模型（如 `doubao-seedream-5-0-260128`（moyu 文档
 /// 推荐）、`doubao-seedream-4-5-251128`、`doubao-seedream-5-0-pro-260628`）。
 /// moyu 聚合平台走 OpenAI Images API（`POST /v1/images/generations`），但契约与
-/// dall-e/gpt-image 不同：`size` 只接受 `2K` 及 ≥2K 的像素尺寸（`2048x2048`/
-/// `2848x1600`，低于 3686400 像素会被上游拒绝），`quality` 仅 `standard`/`hd`，
+/// dall-e/gpt-image 不同：普通版本沿用网关 2K 基础参数；5.0 Pro 独立支持
+/// 1K/1.5K/2K 及自定义像素尺寸，不能套用普通版本的最低像素限制。
 /// 并支持 `watermark`、`response_format`（url/b64_json）、组图模式
 /// （`sequential_image_generation`）与输出格式（`output_format`：jpg/png/webp）
 /// 等 Seedream 专属参数。与视频模型 seedance 名称不同（`seedream` 不含
@@ -1098,7 +1476,9 @@ fn seedream_image_version(model_id: &str) -> Option<&'static str> {
     if !identity.contains("seedream") {
         return None;
     }
-    if identity.contains("seedream-5-0-pro") || identity.contains("seedream-5.0-pro") {
+    if identity.contains("seedream-5-5") || identity.contains("seedream-5.5") {
+        Some("5.5")
+    } else if identity.contains("seedream-5-0-pro") || identity.contains("seedream-5.0-pro") {
         Some("5.0-pro")
     } else if identity.contains("seedream-5-0-lite") || identity.contains("seedream-5.0-lite") {
         Some("5.0-lite")
@@ -1181,6 +1561,16 @@ fn speech_request_profile(model_id: &str) -> &'static str {
 /// 任务参数也不是白名单——`normalize_parameters` 以调用方给的键为基底，只补
 /// Schema 里声明过的缺省值，因此前端自带的键会原样进入请求体。
 fn speech_operation_schema(model_id: &str) -> Value {
+    if let Some(contract) = super::provider::canvas_audio::contract(model_id) {
+        return json!({
+            "resultType": "audio",
+            "audioTool": contract.tool,
+            "requestProfileId": contract.profile,
+            "profileVersion": 1,
+            "request": { "path": contract.path, "encoding": "json", "parameterContainer": "root" },
+            "parameters": {}
+        });
+    }
     let (profile, path) = match speech_request_profile(model_id) {
         DOUBAO_TTS_REQUEST_PROFILE => (DOUBAO_TTS_REQUEST_PROFILE, DOUBAO_TTS_PATH),
         _ => (GATEWAY_TTS_REQUEST_PROFILE, GATEWAY_TTS_PATH),
@@ -1244,6 +1634,7 @@ pub fn schema_for_enabled_operations(
     refresh_minimax_h3_video_defaults(&mut schema, model_id);
     refresh_sp25_per_use_video_defaults(&mut schema, model_id);
     refresh_rd_video_defaults(&mut schema, model_id);
+    refresh_moyu_kling_v4_defaults(&mut schema, model_id);
     refresh_seedream_image_parameter_defaults(&mut schema, model_id);
     refresh_async_image_task_defaults(&mut schema, model_id);
     // 端点属于供应商连接：上面按模型名推导出的契约（以及供应商下发的自定义契约）
@@ -1293,22 +1684,21 @@ pub fn normalize_parameters(operation_schema: &Value, supplied: &Value) -> Backe
             normalized.insert(key.clone(), value.clone());
         }
     }
+    if definitions.get("size").and_then(|value| value.get("format")).and_then(Value::as_str)
+        == Some("seedream_pro_size")
+    {
+        normalize_seedream_pro_parameters(&mut normalized)?;
+        if operation_schema.pointer("/request/path").and_then(Value::as_str) == Some(ARK_IMAGE_PATH) {
+            normalized.remove("quality");
+        }
+    }
     Ok(Value::Object(normalized))
 }
 
 pub fn validate_schema_for_operations(
-    discovered: &Value,
-    model_id: &str,
+    schema: &Value,
     operations: &[GenerationOperation],
-) -> BackendResult<Value> {
-    // 校验只看契约形状（`resultType` / `parameters` / 参数类型），端点由保存时按
-    // 连接方言确定，因此这里用规范方言即可。
-    let schema = schema_for_enabled_operations(
-        discovered,
-        model_id,
-        operations,
-        RequestDialect::OpenAiCompatible,
-    );
+) -> BackendResult<()> {
     for operation in operations {
         let definition = schema
             .get(operation.as_str())
@@ -1365,7 +1755,7 @@ pub fn validate_schema_for_operations(
             }
         }
     }
-    Ok(schema)
+    Ok(())
 }
 
 fn advertised_schema(item: &Value) -> Option<&Value> {
@@ -1468,10 +1858,12 @@ fn complete_advertised_schema(schema: &Value, model_id: &str) -> Value {
     refresh_minimax_h3_video_defaults(&mut complete, model_id);
     refresh_sp25_per_use_video_defaults(&mut complete, model_id);
     refresh_pixverse_video_defaults(&mut complete, model_id);
+    refresh_moyu_kling_v4_defaults(&mut complete, model_id);
+    refresh_gpt_image_25_defaults(&mut complete, model_id);
     complete
 }
 
-/// Seedream 文生图基础参数：`size` 走 2K 契约（`2K`/`2048x2048`/`2848x1600`，
+/// 普通 Seedream 文生图基础参数（Pro 使用独立参数表）：`size` 走 2K 契约（`2K`/`2048x2048`/`2848x1600`，
 /// 低于 3686400 像素会被上游拒绝）、`quality` 仅 `standard`/`hd`、`watermark`
 /// 控制水印（应用侧默认无水印；文档 API 默认值为 true）、`response_format`
 /// 控制返回链接或 Base64。
@@ -1511,6 +1903,98 @@ fn seedream_text_to_image_parameters() -> Value {
             "order": 9
         }
     })
+}
+
+fn seedream_pro_image_parameters(image_to_image: bool) -> Value {
+    let mut parameters = seedream_text_to_image_parameters();
+    let fields = parameters.as_object_mut().expect("Seedream parameter object");
+    seedream_append_version_parameters(fields, Some("5.0-pro"), image_to_image);
+    fields.remove("watermark");
+    fields.insert("size".into(), json!({
+        "type": "string", "label": "尺寸", "default": "2K", "format": "seedream_pro_size",
+        "description": "支持 1K、1.5K、2K 或宽×高像素；总像素 921,600～4,624,220，宽高比 1:16～16:1。", "order": 0
+    }));
+    fields.insert("quality".into(), json!({
+        "type": "string", "label": "网关质量", "optional": true, "enum": ["standard", "hd"],
+        "description": "魔芋网关扩展；留空沿用供应商默认质量。", "order": 10
+    }));
+    fields.insert("optimize_prompt_mode".into(), json!({
+        "type": "string", "label": "提示词优化", "default": "standard", "enum": ["standard", "fast"],
+        "description": "标准模式质量更高；快速模式耗时更短，效果略低。",
+        "requestField": "optimize_prompt_options", "transform": "optimize_prompt_mode_object", "order": 5
+    }));
+    fields.insert("output_format".into(), json!({
+        "type": "string", "label": "输出格式", "default": "jpeg", "enum": ["jpeg", "png"],
+        "description": "Pro 支持 JPEG、PNG；透明背景必须使用 PNG。", "order": 6
+    }));
+    if image_to_image {
+        fields["layer_decomposition"]["description"] = json!("仅支持一张参考图；输出一张底图及最多 16 个透明 PNG 图层，画幅沿用原图。");
+        fields["background"]["description"] = json!("透明背景仅支持一张带透明通道的 PNG 参考图，且输出格式必须为 PNG。");
+    }
+    parameters
+}
+
+fn seedream_55_image_parameters(image_to_image: bool) -> Value {
+    let mut fields = json!({
+        "size": {"type":"string","label":"尺寸","default":"2K","description":"1K、1.5K、2K 或宽×高像素","order":0},
+        "output_format": {"type":"string","label":"输出格式","default":"png","enum":["png","jpeg"],"order":1},
+        "background": {"type":"string","label":"背景","default":"auto","enum":["auto","transparent","opaque"],"order":2},
+        "response_format": {"type":"string","label":"返回格式","default":"url","enum":["url","b64_json"],"order":8},
+        "watermark": {"type":"boolean","label":"添加水印","default":false,"order":9}
+    });
+    if image_to_image {
+        fields["layer_decomposition"] = json!({"type":"boolean","label":"图层拆分","default":false,"order":3});
+        fields["layer_max_images"] = json!({"type":"integer","label":"图层产物上限","optional":true,"minimum":2,"maximum":100,"order":4});
+        fields["layer_text_recognition"] = json!({"type":"boolean","label":"识别图层文字","default":false,"order":5});
+    }
+    fields
+}
+
+fn normalize_seedream_pro_parameters(parameters: &mut Map<String, Value>) -> BackendResult<()> {
+    // The product always generates without a watermark, including old saved choices.
+    parameters.insert("watermark".into(), json!(false));
+    let size = parameters.get("size").and_then(Value::as_str).unwrap_or("2K");
+    let layers = parameters.get("layer_decomposition").and_then(Value::as_bool) == Some(true);
+    let tier = matches!(size, "1K" | "1.5K" | "2K");
+    let issue = if layers && !tier && size != "auto" {
+        Some("图层拆分请选择自动、1K、1.5K 或 2K，输出画幅沿用原图。")
+    } else if !layers && !tier {
+        let dimensions = size.split_once('x').and_then(|(w, h)| Some((w.parse::<u64>().ok()?, h.parse::<u64>().ok()?)));
+        match dimensions {
+            Some((w, h)) if w.checked_mul(h).is_some_and(|pixels| (921_600..=4_624_220).contains(&pixels))
+                && h > 0 && (1.0 / 16.0..=16.0).contains(&(w as f64 / h as f64)) => None,
+            _ => Some("图片总像素须在 921,600～4,624,220 之间，宽高比须在 1:16～16:1 之间。"),
+        }
+    } else { None };
+    if let Some(issue) = issue {
+        return Err(BackendError::validation(issue, json!({ "size": size })));
+    }
+    if parameters.get("output_format").and_then(Value::as_str) == Some("jpg") {
+        parameters.insert("output_format".into(), json!("jpeg"));
+    }
+    if !matches!(parameters.get("output_format").and_then(Value::as_str), Some("jpeg" | "png")) {
+        return Err(BackendError::validation("Seedream 5.0 Pro 仅支持 JPEG 或 PNG 输出。", json!({ "parameter": "output_format" })));
+    }
+    if parameters.get("background").and_then(Value::as_str) == Some("transparent")
+        && parameters.get("output_format").and_then(Value::as_str) != Some("png")
+    {
+        return Err(BackendError::validation("透明背景请使用 PNG 输出。", json!({ "parameter": "output_format" })));
+    }
+    if parameters.get("quality").and_then(Value::as_str) == Some("") { parameters.remove("quality"); }
+    Ok(())
+}
+
+pub(crate) fn validate_seedream_pro_references(model_id: Option<&str>, parameters: &Value, image_count: usize) -> BackendResult<()> {
+    if model_id.and_then(seedream_image_version) != Some("5.0-pro") { return Ok(()); }
+    let layers = parameters.get("layer_decomposition").and_then(Value::as_bool) == Some(true);
+    let transparent = parameters.get("background").and_then(Value::as_str) == Some("transparent");
+    if (layers || transparent) && image_count != 1 {
+        return Err(BackendError::validation(
+            if layers { "图层拆分需要且仅支持一张参考图。" } else { "透明背景需要且仅支持一张带透明通道的 PNG 参考图。" },
+            json!({ "imageCount": image_count }),
+        ));
+    }
+    Ok(())
 }
 
 /// 按 Seedream 能力版本向参数表追加高级参数（moyu 文档参数表）：
@@ -1616,13 +2100,44 @@ fn seedream_append_version_parameters(
     }
 }
 
-/// `gpt-image-2.5`（sunburst / flare）走异步任务接口：
-/// `POST /v1/images/generations` 只换回任务号，结果再查
-/// `GET /v1/images/tasks/{id}`。请求体是 `aspect_ratio` + `resolution`，
-/// 不是上一代 gpt-image 的 `size` / `quality`。
+pub(crate) const GPT_IMAGE_25_PROFILE: &str = "openai_gpt25_images_v1";
+
+fn is_gpt_image_25_model(model_id: &str) -> bool {
+    let identity = model_id.to_ascii_lowercase();
+    ["gpt-image-2.5-sunburst", "gpt-image-2.5-flare"].iter().any(|name| {
+        identity == *name || identity.strip_prefix(&format!("{name}-")).is_some_and(|date| {
+            date.len() == 10 && date.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() })
+        })
+    })
+}
+
+fn gpt_image_25_operation_schema(operation: GenerationOperation) -> Value {
+    let editing = operation == GenerationOperation::ImageToImage;
+    json!({
+        "resultType": "image", "requestProfileId": GPT_IMAGE_25_PROFILE, "profileVersion": 1,
+        "request": {
+            "path": if editing { "/v1/images/edits" } else { "/v1/images/generations" },
+            "encoding": if editing { "multipart" } else { "json" },
+            "parameterContainer": if editing { "multipart" } else { "root" },
+            "imageField": "image[]"
+        },
+        "parameters": {
+            "size": {"type": "string", "label": "尺寸", "default": "auto", "order": 1},
+            "quality": {"type": "string", "label": "质量", "default": "auto", "enum": ["auto", "low", "medium", "high", "xhigh", "max"], "order": 2},
+            "background": {"type": "string", "label": "背景", "default": "auto", "enum": ["auto", "opaque", "transparent"], "order": 3},
+            "output_format": {"type": "string", "label": "输出格式", "default": "png", "enum": ["png", "jpeg"], "order": 4},
+            "output_compression": {"type": "integer", "label": "JPEG 质量", "description": "仅对 JPEG 生效；数值越高，保留细节越多，文件通常越大。", "default": 100, "minimum": 0, "maximum": 100, "step": 1, "order": 5},
+            "moderation": {"type": "string", "label": "内容审核", "default": "auto", "enum": ["auto", "low"], "optional": true, "order": 6},
+            "n": {"type": "integer", "label": "生成数量", "default": 1, "minimum": 1, "maximum": 10, "order": 7}
+        }
+    })
+}
+
+/// Other gateway aliases retain their task contract. The two official 2.5
+/// models use native Images JSON / multipart (Konjac verified 2026-11-05).
 fn is_async_image_task_model(model_id: &str) -> bool {
     let identity = model_id.to_ascii_lowercase();
-    identity.contains("gpt-image-2.5") || identity.contains("gpt-image-2-5")
+    !is_gpt_image_25_model(model_id) && (identity.contains("gpt-image-2.5") || identity.contains("gpt-image-2-5"))
 }
 
 fn async_image_task_parameters() -> Value {
@@ -1931,6 +2446,35 @@ fn apply_grsai_image_dialect(schema: &mut Value, identity: &str) -> bool {
 ///
 /// 契约文档见 `docs/integrations/atlascloud-image-api.md`。
 pub const ATLASCLOUD_IMAGE_PROFILE: &str = "atlascloud_image_v1";
+pub const ATLASCLOUD_SEEDREAM55_TEXT: &str = "bytedance/seedream-v5.5/text-to-image";
+pub const ATLASCLOUD_SEEDREAM55_EDIT: &str = "bytedance/seedream-v5.5/edit";
+
+pub fn atlascloud_seedream55_operation(model: &str) -> Option<GenerationOperation> {
+    match model {
+        ATLASCLOUD_SEEDREAM55_TEXT => Some(GenerationOperation::TextToImage),
+        ATLASCLOUD_SEEDREAM55_EDIT => Some(GenerationOperation::ImageToImage),
+        _ => None,
+    }
+}
+
+fn atlascloud_seedream55_schema() -> Value {
+    let sizes: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> =
+        serde_json::from_str(include_str!("../../../shared/atlas-seedream55-sizes.json"))
+            .expect("bundled Atlas Seedream 5.5 sizes");
+    let presets: Vec<_> = sizes.values().flat_map(|tier| tier.values()).collect();
+    json!({
+        "profileVersion": 1, "requestProfileId": ATLASCLOUD_IMAGE_PROFILE, "resultType": "image",
+        "request": { "encoding": "json", "path": ATLASCLOUD_GENERATE_PATH,
+            "observePath": ATLASCLOUD_PREDICTION_OBSERVE_PATH,
+            "mediaEncoding": "atlascloud_seedream55", "mediaField": "reference_images",
+            "parameterContainer": "root" },
+        "parameters": {
+            "size": { "type": "string", "label": "尺寸", "default": "2048*2048", "enum": presets, "order": 1 },
+            "background": { "type": "string", "label": "背景", "default": "auto", "enum": ["auto", "opaque", "transparent"], "order": 2 },
+            "output_format": { "type": "string", "label": "输出格式", "default": "png", "enum": ["png", "jpeg"], "order": 3 }
+        }
+    })
+}
 pub const ATLASCLOUD_UPSCALER_MODEL: &str = "atlascloud/image-upscaler";
 pub const ATLASCLOUD_REGION_EDIT_BINDING: &str = "atlascloud/masked-image-edit";
 pub const ATLASCLOUD_REGION_EDIT_MODEL: &str = "black-forest-labs/flux-dev";
@@ -2041,11 +2585,31 @@ pub fn is_atlascloud_qwen_image_model(model_id: &str) -> bool {
 /// 形态盲发——派发前明确拒绝。
 pub fn is_atlascloud_registered_image_model(model_id: &str) -> bool {
     let identity = model_id.to_ascii_lowercase();
-    identity == ATLASCLOUD_GROK_IMAGE_EDIT_MODEL
+    is_atlascloud_gpt26_image_model(&identity) || identity == ATLASCLOUD_GROK_IMAGE_EDIT_MODEL
         || identity == ATLASCLOUD_GROK_IMAGE_TEXT_MODEL
         || identity == ATLASCLOUD_MIDJOURNEY_IMAGE_MODEL
         || identity == ATLASCLOUD_FLUX3_IMAGE_MODEL
         || identity == ATLASCLOUD_QWEN_IMAGE_MODEL
+}
+
+pub fn is_atlascloud_gpt26_image_model(model_id: &str) -> bool {
+    matches!(model_id.to_ascii_lowercase().as_str(), "openai/gpt-image-2.6-flare/edit" | "openai/gpt-image-2.6-sunburst/edit"
+        | "openai/gpt-image-2.6-flare/text-to-image" | "openai/gpt-image-2.6-sunburst/text-to-image")
+}
+
+fn atlascloud_gpt26_image_schema() -> Value {
+    json!({ "profileVersion":1, "requestProfileId":ATLASCLOUD_IMAGE_PROFILE, "resultType":"image",
+        "request":{"encoding":"json","path":ATLASCLOUD_GENERATE_PATH,"observePath":ATLASCLOUD_PREDICTION_OBSERVE_PATH,
+            "mediaEncoding":"atlascloud_gpt26_image","mediaField":"images","parameterContainer":"root"},
+        "parameters":{
+            "size":{"type":"string","label":"尺寸","default":"auto","order":1},
+            "quality":{"type":"string","label":"质量","enum":["auto","low","medium","high","xhigh","max"],"default":"medium","order":2},
+            "complexity":{"type":"string","label":"复杂度","enum":["low","medium","high"],"default":"low","order":3},
+            "n":{"type":"integer","label":"生成数量","minimum":1,"maximum":10,"default":1,"order":4},
+            "background":{"type":"string","label":"背景","enum":["auto","opaque","transparent"],"default":"auto","order":5},
+            "output_format":{"type":"string","label":"格式","enum":["png","jpeg","webp"],"default":"png","order":6}
+        }
+    })
 }
 
 /// Midjourney V8.2 图生图成员的契约参数。
@@ -2372,6 +2936,10 @@ pub fn atlascloud_image_operation_schema_for(
     model_id: &str,
     operation: GenerationOperation,
 ) -> Option<Value> {
+    if atlascloud_seedream55_operation(model_id).is_some() {
+        return Some(atlascloud_seedream55_schema());
+    }
+    if is_atlascloud_gpt26_image_model(model_id) { return Some(atlascloud_gpt26_image_schema()); }
     if model_id == ATLASCLOUD_UPSCALER_MODEL { return Some(atlascloud_upscaler_schema()); }
     if model_id == ATLASCLOUD_REGION_EDIT_BINDING && operation == GenerationOperation::ImageToImage {
         return Some(atlascloud_region_edit_schema());
@@ -2418,6 +2986,32 @@ pub fn atlascloud_image_operation_schema_for(
 /// 编辑成员的文生图槽位会被移除：留着它等于给用户留一个必然被上游拒绝的
 /// 付费入口（该模型没有文生图形态）。
 fn apply_atlascloud_image_dialect(schema: &mut Value, identity: &str) -> bool {
+    if let Some(operation) = atlascloud_seedream55_operation(identity) {
+        let unsupported = match operation {
+            GenerationOperation::ImageToImage => "text_to_image",
+            _ => "image_to_image",
+        };
+        let Some(slots) = schema.as_object_mut() else { return false };
+        let removed = slots.remove(unsupported).is_some();
+        let Some(slot) = slots.get_mut(operation.as_str()) else { return removed };
+        let replacement = atlascloud_seedream55_schema();
+        let changed = *slot != replacement;
+        *slot = replacement;
+        return removed || changed;
+    }
+    if is_atlascloud_gpt26_image_model(identity) {
+        let operation = if identity.ends_with("/edit") { "image_to_image" } else { "text_to_image" };
+        let unsupported = if operation == "image_to_image" { "text_to_image" } else { "image_to_image" };
+        let mut changed = false;
+        if let Some(map) = schema.as_object_mut() {
+            changed |= map.remove(unsupported).is_some();
+            if let Some(slot) = map.get_mut(operation) {
+                let replacement = atlascloud_gpt26_image_schema();
+                if *slot != replacement { *slot = replacement; changed = true; }
+            }
+        }
+        return changed;
+    }
     if identity == ATLASCLOUD_UPSCALER_MODEL {
         let replacement = atlascloud_upscaler_schema();
         let mut changed = false;
@@ -2761,6 +3355,65 @@ pub fn is_atlascloud_kling_video_model(model_id: &str) -> bool {
         .starts_with(ATLASCLOUD_KLING_VIDEO_PREFIX)
 }
 
+pub fn is_moyu_kling_v4_model(model_id: &str) -> bool {
+    model_id.eq_ignore_ascii_case("kling-v4") || is_moyu_kling_45_model(model_id)
+}
+
+pub fn is_moyu_kling_45_model(model_id: &str) -> bool {
+    model_id.eq_ignore_ascii_case("kling-v4.5-preview")
+}
+
+/// https://doc.moyu.info/9606564m0.md; 21:9 verified separately against the gateway.
+fn moyu_kling_v4_operation_schema(model_id: &str) -> Value {
+    let mut schema = json!({
+        "resultType": "video", "requestProfileId": "moyu_video_metadata_v1", "profileVersion": 2,
+        "request": {
+            "path": "/v1/video/generations", "encoding": "json", "parameterContainer": "root",
+            "mediaEncoding": "kling_v4_inputs", "observePath": "/v1/videos/{task_id}"
+        },
+        "parameters": {
+            "aspect_ratio": {"type": "string", "label": "画幅", "default": "auto", "enum": ["auto", "16:9", "9:16", "1:1", "21:9"], "order": 0,
+                "description": "自动时跟随首帧或上游判断；纯文生默认横屏。"},
+            "resolution": {"type": "string", "label": "分辨率", "default": "1080p", "enum": ["720p", "1080p"], "order": 1},
+            "duration": {"type": "integer", "label": "时长", "default": 10, "minimum": 3, "maximum": 30, "step": 1, "order": 2},
+            "element_ids": {"type": "string", "label": "主体 ID", "optional": true, "order": 4,
+                "description": "引用可灵已创建的主体，最多 7 个，以逗号或换行分隔；须同时提供参考图、视频或音色。"},
+            "voice_ids": {"type": "string", "label": "音色 ID", "optional": true, "order": 5,
+                "description": "引用可灵已创建的音色，最多 3 个，以逗号或换行分隔；不是本地音频文件。"}
+        }
+    });
+    if is_moyu_kling_45_model(model_id) {
+        // https://doc.moyu.info/9824916m0.md — /v1/video/generations/{task_id} keeps outputs[].id (draft_id).
+        schema["request"]["mediaEncoding"] = json!("kling_v45_inputs");
+        schema["request"]["observePath"] = json!("/v1/video/generations/{task_id}");
+        schema["parameters"] = serde_json::from_str(include_str!("../../../shared/kling-v45-parameters.json"))
+            .expect("Kling 4.5 parameters");
+    }
+    schema
+}
+
+fn refresh_moyu_kling_v4_defaults(schema: &mut Value, model_id: &str) -> bool {
+    if !is_moyu_kling_v4_model(model_id) { return false; }
+    let Some(operation) = schema.get_mut("video_generation").and_then(Value::as_object_mut) else { return false; };
+    let profile = operation.get("requestProfileId").and_then(Value::as_str);
+    if profile.is_some_and(|profile| profile != "moyu_video_metadata_v1") { return false; }
+    let current = operation.get("request").and_then(Value::as_object);
+    if current.and_then(|request| request.get("path")).and_then(Value::as_str)
+        .is_some_and(|path| path != "/v1/video/generations") { return false; }
+    let (encoding, observe_path) = if is_moyu_kling_45_model(model_id) {
+        ("kling_v45_inputs", "/v1/video/generations/{task_id}")
+    } else {
+        ("kling_v4_inputs", "/v1/videos/{task_id}")
+    };
+    if current.and_then(|request| request.get("mediaEncoding")).and_then(Value::as_str) == Some(encoding)
+        && current.and_then(|request| request.get("observePath")).and_then(Value::as_str) == Some(observe_path)
+        && operation.get("profileVersion").and_then(Value::as_u64) == Some(2)
+        && operation.get("parameters").and_then(Value::as_object).is_some_and(|parameters| !parameters.is_empty()) { return false; }
+    let replacement = moyu_kling_v4_operation_schema(model_id);
+    for (key, value) in replacement.as_object().expect("Kling schema object") { operation.insert(key.clone(), value.clone()); }
+    true
+}
+
 /// Kling 4.0 参考生视频成员的契约参数。
 ///
 /// 全部取自平台文档的输入参数表（不是推测）：
@@ -2830,7 +3483,7 @@ fn atlascloud_kling_video_operation_schema() -> Value {
     request.insert("parameterContainer".into(), json!("root"));
     request.insert("observePath".into(), json!(ATLASCLOUD_PREDICTION_OBSERVE_PATH));
     // 参考图走顶层 `reference_images` 数组，参考视频走 `reference_videos`；
-    // 公网 URL 原样透传，本地文件编码为 data URI（文档声明 base64 与 URL 均可）。
+    // 本地参考图编码为 data URI，本地参考视频使用上传返回的 HTTPS URL。
     request.insert("mediaEncoding".into(), json!("atlascloud_kling_video_inputs"));
     request.insert("mediaField".into(), json!("reference_images"));
     request.insert("videoField".into(), json!("reference_videos"));
@@ -2907,7 +3560,7 @@ fn apply_atlascloud_video_dialect(schema: &mut Value, identity: &str) -> bool {
     changed
 }
 
-/// GPT-Image 契约的尺寸参数：接口文档规定只接受 `auto` 与三种标准尺寸。
+/// 旧版 GPT Image 使用的尺寸预设，支持自定义尺寸的线路也保留这些快捷值。
 fn gpt_image_size_parameter() -> Value {
     json!({
         "type": "string",
@@ -2995,6 +3648,12 @@ fn gpt_image_text_to_image_parameters_with_response_format() -> Value {
 }
 
 fn default_operation_schema(model_id: &str, operation: GenerationOperation) -> Value {
+    if is_gpt_image_25_model(model_id) && matches!(operation, GenerationOperation::TextToImage | GenerationOperation::ImageToImage) {
+        return gpt_image_25_operation_schema(operation);
+    }
+    if is_nano_banana_21_model(model_id) && matches!(operation, GenerationOperation::TextToImage | GenerationOperation::ImageToImage) {
+        return nano_banana_21_operation_schema();
+    }
     match operation {
         GenerationOperation::SpeechGeneration => speech_operation_schema(model_id),
         GenerationOperation::TextGeneration => {
@@ -3034,13 +3693,13 @@ fn default_operation_schema(model_id: &str, operation: GenerationOperation) -> V
                     "parameters": async_image_task_parameters()
                 });
             }
-            // Doubao Seedream 契约（moyu 聚合平台）：`size` 只接受 `2K` 及 ≥2K 的
-            // 像素尺寸（低于 3686400 像素会被上游拒绝），`quality` 仅 standard/hd，
+            // Doubao Seedream 契约按版本生成：Pro 支持 1K/1.5K/2K 和自定义尺寸；
+            // 其他版本保留现有网关基础参数，
             // 并支持 watermark 与按版本区分的组图/提示词优化/联网搜索/输出格式参数。
             if is_seedream_image_model(model_id) {
                 let version = seedream_image_version(model_id);
-                let mut parameters = seedream_text_to_image_parameters();
-                if let Some(parameters_object) = parameters.as_object_mut() {
+                let mut parameters = match version { Some("5.5") => seedream_55_image_parameters(false), Some("5.0-pro") => seedream_pro_image_parameters(false), _ => seedream_text_to_image_parameters() };
+                if !matches!(version, Some("5.5" | "5.0-pro")) && let Some(parameters_object) = parameters.as_object_mut() {
                     seedream_append_version_parameters(parameters_object, version, false);
                 }
                 // 文生图端点按 OpenAI 兼容网关声明；方舟连接由
@@ -3152,8 +3811,8 @@ fn default_operation_schema(model_id: &str, operation: GenerationOperation) -> V
             // 基础参数与文生图一致，5.0 pro 额外支持透明背景与图层拆分。
             if is_seedream_image_model(model_id) {
                 let version = seedream_image_version(model_id);
-                let mut parameters = seedream_text_to_image_parameters();
-                if let Some(parameters_object) = parameters.as_object_mut() {
+                let mut parameters = match version { Some("5.5") => seedream_55_image_parameters(true), Some("5.0-pro") => seedream_pro_image_parameters(true), _ => seedream_text_to_image_parameters() };
+                if !matches!(version, Some("5.5" | "5.0-pro")) && let Some(parameters_object) = parameters.as_object_mut() {
                     seedream_append_version_parameters(parameters_object, version, true);
                 }
                 return json!({
@@ -3217,6 +3876,9 @@ fn default_operation_schema(model_id: &str, operation: GenerationOperation) -> V
         }
         GenerationOperation::VideoGeneration => {
             let identity = model_id.to_ascii_lowercase();
+            if is_moyu_kling_v4_model(model_id) {
+                return moyu_kling_v4_operation_schema(model_id);
+            }
             if let Some(schema) = pixverse_video_operation_schema(model_id) {
                 return schema;
             }
@@ -3351,6 +4013,7 @@ fn default_operation_schema(model_id: &str, operation: GenerationOperation) -> V
                 });
             }
             if is_minimax_h3_video_model(&identity) {
+                let standard_resolution = minimax_h3_uses_standard_resolution(&identity);
                 // MiniMax-H3（魔芋平台新一代视频生成模型）：请求体为顶层字段，
                 // `model`/`prompt`/`duration`/`resolution`/`ratio`/`aigc_watermark`
                 // 均放顶层；媒体通过 `metadata` 传入：`first_frame_image`（首帧，
@@ -3384,8 +4047,8 @@ fn default_operation_schema(model_id: &str, operation: GenerationOperation) -> V
                         "resolution": {
                             "type": "string",
                             "label": "分辨率",
-                            "default": "2K",
-                            "enum": ["768P", "2K"],
+                            "default": if standard_resolution { "768P" } else { "2K" },
+                            "enum": if standard_resolution { ["480P", "768P"] } else { ["768P", "2K"] },
                             "order": 1
                         },
                         "ratio": {
@@ -3545,7 +4208,7 @@ fn default_operation_schema(model_id: &str, operation: GenerationOperation) -> V
             let seedance_25 = is_seedance_25_video_model(&identity);
             let seedance_20 = is_seedance_20_video_model(&identity);
             let dreamina = is_dreamina_seedance_video_model(&identity);
-            let fast_or_mini = identity.contains("fast") || identity.contains("mini");
+            let fast_or_mini = identity.contains("fast") || identity.contains("mini") || identity.contains("flash");
             let durations = if seedance_25 {
                 let mut values = vec![json!(-1)];
                 values.extend((4..=30).map(Value::from));
@@ -3557,14 +4220,17 @@ fn default_operation_schema(model_id: &str, operation: GenerationOperation) -> V
             } else {
                 Value::Array(Vec::new())
             };
-            // 海外 Dreamina Seedance 仅开放 720p/480p；国内 Seedance 2.5 官方全平台
-            // 支持 1080p（文档曾前后矛盾，现已确认），2.5 的 fast/mini 变体保持 720p/480p。
+            // Dreamina 兼容网关沿用自己的档位，BytePlus 原生档位随连接方言补齐。
             let resolutions = if dreamina || (seedance_25 && fast_or_mini) {
                 json!(["720p", "480p"])
+            } else if is_seedance_26_video_model(&identity) {
+                json!(["720p", "1080p", "4k"])
+            } else if is_seedance_draft_video_model(model_id) {
+                json!(["720p", "480p", "1080p", "4k"])
             } else if seedance_25 {
                 json!(["720p", "480p", "1080p"])
             } else if seedance_20 {
-                json!(["720p", "480p", "1080p", "4k"])
+                if fast_or_mini { json!(["720p", "480p"]) } else { json!(["720p", "480p", "1080p", "4k"]) }
             } else {
                 Value::Array(Vec::new())
             };
@@ -3594,7 +4260,7 @@ fn default_operation_schema(model_id: &str, operation: GenerationOperation) -> V
             }
             // 联网搜索：Seedance 2.0 标准版，以及全部 Seedance 2.5（国内与海外）均支持，
             // 仅在无媒体输入的文生视频场景启用。
-            if (seedance_20 && !identity.contains("mini")) || seedance_25 {
+            if seedance_20 || seedance_25 {
                 parameters.insert(
                     "web_search".into(),
                     json!({
@@ -3701,6 +4367,12 @@ pub fn refresh_pixverse_video_defaults(schema: &mut Value, model_id: &str) -> bo
                 canonical_parameters["action"]["enum"].clone(),
             );
             changed = true;
+        }
+        if let Some(options) = parameters.get_mut("action").and_then(|action| action.get_mut("enum")).and_then(Value::as_array_mut) {
+            let count = options.len();
+            options.retain(|action| action.as_str().is_some_and(|action|
+                super::canvas_model_capabilities::pixverse_action_restriction(model_id, action).is_none()));
+            changed |= options.len() != count;
         }
         return changed;
     }
@@ -3920,6 +4592,20 @@ pub fn refresh_seedance_20_video_defaults(schema: &mut Value, model_id: &str) ->
 /// - 非空档案：原位补齐缺失的 `1080p` 分辨率与 `web_search` 定义，
 ///   不覆盖服务商下发的自定义参数。
 pub fn refresh_seedance_25_video_defaults(schema: &mut Value, model_id: &str) -> bool {
+    if is_seedance_20_video_model(model_id) && !is_dreamina_seedance_video_model(model_id) {
+        let defaults = default_operation_schema(model_id, GenerationOperation::VideoGeneration);
+        let Some(parameters) = schema.pointer_mut("/video_generation/parameters").and_then(Value::as_object_mut) else { return false; };
+        let mut changed = false;
+        // Upgrade known official controls without discarding provider-specific parameters.
+        for key in ["resolution", "web_search"] {
+            if let Some(definition) = defaults.pointer(&format!("/parameters/{key}"))
+                && parameters.get(key) != Some(definition) {
+                parameters.insert(key.to_string(), definition.clone());
+                changed = true;
+            }
+        }
+        return changed;
+    }
     if is_seedance_draft_video_model(model_id)
         && schema
             .pointer("/video_generation/requestProfileId")
@@ -3957,10 +4643,18 @@ pub fn refresh_seedance_25_video_defaults(schema: &mut Value, model_id: &str) ->
             return false;
         };
         let mut changed = false;
-        if let Some(resolution) = parameters
+        if is_seedance_25_flash_video_model(model_id) {
+            let defaults = default_operation_schema(model_id, GenerationOperation::VideoGeneration);
+            let resolution = &defaults["parameters"]["resolution"];
+            if parameters.get("resolution") != Some(resolution) {
+                parameters.insert("resolution".into(), resolution.clone());
+                changed = true;
+            }
+        } else if let Some(resolution) = parameters
             .get_mut("resolution")
             .and_then(Value::as_object_mut)
             && let Some(values) = resolution.get_mut("enum").and_then(Value::as_array_mut)
+            && !model_id.to_ascii_lowercase().contains("flash")
             && !values.iter().any(|value| value == "1080p")
         {
             values.push(json!("1080p"));
@@ -4121,7 +4815,7 @@ pub fn refresh_vidu_video_defaults(schema: &mut Value, model_id: &str) -> bool {
 /// MiniMax-H3 是新增模型家族；若供应商下发或历史档案里出现空 `parameters: {}`
 /// （旧版本只按通用视频模型处理），会覆盖当前版本的分辨率/画幅/时长等顶层参数与
 /// `minimax_h3_media` 请求档案，导致请求缺少能力白名单而可能被平台拒绝。只修复
-/// 明确的 MiniMax-H3 模型与空参数，避免覆盖供应商下发的非空自定义字段。
+/// 明确的 MiniMax-H3 模型。Fast 版同步修正旧档案中的分辨率，保留其余扩展参数。
 pub fn refresh_minimax_h3_video_defaults(schema: &mut Value, model_id: &str) -> bool {
     if !is_minimax_h3_video_model(model_id) {
         return false;
@@ -4144,6 +4838,16 @@ pub fn refresh_minimax_h3_video_defaults(schema: &mut Value, model_id: &str) -> 
             .and_then(Value::as_str)
             == Some("minimax_h3_media");
     if !parameters_are_empty && has_minimax_profile {
+        if minimax_h3_uses_standard_resolution(model_id) {
+            let resolution = json!({"type":"string","label":"分辨率","default":"768P","enum":["480P","768P"],"order":1});
+            let parameters = operation.get_mut("parameters").and_then(Value::as_object_mut);
+            if let Some(parameters) = parameters
+                && parameters.get("resolution") != Some(&resolution)
+            {
+                parameters.insert("resolution".into(), resolution);
+                return true;
+            }
+        }
         return false;
     }
 
@@ -4179,6 +4883,9 @@ pub fn refresh_minimax_h3_video_defaults(schema: &mut Value, model_id: &str) -> 
 /// 已保存的 gpt-image-2.5 若仍是上一代 `size` / `quality` 契约，改写成异步任务契约。
 /// 供应商另外声明的参数保留；`size` / `quality` / `n` / `response_format` 不再发送。
 fn refresh_async_image_task_defaults(schema: &mut Value, model_id: &str) -> bool {
+    if is_gpt_image_25_model(model_id) {
+        return refresh_gpt_image_25_defaults(schema, model_id);
+    }
     if !is_async_image_task_model(model_id) {
         return false;
     }
@@ -4275,7 +4982,23 @@ fn legacy_text_to_image_parameters() -> Value {
 /// `refresh_seedream_image_parameter_defaults`），这里显式让出，避免互相覆盖。
 /// 也把 gpt-image 图生图的历史空参数（旧契约不支持 size/quality/n）刷新为当前契约。
 /// 返回是否发生了替换。
+fn refresh_gpt_image_25_defaults(schema: &mut Value, model_id: &str) -> bool {
+    if !is_gpt_image_25_model(model_id) { return false; }
+    let mut changed = false;
+    for (key, operation) in [("text_to_image", GenerationOperation::TextToImage), ("image_to_image", GenerationOperation::ImageToImage)] {
+        let Some(definition) = schema.get_mut(key).and_then(Value::as_object_mut) else { continue; };
+        let profile = definition.get("requestProfileId").and_then(Value::as_str);
+        if !matches!(profile, None | Some("openai_images_v1" | "openai_image_edits_v1" | "openai_image_tasks_v1" | GPT_IMAGE_25_PROFILE)) { continue; }
+        let replacement = gpt_image_25_operation_schema(operation).as_object().expect("GPT Image schema").clone();
+        if *definition != replacement { *definition = replacement; changed = true; }
+    }
+    changed
+}
+
 pub fn refresh_legacy_image_parameter_defaults(schema: &mut Value, model_id: &str) -> bool {
+    if is_gpt_image_25_model(model_id) {
+        return refresh_gpt_image_25_defaults(schema, model_id);
+    }
     if is_gemini_image_model(model_id) || is_seedream_image_model(model_id) {
         return false;
     }
@@ -4342,6 +5065,24 @@ pub fn refresh_legacy_image_parameter_defaults(schema: &mut Value, model_id: &st
 pub fn refresh_gemini_image_parameter_defaults(schema: &mut Value, model_id: &str) -> bool {
     if !is_gemini_image_model(model_id) {
         return false;
+    }
+    if is_nano_banana_21_model(model_id) {
+        let mut changed = false;
+        let generic = default_operation_schema("legacy-unknown-image", GenerationOperation::TextToImage)["parameters"].clone();
+        let old_gemini = json!({"size": gemini_image_size_parameter()});
+        let legacy = legacy_text_to_image_parameters();
+        for key in ["text_to_image", "image_to_image"] {
+            let Some(definition) = schema.get_mut(key).and_then(Value::as_object_mut) else { continue; };
+            let parameters = definition.get("parameters");
+            let known_default = parameters == Some(&generic) || parameters == Some(&legacy) || parameters == Some(&old_gemini)
+                || parameters.and_then(Value::as_object).is_none_or(Map::is_empty);
+            let known_profile = matches!(definition.get("requestProfileId").and_then(Value::as_str), None | Some("openai_images_v1" | "openai_image_edits_v1"));
+            if known_default && known_profile {
+                *definition = nano_banana_21_operation_schema().as_object().expect("Nano Banana operation").clone();
+                changed = true;
+            }
+        }
+        return changed;
     }
     let mut changed = false;
     let legacy = legacy_text_to_image_parameters();
@@ -4513,6 +5254,14 @@ fn previous_seedream_image_parameters(version: Option<&str>, image_to_image: boo
     Value::Object(parameters)
 }
 
+fn legacy_seedream_pro_parameters(image_to_image: bool) -> Value {
+    let mut parameters = seedream_text_to_image_parameters();
+    if let Some(fields) = parameters.as_object_mut() {
+        seedream_append_version_parameters(fields, Some("5.0-pro"), image_to_image);
+    }
+    parameters
+}
+
 /// Seedream 图片模型的契约变更：历史版本按 dall-e 通用契约把像素尺寸
 /// （`1024x1024` 等）与 `quality`（`standard`/`hd`）持久化进了 `model_definitions`，
 /// 而 moyu 的 Seedream 图片接口只接受 2K 及以上的尺寸（`2K`/`2048x2048`/
@@ -4545,6 +5294,8 @@ pub fn refresh_seedream_image_parameter_defaults(schema: &mut Value, model_id: &
             .is_none_or(Map::is_empty);
         if definition.get("parameters") == Some(&legacy)
             || definition.get("parameters") == Some(&previous)
+            || (version == Some("5.5") && definition.get("parameters") == Some(&seedream_text_to_image_parameters()))
+            || (version == Some("5.0-pro") && definition.get("parameters") == Some(&legacy_seedream_pro_parameters(false)))
             || parameters_empty
         {
             if let Some(parameters) = current_parameters(GenerationOperation::TextToImage) {
@@ -4563,7 +5314,10 @@ pub fn refresh_seedream_image_parameter_defaults(schema: &mut Value, model_id: &
             .get("parameters")
             .and_then(Value::as_object)
             .is_none_or(Map::is_empty);
-        if definition.get("parameters") == Some(&previous) || parameters_empty {
+        if definition.get("parameters") == Some(&previous)
+            || (version == Some("5.5") && definition.get("parameters") == Some(&seedream_text_to_image_parameters()))
+            || (version == Some("5.0-pro") && definition.get("parameters") == Some(&legacy_seedream_pro_parameters(true)))
+            || parameters_empty {
             if let Some(parameters) = current_parameters(GenerationOperation::ImageToImage) {
                 definition.insert("parameters".into(), parameters);
                 changed = true;
@@ -4596,13 +5350,28 @@ fn validate_parameter_value(
             json!({ "parameter": key, "value": value, "expected": definition.get("type") }),
         ));
     }
-    if let Some(values) = definition.get("enum").and_then(Value::as_array)
-        && !values.contains(value)
-    {
-        return Err(BackendError::validation(
-            "model parameter is outside its allowed values",
-            json!({ "parameter": key, "value": value, "allowed": values }),
-        ));
+    let options = definition
+        .get("enum")
+        .and_then(Value::as_array)
+        .or_else(|| definition.get("options").and_then(Value::as_array));
+    if let Some(options) = options {
+        // 和前端参数选择器一样，带标签的选项取 value，保留实际 JSON 类型。
+        let allowed_values = options
+            .iter()
+            .map(|option| option.get("value").unwrap_or(option))
+            .filter(|value| value.is_string() || value.is_number() || value.is_boolean())
+            .collect::<Vec<_>>();
+        if !allowed_values.contains(&value) {
+            let label = definition
+                .get("label")
+                .and_then(Value::as_str)
+                .filter(|label| !label.trim().is_empty())
+                .unwrap_or(key);
+            return Err(BackendError::validation(
+                format!("模型配置中「{label}」的默认值不在允许范围内。"),
+                json!({ "parameter": key, "value": value, "allowed": allowed_values }),
+            ));
+        }
     }
     if let Some(number) = value.as_f64() {
         if let Some(minimum) = definition.get("minimum").and_then(Value::as_f64)

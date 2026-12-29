@@ -1,27 +1,39 @@
 # 无限画布
 
-基于 Tauri 2、React 19、TypeScript 和 Vite 的桌面应用工程。
+基于 Tauri 2、React 19、TypeScript 和 Bun 的桌面应用工程。
 
 ## 环境要求
 
-- Node.js 22.12 或更高版本
-- pnpm 12 或更高版本
+- Bun 用于运行开发与发行脚本、安装依赖和构建前端，版本由 [package.json](package.json) 的 `packageManager` 固定
 - Rust stable（项目会自动安装 `rustfmt` 与 `clippy` 组件）
 - 对应操作系统的 [Tauri 前置依赖](https://v2.tauri.app/start/prerequisites/)
+- Linux 文件对话框依赖系统的 XDG Desktop Portal 后端和 `zenity`。
 
 ## 开发
 
+先安装 `packageManager` 固定的原生 Bun 版本，再进入仓库。 [Bun 官方安装说明](https://bun.com/docs/installation)
+
 ```sh
-pnpm install
-pnpm tauri:dev
+bun install --frozen-lockfile
+bun run tauri:dev
 ```
 
-`1420` 是 Vite 的固定端口（`strictPort`），同一时间只能有一个 dev server。`pnpm dev` 因此先做一次端口预检（`scripts/dev-server.mjs`）：已有能正常服务本项目的 dev server 就直接复用它（不再另起第二个 vite，也不会因为端口被占用让 `beforeDevCommand` 失败），残留的僵死 server 会被清理后重启，被其他程序占用时只报告 PID 与命令行并拒绝启动。
+`bun.lock` 锁定依赖版本，各个工作目录的依赖安装可复用 Bun 的全局包缓存。
 
-需要自己独占端口（例如改了 `vite.config.ts` 想让配置生效）时，先停掉常驻的 dev server：
+用 `bun <文件路径>` 直接执行 `.ts` 或 `.tsx` 脚本。
+
+Tiptap 和 Three.js 的版本在 `package.json` 的 `workspaces.catalogs` 管理。`bunfig.toml` 对新解析的版本保留 24 小时发布冷却期，安装脚本由 `trustedDependencies` 授权。
+
+运行 `bun run tauri:dev:isolated` 可用独立的画布数据库、本地素材库、系统凭据和 WebView 存储调试。窗口标题会显示「隔离开发」。macOS 11–13 的隔离 WebView 存储在退出时清除。
+
+`1420` 是默认开发端口。`bun run dev` 会复用该端口上已经正常运行的项目服务，遇到其他程序时会报告占用者。独立调试会话可设置 `CANVAS_DEV_PORT`，Bun 和 Tauri 会使用同一端口。
+
+Windows 上，`bun run tauri:dev` 并行校验 FFmpeg 和启动 Bun 前端。两者就绪后立即启动 Tauri 的 Rust 开发流程。
+
+修改 `bunfig.toml` 或 `scripts/frontend.ts` 后，先停掉常驻的开发服务器，再启动开发命令。
 
 ```sh
-pnpm dev:daemon:stop    # 停止常驻 dev server（状态：pnpm dev:daemon:status）
+bun run dev:daemon:stop    # 停止常驻服务，可用 bun run dev:daemon:status 查看状态
 ```
 
 后端的供应商配置、生成任务、持久化、结果保存、素材接口与 TOS 预签名服务契约见 [后端实现与接入说明](docs/backend-implementation.md)。
@@ -30,28 +42,42 @@ pnpm dev:daemon:stop    # 停止常驻 dev server（状态：pnpm dev:daemon:sta
 
 | 命令                         | 用途                                                                            |
 | ---------------------------- | ------------------------------------------------------------------------------- |
-| `pnpm dev`                   | 仅启动 Vite 前端（复用已在运行的 dev server，没有则启动一个）                   |
-| `pnpm dev:daemon`            | 以脱离作业树的方式常驻启动 dev server（`status` / `stop` 同前缀）               |
-| `pnpm tauri:dev`             | 启动完整桌面应用（自动预置 FFmpeg 引擎）                                        |
-| `pnpm build`                 | 类型检查并构建前端                                                              |
-| `pnpm tauri:build`           | 构建带完整本地引擎的离线安装包；有升级私钥时同时签名 updater 产物               |
-| `pnpm tauri:build:online`    | 构建 Windows / macOS 原生架构轻量联网版，媒体处理引擎随包内置，使用独立更新频道 |
-| `pnpm update:publish:online` | 校验轻量版构建凭证与签名，上传并逐字节验证后发布独立更新频道                    |
-| `pnpm tauri:build:offline`   | 构建 Windows 完整离线套件：安装包内置 FFmpeg 引擎                               |
-| `pnpm update:manifest`       | 根据指定版本的 updater 产物生成 `latest.json`                                   |
-| `pnpm lint`                  | 执行类型感知 ESLint 检查                                                        |
-| `pnpm format`                | 使用 Prettier 格式化工程文件                                                    |
-| `pnpm check`                 | 执行前端全量检查（格式、ESLint、类型、doctor、设计令牌）                      |
-| `pnpm rust:check`            | 编译 Rust 代码（`cargo check`），CI 里也会跑这一步                              |
-| `pnpm codegen`               | 重新生成 Rust ↔ TypeScript 的类型绑定（`src/lib/bindings/`）                    |
-| `pnpm ffmpeg:prepare`        | 下载并预置内置 FFmpeg 引擎到 `src-tauri/resources/ffmpeg/`                      |
-| `pnpm macos:verify-bundle`   | 校验 macOS 产物签名与内置可执行文件签名                                         |
+| `bun run dev`                   | 启动或复用 Bun 前端开发服务器，支持 React 和 CSS 热更新                         |
+| `bun run dev:daemon`            | 以脱离作业树的方式常驻启动 dev server（`status` / `stop` 同前缀）               |
+| `bun run tauri:dev`             | 启动完整桌面应用（自动预置 FFmpeg 引擎）                                        |
+| `bun run build`                 | 类型检查并用 Bun 构建前端至 `dist/`                                             |
+| `bun run preview`               | 通过 Bun 预览 `dist/`，默认端口为 4173                                          |
+| `bun run tauri:build`           | 构建带完整本地引擎的离线安装包，有升级私钥时同时签名 updater 产物                |
+| `bun run tauri:build:online`    | 构建 Windows / macOS 原生架构轻量联网版，媒体处理引擎随包内置，使用独立更新频道 |
+| `bun run update:publish:online` | 校验轻量版构建凭证与签名，上传并逐字节验证后发布独立更新频道                    |
+| `bun run tauri:build:offline`   | 构建内置 FFmpeg 引擎的 Windows 完整离线套件                                     |
+| `bun run update:manifest`       | 根据指定版本的 updater 产物生成 `latest.json`                                  |
+| `bun run typecheck`             | 用 `bun check` 检查 `tsconfig.json` 和 `tsconfig.node.json`                       |
+| `bun run format`                | 使用 Prettier 格式化工程文件                                                    |
+| `bun run check`                 | 执行前端格式、类型和设计令牌检查                                                |
+| `bun run rust:check`            | 编译 Rust 代码（`cargo check`），CI 里也会跑这一步                              |
+| `bun run codegen`               | 重新生成 Rust ↔ TypeScript 的类型绑定（`src/lib/bindings/`）                    |
+| `bun run ffmpeg:prepare`        | 下载并预置内置 FFmpeg 引擎到 `src-tauri/resources/ffmpeg/`                      |
+| `bun run macos:verify-bundle`   | 校验 macOS 产物签名与内置可执行文件签名                                         |
 
 Windows x64 与 macOS Apple Silicon 提供轻量联网版。应用不再有按需下载的功能组件：日常媒体处理所需的 FFmpeg 随安装包内置，构建机仍须预先准备并校验 FFmpeg 并写入安装包资源。
 
-Windows 完整离线套件的安装包内置 FFmpeg 引擎，无需联网即可完成全部媒体处理能力。macOS 联网版首次安装交付内置安装脚本的 PKG 和 DMG：PKG 可用一条系统安装命令完成，DMG 内置 `install-macos.command` 安装入口；更新交付签名的 `.app.tar.gz`，使用独立 `darwin-aarch64-online/latest.json` 频道。目前仅构建 Apple Silicon。macOS 完整版继续使用原构建入口。分发与校验流程见 `docs/integrations/macos-online-release.md`。
+Windows 完整离线套件的安装包内置 FFmpeg 引擎，无需联网即可完成全部媒体处理能力。macOS 联网版和完整版都通过 PKG 安装到「应用程序」。联网版通过独立的 `darwin-aarch64-online/latest.json` 频道分发签名更新归档和差分。目前仅构建 Apple Silicon。分发与校验流程见 `docs/integrations/macos-online-release.md`。
 
 发行资源准备会精简运行时不需要的开发内容：引擎动态库与对应源码、许可证继续保留。完整性清单在精简后重新生成，程序须根据这些清单重新构建；不能手动删除资源后继续复用旧程序或旧签名清单。
+
+## 合作版授权
+
+饭众烟 AI 的「客户账户 → 画布授权」用于开通、停用和恢复。每家客户可使用同一份合作版安装包并输入自己的激活码。客户端在启动和运行中每 5 分钟校验，收到停用结果后进入只读。网络暂时不可用时，已签发的许可从上次校验起最多有效 24 小时。
+
+部署授权接口时在饭众烟 AI 账本服务设置 `CANVAS_LICENSE_SIGNING_KEY`，值为 base64url 编码的 P-256 PKCS#8 私钥。构建机只需要对应的公钥和服务地址。
+
+| 构建变量 | 值 |
+| --- | --- |
+| `IC_LICENSE_ORIGIN` | 授权接口的 HTTPS origin。调试构建可使用本机回环 HTTP 地址 |
+| `IC_LICENSE_PUBLIC_KEY` | base64url 编码的 65 字节 P-256 未压缩公钥 |
+
+开发使用 `bun run tauri:dev:partner`，发包使用 `bun run tauri:build:partner`。合作版使用独立的应用标识和数据目录，升级时安装新的合作版包。
 
 ## 凭据存储：默认明文文件
 
@@ -145,14 +171,14 @@ sudo bash "/Applications/无限画布.app/Contents/Resources/unlock-installed-ma
 - Apple ID：`APPLE_ID` + `APPLE_PASSWORD`（**App 专用密码**，不是账号密码）+ `APPLE_TEAM_ID`
 - App Store Connect API Key（推荐，不受双重验证影响）：`APPLE_API_KEY` + `APPLE_API_ISSUER` + `APPLE_API_KEY_PATH`
 
-macOS 联网版使用 GitHub Actions 的 `macOS Online Package` 手动工作流，选择 `arm64`，启用 `publish` 后发布经验证的 Apple Silicon PKG、DMG、Tauri 更新包、兼容安装脚本及七种独立组件。流程校验应用代码签名、版本、架构、更新签名、目录固定摘要，以及 PKG/DMG/更新归档中的实际应用与内置脚本。PKG 校验后必须在原生 Mac 上执行 `sudo installer -pkg <交付包> -target /`，复验 `/Applications` 中的全部应用文件字节、权限、代码签名和已编译组件固定摘要，确认隔离属性已清除。无 Developer ID Installer 证书时 PKG 外壳不签名，内部应用继续使用有效的 ad-hoc 签名，不增加 Apple 公证前提。程序与组件先上传并通过匿名完整下载校验，最后切换独立 `darwin-aarch64-online/latest.json` 清单。未经公证的包可能被 Gatekeeper 拦截，首次安装按前述一条命令指引处理。
+macOS 联网版使用 GitHub Actions 的 `macOS Online Package` 手动工作流。选择 `arm64` 并启用 `publish` 后，上传经验证的 Apple Silicon PKG、签名更新归档、差分和安装指引。流程校验应用代码签名、版本、架构、更新签名和资源清单，并在原生 Mac 上实际安装 PKG，复验 `/Applications` 中的应用文件、权限、签名和隔离属性。没有 Developer ID 证书时应用使用 ad-hoc 签名。公开对象通过校验后切换独立的 `darwin-aarch64-online/latest.json` 清单。包未经 Apple 公证，首次安装可能被 Gatekeeper 拦截。
 
 macOS 完整版更新继续使用 `codemagic.yaml` 的 `macos-package` 工作流；`updater_signing` 环境组需要 Tauri updater 私钥和 TOS 上传凭据。Apple 证书与公证凭据不是项目发布前提，缺少证书时使用 ad-hoc 签名。原 `.github/workflows/macos-package.yml` 手动工作流仅构建、暂存完整包。旧共享更新清单不再发布，各平台和联网版使用各自频道。
 
 ### 自检
 
 - 自己开发用：把包留在本机即可，**不需要任何证书**。
-- 方案 B 打包后自检：`pnpm macos:verify-bundle "src-tauri/target/release/bundle/macos/无限画布.app"`。
+- 方案 B 打包后运行 `bun run macos:verify-bundle "src-tauri/target/release/bundle/macos/无限画布.app"` 自检。
   它会跑 `spctl -a -t exec`（Finder 双击时 Gatekeeper 走的同一判定）与 `stapler validate`，
   所以**它就是「所有人能不能打开」的答案**；同时检查内置 FFmpeg 的签名。
 - 方案 A 的脚本语法自检：`bash -n scripts/unlock-installed-macos-app.sh`；构建流水线还会核对 `.app` 和 DMG 中的脚本内容及应用签名。

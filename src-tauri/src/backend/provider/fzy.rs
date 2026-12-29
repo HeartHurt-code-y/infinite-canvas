@@ -270,6 +270,7 @@ pub(super) fn parse_observation(
         remote_status: status.to_string(),
         progress: value.get("progress").and_then(parse_progress),
         video_url,
+        audio_url: None,
         text_content: None,
         images: Vec::new(),
         failure,

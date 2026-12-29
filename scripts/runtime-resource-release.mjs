@@ -7,7 +7,7 @@ import { mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/pro
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveUpdaterSigningEnv } from "./tauri-build.mjs";
-import { tosUpdatesPublicBaseUrl } from "./tos-updates-config.mjs";
+import { githubResourceObjectBaseUrl } from "./github-updates-config.mjs";
 import { verifyUpdaterSignature } from "./verify-updater-signature.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -258,7 +258,7 @@ async function signManifest(manifestPath, root) {
     path.join(root, "src-tauri", ".updater-key"),
   );
   await new Promise((resolve, reject) => {
-    const child = spawn("pnpm", ["exec", "tauri", "signer", "sign", manifestPath], {
+    const child = spawn("bun", ["run", "tauri", "signer", "sign", manifestPath], {
       cwd: root,
       env,
       shell: process.platform === "win32",
@@ -302,7 +302,7 @@ export async function stageRuntimeResourceRelease({
   version,
   outDir,
   nsisScriptPath,
-  objectBaseUrl = `${tosUpdatesPublicBaseUrl()}/resources/objects/`,
+  objectBaseUrl = githubResourceObjectBaseUrl(),
 }) {
   if (!version || !outDir || !nsisScriptPath)
     throw new Error("暂存资源发布清单需要版本、输出目录和完整 NSIS 文件表");
@@ -341,7 +341,7 @@ export async function stageRuntimeResourceReleaseFromSignedManifest({
   outDir,
   sourceManifestPath,
   sourceVersion,
-  objectBaseUrl = `${tosUpdatesPublicBaseUrl()}/resources/objects/`,
+  objectBaseUrl = githubResourceObjectBaseUrl(),
 }) {
   if (!version || !outDir || !sourceManifestPath || !sourceVersion) {
     throw new Error("复用签名资源清单需要新旧版本、输出目录和旧版清单路径");

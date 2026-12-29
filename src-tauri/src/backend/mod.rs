@@ -1,16 +1,29 @@
 pub mod asset_library;
 pub mod brand_design;
 pub mod brand_models;
+pub mod canvas_mcp;
+pub mod codex_plugin;
 pub mod commands;
 pub mod canvas_image;
+pub mod canvas_license;
+pub mod canvas_group_archive;
+mod canvas_model_capabilities;
 pub mod camera_control;
+pub mod multi_angle;
+pub mod image_relight;
 pub mod composer;
+pub mod create_motion;
+pub mod create_skill_packages;
 pub mod cover_images;
 pub mod credentials;
+pub mod desktop_agent;
+mod canvas_resource_documents;
+mod liblib_history;
 pub mod downloader;
 pub mod error;
 pub mod frame_extractor;
-pub(crate) mod gateway_profile;
+pub mod gateway_profile;
+pub mod general_settings;
 pub mod generation_materials;
 pub mod image_normalize;
 pub mod image_presets;
@@ -22,6 +35,7 @@ pub mod mac_delta_update;
 pub mod material_transfer;
 pub mod media;
 pub mod media_cache;
+pub mod media_export;
 pub mod media_proxy;
 pub(crate) mod media_source;
 pub mod model_schema;
@@ -30,6 +44,7 @@ pub mod prompt_optimize;
 pub(crate) mod protocol_reply;
 pub mod provider;
 pub mod provider_adapter;
+mod provider_http;
 pub mod remote_video_tasks;
 pub mod resource_update;
 pub mod result_transfer;
@@ -42,14 +57,23 @@ pub mod tasks;
 pub mod thumbnail;
 pub mod tos_sign;
 pub mod types;
+pub(crate) mod update_origin;
 pub mod video_clip;
 pub mod video_clip_render;
 pub mod canvas_feature_generation;
+pub mod subtitle_erase;
+pub mod jimeng_templates;
+pub mod video_matting;
+pub mod video_upscale;
+pub mod short_drama_video_depth;
+pub mod video_retake;
 pub mod video_edit_source;
 pub mod video_local_edit;
 pub mod audio_node_edit;
 pub mod audio_split;
+pub mod av_separation;
 pub mod video_preparation;
+pub mod video_depth;
 pub mod video_storyboard;
 pub mod video_effects;
 pub mod video_director;
@@ -79,6 +103,7 @@ use video_edit_source::VideoEditSourceService;
 use video_preparation::VideoPreparationService;
 
 pub struct BackendState {
+    pub license: canvas_license::CanvasLicense,
     pub storage: Arc<Storage>,
     pub lifecycle: GenerationTaskLifecycle,
     pub credentials: CredentialStore,
@@ -92,10 +117,13 @@ pub struct BackendState {
     pub tasks: GenerationTaskService,
     pub downloader: VideoDownloadService,
     pub composer: VideoCompositionService,
+    pub create_motion: create_motion::CreateMotionService,
     pub cover_images: CoverImageService,
     pub frame_extractor: VideoFrameExtractionService,
     pub video_edit_sources: VideoEditSourceService,
     pub video_preparation: VideoPreparationService,
+    pub video_retake: video_retake::VideoRetakeService,
+    pub video_depth: video_depth::VideoDepthService,
     /// 智能剪辑（video clip）：模式目录校验 + 合成载荷组装，复用生成任务管线。
     pub video_clip: VideoClipService,
     pub clip_render: video_clip_render::ClipRenderService,
@@ -126,10 +154,11 @@ impl BackendState {
             data_directory.display()
         );
         let storage = Arc::new(Storage::open(&database_path)?);
-        let lifecycle = GenerationTaskLifecycle::new(Arc::clone(&storage));
+        let lifecycle = GenerationTaskLifecycle::new(Arc::clone(&storage), &data_directory);
         // macOS 默认用应用数据目录下的明文文件（避开钥匙串密码框），
         // 其余平台用系统凭据库；逐字说明与取舍见 credentials.rs 模块文档。
-        let credentials = CredentialStore::new(&data_directory);
+        let credentials = CredentialStore::new(&data_directory, crate::is_isolated_development());
+        let license = canvas_license::CanvasLicense::new(&data_directory)?;
         tauri_plugin_log::log::info!("credential backend: {}", credentials.backend_label());
         let tos_loaded = match storage.get_tos_config() {
             Ok(Some(config)) => format!(
@@ -151,13 +180,14 @@ impl BackendState {
         media_proxy::configure_preview_cache_directory(media_proxy::preview_cache_directory(
             &data_directory,
         ));
-        let providers =
-            ProviderRuntime::new(Arc::clone(&storage), lifecycle.clone(), credentials.clone())?;
+        let providers = ProviderRuntime::new(
+            Arc::clone(&storage), lifecycle.clone(), credentials.clone(), license.clone(),
+        )?;
         let assets = AssetLibrary::new(providers.clone());
         let local_results = LocalResultService::new(
             Arc::clone(&storage),
             lifecycle.clone(),
-            providers.client().clone(),
+            result_transfer::streaming_client()?,
             downloads_directory.clone(),
             providers.clone(),
         );
@@ -197,6 +227,9 @@ impl BackendState {
             app.path().app_local_data_dir()?.join("video-edit-previews"),
             local_base64_assets.clone(),
         )?;
+        let create_motion = create_motion::CreateMotionService::new(
+            data_directory.join("create-motion"), composer.clone(), video_edit_sources.clone(),
+        );
         let tasks = GenerationTaskService::new(
             app.clone(),
             Arc::clone(&storage),
@@ -241,11 +274,19 @@ impl BackendState {
             video_edit_sources.clone(),
             Arc::clone(&storage),
         )?;
+        let depth_resources = app.path().resource_dir()?.join("video-depth");
+        let depth_resources = if depth_resources.join("runner.py").is_file() { depth_resources }
+            else { std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/video-depth") };
+        let video_depth = video_depth::VideoDepthService::new(app.path().app_local_data_dir()?.join("video-depth"), depth_resources,
+            downloads_directory.join("无限画布").join("深度动作捕捉"), composer.clone(), video_edit_sources.clone())?;
+        let video_retake = video_retake::VideoRetakeService::new(app.path().app_local_data_dir()?.join("video-retake"),
+            downloads_directory.join("无限画布").join("片段重拍"), video_edit_sources.clone(), composer.clone(), tasks.clone())?;
         let cover_images = CoverImageService::new(downloads_directory.clone(), composer.clone());
         log_startup_stage!("抽帧/视频预备/封面服务");
         // 下载服务只用内置 yt-dlp 引擎与 FFmpeg 合成能力；浏览器运行时（登录抓取）
         // 已随「网络爆款视频下载」下线。
         let downloader = VideoDownloadService::new(
+            app.clone(),
             downloads_directory,
             app.path().app_local_data_dir()?.join("yt-dlp-engine"),
             composer.clone(),
@@ -253,6 +294,7 @@ impl BackendState {
         log_startup_stage!("下载服务");
 
         Ok(Self {
+            license,
             storage,
             lifecycle,
             credentials,
@@ -266,10 +308,13 @@ impl BackendState {
             tasks,
             downloader,
             composer,
+            create_motion,
             cover_images,
             frame_extractor,
             video_edit_sources,
             video_preparation,
+            video_retake,
+            video_depth,
             video_clip,
             clip_render,
             long_video,

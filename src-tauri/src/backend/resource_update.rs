@@ -127,7 +127,20 @@ pub async fn prepare_runtime_components_for_update(
             ..Default::default()
         };
     });
+    tauri_plugin_log::log::info!("[resource-update] 开始准备运行时组件更新: version={version}");
     let result = prepare(app, version, manifest_url, signature).await;
+    match &result {
+        Ok(()) => {
+            tauri_plugin_log::log::info!(
+                "[resource-update] 运行时组件更新准备完成: version={version}"
+            );
+        }
+        Err(error) => {
+            tauri_plugin_log::log::error!(
+                "[resource-update] 运行时组件更新准备失败: version={version}, error={error}"
+            );
+        }
+    }
     update_status(|status| {
         status.preparing = false;
         status.ready = result.is_ok();
@@ -148,21 +161,14 @@ async fn prepare(
     }
     let manifest_url = trusted_manifest_url(manifest_url)?;
     let signature = decode_release_signature(signature)?;
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|error| format!("创建资源下载客户端失败：{error}"))?;
-    let response = timeout(
+    let client = super::update_origin::updater_http_client("资源")?;
+    let response = super::update_origin::get_with_fallback(
+        &client,
+        &manifest_url,
         NETWORK_IDLE_TIMEOUT,
-        client.get(manifest_url.clone()).send(),
+        "资源清单",
     )
-    .await
-    .map_err(|_| "下载资源清单等待响应超时")?
-    .map_err(|error| format!("下载资源清单失败：{error}"))?;
-    if !response.status().is_success() {
-        return Err(format!("下载资源清单失败：HTTP {}", response.status()));
-    }
+    .await?;
     let mut bytes = Vec::new();
     let mut stream = response.bytes_stream();
     while let Some(chunk) = timeout(NETWORK_IDLE_TIMEOUT, stream.next())
@@ -245,40 +251,9 @@ fn decode_release_signature(encoded: &str) -> Result<Signature, String> {
         .map_err(|_| "资源清单签名格式无效".into())
 }
 
-fn updater_base() -> Result<Url, String> {
-    let config: serde_json::Value = serde_json::from_str(include_str!("../../tauri.conf.json"))
-        .map_err(|_| "读取内置更新地址失败")?;
-    let endpoint = config["plugins"]["updater"]["endpoints"][0]
-        .as_str()
-        .ok_or("内置更新地址缺失")?;
-    let url = Url::parse(endpoint).map_err(|_| "内置更新地址无效")?;
-    let mut base = url.clone();
-    base.set_path("/infinite-canvas/updates/");
-    base.set_query(None);
-    base.set_fragment(None);
-    Ok(base)
-}
-
-fn same_origin(left: &Url, right: &Url) -> bool {
-    left.scheme() == right.scheme()
-        && left.host_str() == right.host_str()
-        && left.port_or_known_default() == right.port_or_known_default()
-}
-
 fn trusted_manifest_url(value: &str) -> Result<Url, String> {
-    let url = Url::parse(value).map_err(|_| "资源清单地址无效")?;
-    let base = updater_base()?;
-    if url.scheme() != "https"
-        || !same_origin(&url, &base)
-        || !url.path().starts_with(base.path())
-        || url.username() != ""
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return Err("资源清单地址不属于可信更新源".into());
-    }
-    Ok(url)
+    super::update_origin::trusted_release_url(value, None)
+        .map_err(|_| "资源清单地址不属于可信更新源".into())
 }
 
 fn valid_sha256(value: &str) -> bool {
@@ -369,17 +344,12 @@ fn validate_manifest(
     if supported.is_empty() {
         return Err("资源清单组件数量不正确".into());
     }
-    let base = Url::parse(&manifest.object_base_url).map_err(|_| "资源对象地址无效")?;
-    if base.scheme() != "https"
-        || !same_origin(&base, manifest_url)
-        || base.path() != "/infinite-canvas/updates/resources/objects/"
-        || base.username() != ""
-        || base.password().is_some()
-        || base.query().is_some()
-        || base.fragment().is_some()
-    {
-        return Err("资源对象地址不属于可信更新源".into());
-    }
+    let _base = super::update_origin::trusted_release_url(
+        &manifest.object_base_url,
+        Some("resource-objects/"),
+    )
+    .map_err(|_| "资源对象地址不属于可信更新源")?;
+    let _ = manifest_url;
     let mut names = HashSet::new();
     let mut total_files = 0usize;
     let mut total_bytes = 0u64;
@@ -824,13 +794,13 @@ async fn download_object(
     let url = base_url
         .join(&file.sha256)
         .map_err(|_| "资源对象地址无效")?;
-    let response = timeout(NETWORK_IDLE_TIMEOUT, client.get(url).send())
-        .await
-        .map_err(|_| "下载资源对象等待响应超时")?
-        .map_err(|error| format!("下载资源对象失败：{error}"))?;
-    if !response.status().is_success() {
-        return Err(format!("下载资源对象失败：HTTP {}", response.status()));
-    }
+    let response = super::update_origin::get_with_fallback(
+        client,
+        &url,
+        NETWORK_IDLE_TIMEOUT,
+        "资源对象",
+    )
+    .await?;
     let mut stream = response.bytes_stream();
     let mut digest = Sha256::new();
     let mut received = 0u64;

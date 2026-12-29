@@ -1,8 +1,12 @@
 import { spawn } from "node:child_process";
 
-// REA's Wakaru adapter uses Linux prlimit. Run the configured WSL toolchain on
-// Windows, preserving each argument instead of constructing a shell command.
+// The Wakaru adapter uses Linux prlimit. Pass converted paths to WSL as arguments.
 const args = process.argv.slice(2);
+const wslRea = [
+  "/bin/sh", "-c",
+  'export PATH="$HOME/.bun/bin:$PATH"; export REA_WAKARU_COMMAND="${REA_WAKARU_COMMAND:-/opt/rea-tools/wakaru/wakaru}"; exec bun --bun "$@"',
+  "rea", "/home/rea/rea-runtime/node_modules/rea-agents/scripts/rea.mjs",
+];
 
 function capture(command, commandArgs) {
   return new Promise((resolve, reject) => {
@@ -24,14 +28,14 @@ try {
   let commandArgs = args;
   if (process.platform === "win32") {
     const distro = process.env.REA_WSL_DISTRO || "Ubuntu-24.04";
-    const rea = process.env.REA_WSL_COMMAND || "/opt/rea-tools/bin/rea";
+    const override = process.env.REA_WSL_COMMAND;
     const converted = await Promise.all(args.map((arg) =>
       /^(?:[a-z]:[\\/]|\\\\)/i.test(arg)
         ? capture("wsl.exe", ["-d", distro, "--exec", "wslpath", "-a", "-u", arg])
         : arg,
     ));
     command = "wsl.exe";
-    commandArgs = ["-d", distro, "--exec", rea, ...converted];
+    commandArgs = ["-d", distro, "--exec", ...(override ? [override] : wslRea), ...converted];
   }
   const child = spawn(command, commandArgs, { stdio: "inherit", windowsHide: true });
   child.on("error", (error) => {

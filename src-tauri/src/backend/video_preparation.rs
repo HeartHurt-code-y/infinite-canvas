@@ -35,6 +35,15 @@ pub enum VideoPreparationOperation {
     ExtractAudio,
     SilentVideo,
     ClipVideo,
+    InterpolateVideo,
+    EraseSubtitleRegion,
+    WhiteModelReference,
+}
+
+impl VideoPreparationOperation {
+    fn strips_audio(self) -> bool {
+        matches!(self, Self::SilentVideo | Self::WhiteModelReference)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +52,7 @@ pub enum VideoPreparationAudioFormat {
     #[default]
     Wav,
     Original,
+    SpeechWav,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +93,25 @@ pub struct StartVideoPreparationCommand {
     pub format: VideoPreparationAudioFormat,
     pub source_identity: Option<String>,
     pub crop: Option<VideoPreparationCrop>,
+    pub resize: Option<VideoPreparationResize>,
+    pub target_fps: Option<u32>,
+    pub erase_region: Option<VideoPreparationCrop>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct VideoPreparationResize {
+    width: u32,
+    height: u32,
+}
+
+impl VideoPreparationResize {
+    fn validate(self) -> BackendResult<()> {
+        if !(2..=6000).contains(&self.width) || !(2..=6000).contains(&self.height)
+            || self.width % 2 != 0 || self.height % 2 != 0 {
+            return Err(invalid("视频输出尺寸须为 2–6000 之间的偶数。"));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -91,6 +120,8 @@ pub struct VideoPreparationCrop {
     y: f64,
     width: f64,
     height: f64,
+    #[serde(default, rename = "pixelAligned")]
+    pixel_aligned: bool,
 }
 
 impl VideoPreparationCrop {
@@ -98,14 +129,26 @@ impl VideoPreparationCrop {
         if ![self.x, self.y, self.width, self.height].iter().all(|value| value.is_finite()) ||
             self.x < 0.0 || self.y < 0.0 || self.width <= 0.0 || self.height <= 0.0 ||
             self.x + self.width > 1.000001 || self.y + self.height > 1.000001 ||
-            self.width * f64::from(probe.width.min(probe.height)) < 2.0 ||
-            self.height * f64::from(probe.width.min(probe.height)) < 2.0 {
+            (!self.pixel_aligned && (self.width * f64::from(probe.width.min(probe.height)) < 2.0 ||
+                self.height * f64::from(probe.width.min(probe.height)) < 2.0)) {
             return Err(invalid("画面裁切范围无效，请重新选择画面区域。"));
         }
         Ok(())
     }
 
     fn filter(self) -> String {
+        if self.pixel_aligned {
+            // FFmpeg applies display rotation first. Expand non-square pixels as the
+            // preview does before mapping the selection to integer pixels.
+            let square_pixels = r"scale=if(gt(sar\,1)\,round(iw*sar)\,iw):if(between(sar\,0.000001\,1)\,round(ih/sar)\,ih),setsar=1";
+            let x = format!("min(iw-1\\,round(iw*{}))", self.x);
+            let y = format!("min(ih-1\\,round(ih*{}))", self.y);
+            let width = format!("min(iw-({x})\\,max(16\\,round(iw*{})))", self.width);
+            let height = format!("min(ih-({y})\\,max(16\\,round(ih*{})))", self.height);
+            return format!(
+                "{square_pixels},crop={width}:{height}:{x}:{y}:exact=1,scale=max(16\\,trunc(iw/2)*2):max(16\\,trunc(ih/2)*2),setsar=1"
+            );
+        }
         format!("crop=trunc(iw*{:.9}/2)*2:trunc(ih*{:.9}/2)*2:iw*{:.9}:ih*{:.9}",
             self.width, self.height, self.x, self.y)
     }
@@ -158,6 +201,12 @@ pub struct VideoPreparationJobRecord {
     pub format: VideoPreparationAudioFormat,
     #[serde(default)]
     pub crop: Option<VideoPreparationCrop>,
+    #[serde(default)]
+    pub resize: Option<VideoPreparationResize>,
+    #[serde(default)]
+    pub target_fps: Option<u32>,
+    #[serde(default)]
+    pub erase_pixels: Option<[u32; 4]>,
     pub status: VideoPreparationStatus,
     pub progress: Option<f64>,
     pub output: Option<VideoPreparationOutput>,
@@ -270,11 +319,46 @@ impl VideoPreparationService {
         }
         let end = command.end_seconds.unwrap_or(probe.duration_seconds);
         validate_window(command.start_seconds, end, probe.duration_seconds)?;
+        match (command.operation, command.target_fps) {
+            (VideoPreparationOperation::InterpolateVideo, Some(fps))
+                if matches!(fps, 30 | 48 | 60 | 90 | 120) && f64::from(fps) > probe.fps => {}
+            (VideoPreparationOperation::InterpolateVideo, _) => {
+                return Err(invalid("请选择高于源视频的目标帧率。"));
+            }
+            (_, Some(_)) => return Err(invalid("目标帧率只能用于视频补帧。")),
+            (_, None) => {}
+        }
+        let erase_pixels = match (command.operation, command.erase_region) {
+            (VideoPreparationOperation::EraseSubtitleRegion, Some(region)) => {
+                region.validate(&probe)?;
+                let horizontal = f64::from(probe.width);
+                let vertical = f64::from(probe.height);
+                let x = ((region.x * horizontal).floor() as u32).max(2);
+                let y = ((region.y * vertical).floor() as u32).max(2);
+                let right = (((region.x + region.width) * horizontal).ceil() as u32).min(probe.width.saturating_sub(2));
+                let bottom = (((region.y + region.height) * vertical).ceil() as u32).min(probe.height.saturating_sub(2));
+                let width = right.saturating_sub(x);
+                let height = bottom.saturating_sub(y);
+                if width < 4 || height < 4 {
+                    return Err(invalid("请框选留有边缘空间的字幕区域。"));
+                }
+                Some([x, y, width, height])
+            }
+            (VideoPreparationOperation::EraseSubtitleRegion, None) => return Err(invalid("请先框选字幕区域。")),
+            (_, Some(_)) => return Err(invalid("字幕区域只能用于框选擦除。")),
+            (_, None) => None,
+        };
         if let Some(crop) = command.crop {
             if command.operation != VideoPreparationOperation::ClipVideo {
                 return Err(invalid("画面裁切只能用于视频片段。"));
             }
             crop.validate(&probe)?;
+        }
+        if let Some(resize) = command.resize {
+            if command.operation != VideoPreparationOperation::ClipVideo {
+                return Err(invalid("视频尺寸适配只能用于视频片段。"));
+            }
+            resize.validate()?;
         }
         let audio = selected_audio(&probe, command.operation, command.audio_stream_index)?;
         if command.operation == VideoPreparationOperation::ExtractAudio
@@ -294,6 +378,9 @@ impl VideoPreparationService {
             audio_stream_index: audio.as_ref().map(|stream| stream.index),
             format: command.format,
             crop: command.crop,
+            resize: command.resize,
+            target_fps: command.target_fps,
+            erase_pixels,
             status: VideoPreparationStatus::Preparing,
             progress: Some(0.0),
             output: None,
@@ -443,6 +530,10 @@ impl VideoPreparationService {
                         record.error = None;
                     }
                     Err(error) => {
+                        tauri_plugin_log::log::warn!(
+                            "[video-preparation] 任务执行失败: jobId={}, error={error}",
+                            record.job_id
+                        );
                         record.status = VideoPreparationStatus::Failed;
                         record.error = Some(error.to_string());
                     }
@@ -451,7 +542,7 @@ impl VideoPreparationService {
                 match self.inner.storage.save_active_video_preparation(&record) {
                     Ok(true) => unregistered = None,
                     Ok(false) => (),
-                    Err(error) => eprintln!(
+                    Err(error) => tauri_plugin_log::log::error!(
                         "[video-preparation] 无法保存任务 {}: {error}",
                         record.job_id
                     ),
@@ -693,7 +784,7 @@ fn selected_audio(
     operation: VideoPreparationOperation,
     index: Option<u32>,
 ) -> BackendResult<Option<VideoPreparationAudioStream>> {
-    if operation == VideoPreparationOperation::SilentVideo {
+    if operation.strips_audio() {
         return Ok(None);
     }
     let audio = if let Some(index) = index {
@@ -735,7 +826,7 @@ fn output_format(
     if record.operation != VideoPreparationOperation::ExtractAudio {
         return Ok(("mp4", "video/mp4"));
     }
-    if record.format == VideoPreparationAudioFormat::Wav {
+    if record.format != VideoPreparationAudioFormat::Original {
         Ok(("wav", "audio/wav"))
     } else {
         original_audio_format(audio.ok_or_else(|| invalid("视频没有音轨。"))?)
@@ -765,20 +856,39 @@ fn processing_arguments(
                 format!("0:{}", record.audio_stream_index.expect("validated audio")),
                 "-vn".into(),
                 "-c:a".into(),
-                if record.format == VideoPreparationAudioFormat::Wav {
+                if record.format != VideoPreparationAudioFormat::Original {
                     "pcm_s16le"
                 } else {
                     "copy"
                 }
                 .into(),
             ]);
-            if record.format == VideoPreparationAudioFormat::Wav {
+            if record.format != VideoPreparationAudioFormat::Original {
                 // Preserve a delayed audio stream on the source timeline. Resetting each
                 // stream's first PTS independently would remove intentional A/V offsets.
                 args.extend(["-af".into(), "aresample=async=1:first_pts=0,apad".into()]);
             }
+            if record.format == VideoPreparationAudioFormat::SpeechWav {
+                args.extend(["-ar".into(), "16000".into(), "-ac".into(), "1".into()]);
+            }
         }
-        VideoPreparationOperation::SilentVideo | VideoPreparationOperation::ClipVideo => {
+        VideoPreparationOperation::SilentVideo | VideoPreparationOperation::ClipVideo
+        | VideoPreparationOperation::InterpolateVideo | VideoPreparationOperation::EraseSubtitleRegion
+        | VideoPreparationOperation::WhiteModelReference => {
+            let mut filter = record.crop.map_or_else(|| "pad=ceil(iw/2)*2:ceil(ih/2)*2".into(), VideoPreparationCrop::filter);
+            if let Some(resize) = record.resize {
+                filter.push_str(&format!(",scale={}:{}:flags=lanczos,setsar=1", resize.width, resize.height));
+            }
+            if let Some(fps) = record.target_fps {
+                let padding = 0.5_f64.min(record.end_seconds - record.start_seconds);
+                filter.push_str(&format!(",tpad=stop_mode=clone:stop_duration={padding},minterpolate=fps={fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1"));
+            }
+            if let Some([x, y, width, height]) = record.erase_pixels {
+                filter.push_str(&format!(",delogo=x={x}:y={y}:w={width}:h={height}"));
+            }
+            if record.operation == VideoPreparationOperation::WhiteModelReference {
+                filter.push_str(",hue=s=0,eq=gamma=1.28:brightness=0.075");
+            }
             args.extend([
                 "-map".into(),
                 "0:V:0".into(),
@@ -789,13 +899,13 @@ fn processing_arguments(
                 "-crf".into(),
                 "18".into(),
                 "-vf".into(),
-                record.crop.map_or_else(|| "pad=ceil(iw/2)*2:ceil(ih/2)*2".into(), VideoPreparationCrop::filter),
+                filter,
                 "-pix_fmt".into(),
                 "yuv420p".into(),
             ]);
             if let Some(audio_stream_index) = record
                 .audio_stream_index
-                .filter(|_| record.operation != VideoPreparationOperation::SilentVideo)
+                .filter(|_| !record.operation.strips_audio())
             {
                 args.extend([
                     "-map".into(),
@@ -815,7 +925,12 @@ fn processing_arguments(
         "-map_metadata".into(),
         "-1".into(),
         "-avoid_negative_ts".into(),
-        "make_zero".into(),
+        if record.crop.is_some_and(|crop| crop.pixel_aligned) {
+            "disabled"
+        } else {
+            "make_zero"
+        }
+        .into(),
         "-progress".into(),
         "pipe:1".into(),
         "-nostats".into(),
@@ -834,16 +949,22 @@ fn validate_output(
         }
     } else {
         require_video(probe)?;
-        if record.operation == VideoPreparationOperation::SilentVideo
+        if record.resize.is_some_and(|size| probe.width != size.width || probe.height != size.height) {
+            return Err(invalid("视频尺寸适配结果与预期不一致。"));
+        }
+        if record.operation.strips_audio()
             && !probe.audio_streams.is_empty()
         {
             return Err(invalid("无声视频仍包含音轨，输出校验失败。"));
         }
-        if record.operation == VideoPreparationOperation::ClipVideo
+        if !record.operation.strips_audio()
             && record.audio_stream_index.is_some()
             && probe.audio_streams.is_empty()
         {
             return Err(invalid("裁切输出丢失选中的音轨。"));
+        }
+        if record.target_fps.is_some_and(|fps| (probe.fps - f64::from(fps)).abs() > 0.01) {
+            return Err(invalid("补帧输出的帧率与所选帧率不一致。"));
         }
     }
     let expected = record.end_seconds - record.start_seconds;

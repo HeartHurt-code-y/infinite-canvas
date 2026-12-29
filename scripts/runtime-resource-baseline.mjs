@@ -18,7 +18,7 @@ import { readAppVersion } from "./write-latest-json.mjs";
 import { verifyUpdaterSignature } from "./verify-updater-signature.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-export const STABLE_RESOURCE_DIRS = ["src-tauri/resources/ffmpeg", "src-tauri/resources/fonts/liblib-extended"];
+export const STABLE_RESOURCE_DIRS = ["src-tauri/resources/ffmpeg"];
 const SIGNED_FILE_UPDATE_DIRS = new Set(["src-tauri/resources/ffmpeg"]);
 
 async function fileSha256(filePath) {
@@ -179,7 +179,7 @@ if (invokedDirectly) {
       process.argv.length !== 6
     ) {
       throw new Error(
-        "用法：node scripts/runtime-resource-baseline.mjs --out <基线文件> --full-nsis <已签名完整 NSIS 包>",
+        "用法：bun scripts/runtime-resource-baseline.mjs --out <基线文件> --full-nsis <已签名完整 NSIS 包>",
       );
     }
     if (!existsSync(`${process.argv[5]}.sig`)) throw new Error("完整 NSIS 包缺少 .sig 签名");

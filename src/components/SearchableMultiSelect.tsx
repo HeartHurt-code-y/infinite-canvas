@@ -241,6 +241,7 @@ export function SearchableMultiSelect({
             className="searchable-multi-select__options"
             role="listbox"
             id={listId}
+            aria-multiselectable="true"
             /* listbox 需要可访问名：读屏只会念「列表框」，不知它是「拉取令牌分组」。 */
             aria-label={ariaLabel ?? searchPlaceholder}
           >
@@ -266,7 +267,7 @@ export function SearchableMultiSelect({
                     onMouseEnter={() => setActiveIndex(index)}
                     onClick={() => toggleOption(option.value)}
                   >
-                    <span className="searchable-multi-select__checkbox">{selected ? "✓" : ""}</span>
+                    <span className="searchable-multi-select__checkbox" aria-hidden="true">{selected ? "✓" : ""}</span>
                     <span>{option.label}</span>
                   </li>
                 );

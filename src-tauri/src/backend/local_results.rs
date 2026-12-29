@@ -1,5 +1,6 @@
 use std::{
     collections::{HashMap, VecDeque},
+    io::Cursor,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -16,9 +17,11 @@ use uuid::Uuid;
 use super::{
     error::{BackendError, BackendResult},
     gateway_profile::GatewayProfile,
-    provider::{ImageSource, ProviderRuntime, ResultDownloadAuth, redact_url_string},
+    provider::{GenerationSubmission, ImageSource, ProviderRuntime, ResultDownloadAuth, parse_task_image_observation, parse_task_image_submission, redact_url_string},
+    provider_adapter::{MOYU_ADAPTER_ID, is_dreamina_video_gateway},
+    provider_http::ProviderHttp,
     result_transfer::{
-        self, TransferPolicy, TransferProgress, download_result, is_retryable_transfer,
+        TransferPolicy, TransferProgress, download_result, is_retryable_transfer,
         production_policy,
     },
     staging::fake_ip_aware_streaming_download_client,
@@ -56,6 +59,17 @@ fn source_archive(source: &ImageSource) -> Value {
             archive
         }
     }
+}
+
+fn image_size_adjustment(logical_request: &Value, bytes: &[u8]) -> Option<Value> {
+    let requested = super::model_schema::explicit_gpt_image_size(logical_request)?;
+    let (width, height) = requested.split_once('x')?;
+    let expected = (width.parse::<u32>().ok()?, height.parse::<u32>().ok()?);
+    let actual = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()?;
+    (expected != actual).then(|| json!({
+        "requested": requested,
+        "actual": format!("{}x{}", actual.0, actual.1),
+    }))
 }
 
 /// 从供应商的原始响应正文里取出指定结果索引的 `b64_json`。
@@ -142,7 +156,7 @@ impl PerUseDownloadLimiter {
 pub struct LocalResultService {
     storage: Arc<Storage>,
     lifecycle: GenerationTaskLifecycle,
-    client: reqwest::Client,
+    client: ProviderHttp,
     downloads_directory: PathBuf,
     /// 普通结果直链下载复用生成请求的身份；按次系列使用无 Key 的签名直链。
     /// 这里持有供应商运行时，以便按冻结任务身份续签过期直链。
@@ -151,10 +165,10 @@ pub struct LocalResultService {
 }
 
 impl LocalResultService {
-    pub fn new(
+    pub(super) fn new(
         storage: Arc<Storage>,
         lifecycle: GenerationTaskLifecycle,
-        client: reqwest::Client,
+        client: ProviderHttp,
         downloads_directory: PathBuf,
         providers: ProviderRuntime,
     ) -> Self {
@@ -176,9 +190,21 @@ impl LocalResultService {
     /// 这是尽力而为的增强：任务记录缺失、供应商连接已删除或凭据已撤销时返回空上下文，
     /// 下载退回原来的裸 GET，不因为拿不到身份而让保存失败。
     fn download_auth(&self, task_id: &str) -> ResultDownloadAuth {
-        self.storage
-            .get_task_execution(task_id)
-            .ok()
+        let Ok(task) = self.storage.get_task_execution(task_id) else {
+            return ResultDownloadAuth::default();
+        };
+        if task.operation == super::types::GenerationOperation::SpeechGeneration {
+            return if task.adapter_id_snapshot == super::provider_adapter::ATLASCLOUD_ADAPTER_ID {
+                ResultDownloadAuth::public_audio()
+            } else {
+                // Mureka returns a CDN URL. The gateway credential stays on the API host.
+                ResultDownloadAuth::default()
+            };
+        }
+        Some(task)
+            // Topaz returns a signed storage URL. Its API key is only for the API host.
+            .filter(|task| !(task.adapter_id_snapshot == super::provider_adapter::TOPAZ_ADAPTER_ID
+                && task.remote_model_id_snapshot.as_deref() == Some(super::canvas_image::TOPAZ_IMAGE_MODEL)))
             .and_then(|task| self.providers.resolve_frozen(&task).ok())
             .map(|context| ResultDownloadAuth::from_context(&context))
             .unwrap_or_default()
@@ -215,23 +241,24 @@ impl LocalResultService {
         let task = self.storage.get_task_execution(&record.task_id)?;
         let fresh_url = self.providers.refresh_sp25_video_url(&task).await?;
         record.source["url"] = Value::String(fresh_url.clone());
-        self.persist_result(record)?;
+        self.persist_result(record).await?;
         Ok(fresh_url)
     }
 
-    fn persist_result(&self, result: &GenerationResultRecord) -> BackendResult<()> {
-        self.lifecycle.commit(
+    async fn persist_result(&self, result: &GenerationResultRecord) -> BackendResult<()> {
+        self.lifecycle.commit_waiting_for_database(
             &result.task_id,
             GenerationLifecycleFact::ResultChanged {
                 result: result.clone(),
             },
-        )?;
+        ).await?;
         Ok(())
     }
 
     pub fn pending_image_results(
         &self,
         task_id: &str,
+        call_id: &str,
         sources: &[ImageSource],
     ) -> Vec<GenerationResultRecord> {
         sources
@@ -243,7 +270,11 @@ impl LocalResultService {
                 result_index: (offset + 1) as u32,
                 media_type: MediaType::Image,
                 remote_task_id: None,
-                source: source_archive(source),
+                source: {
+                    let mut archive = source_archive(source);
+                    archive["providerCallId"] = json!(call_id);
+                    archive
+                },
                 save_status: SaveStatus::Pending,
                 final_path: None,
                 relative_path: None,
@@ -261,6 +292,7 @@ impl LocalResultService {
     pub fn pending_audio_result(
         &self,
         task_id: &str,
+        call_id: Option<&str>,
         mime_type: &str,
         byte_size: u64,
     ) -> GenerationResultRecord {
@@ -272,6 +304,7 @@ impl LocalResultService {
             remote_task_id: None,
             source: json!({
                 "kind": "binary",
+                "providerCallId": call_id,
                 "mimeType": mime_type,
                 "byteSize": byte_size,
             }),
@@ -284,6 +317,16 @@ impl LocalResultService {
             saved_at: None,
             error: None,
         }
+    }
+
+    pub fn pending_remote_audio_result(
+        &self, task_id: &str, remote_task_id: &str, url: &str,
+    ) -> GenerationResultRecord {
+        let mut result = self.pending_audio_result(task_id, None, "audio/mpeg", 0);
+        result.remote_task_id = Some(remote_task_id.to_owned());
+        result.byte_size = None;
+        result.source = json!({ "kind": "url", "url": url });
+        result
     }
 
     pub fn pending_video_result(
@@ -351,7 +394,6 @@ impl LocalResultService {
         let mut pending = Vec::with_capacity(sources.len());
         for (offset, source) in sources.into_iter().enumerate() {
             let result_index = (offset + 1) as u32;
-            let source_archive = source_archive(&source);
             info!(
                 "[save] 处理图片结果 {}/{}: taskId={}, resultIndex={}, 来源={}",
                 offset + 1,
@@ -363,25 +405,9 @@ impl LocalResultService {
                     ImageSource::Base64 { .. } => "base64".to_string(),
                 }
             );
-            let mut record = GenerationResultRecord {
-                display_name: None,
-                task_id: task_id.to_string(),
-                result_index,
-                media_type: MediaType::Image,
-                remote_task_id: None,
-                source: source_archive,
-                save_status: SaveStatus::Pending,
-                final_path: None,
-                relative_path: None,
-                byte_size: None,
-                mime_type: None,
-                sha256: None,
-                saved_at: None,
-                error: None,
-            };
-            self.persist_result(&record)?;
+            let mut record = self.storage.get_result(task_id, result_index)?;
             record.save_status = SaveStatus::Writing;
-            self.persist_result(&record)?;
+            self.persist_result(&record).await?;
             on_ready(&record, preview_source(&source, MediaType::Image));
             pending.push((source, record));
         }
@@ -423,7 +449,7 @@ impl LocalResultService {
 
             match result {
                 Ok(prepared) => match self
-                    .commit_prepared(task_id, result_index, None, MediaType::Image, prepared)
+                    .commit_prepared(task_id, result_index, None, MediaType::Image, prepared, false)
                     .await
                 {
                     Ok(saved) => record = saved,
@@ -444,7 +470,7 @@ impl LocalResultService {
                                 .map(|error| error.to_string())
                                 .unwrap_or_default()
                         );
-                        self.persist_result(&record)?;
+                        self.persist_result(&record).await?;
                     }
                 },
                 Err(error) => {
@@ -460,7 +486,7 @@ impl LocalResultService {
                             .map(|error| error.to_string())
                             .unwrap_or_default()
                     );
-                    self.persist_result(&record)?;
+                    self.persist_result(&record).await?;
                 }
             }
             records.push(record);
@@ -486,17 +512,22 @@ impl LocalResultService {
         );
         let mut record = self.storage.get_result(task_id, 1)?;
         record.save_status = SaveStatus::Writing;
-        self.persist_result(&record)?;
+        self.persist_result(&record).await?;
         // 音频已经是本地字节，没有可即时预览的 URL：预览由最终落盘路径承担。
         on_ready(&record, None);
 
         let result = self.prepare_bytes(bytes, MediaType::Audio);
         match result {
             Ok(prepared) => match self
-                .commit_prepared(task_id, 1, None, MediaType::Audio, prepared)
+                .commit_prepared(task_id, 1, None, MediaType::Audio, prepared, false)
                 .await
             {
-                Ok(saved) => Ok(saved),
+                Ok(saved) => {
+                    if let Some(call_id) = saved.source["providerCallId"].as_str() {
+                        self.lifecycle.discard_audio_receipt(call_id);
+                    }
+                    Ok(saved)
+                }
                 Err(error) => {
                     record.save_status = match error {
                         BackendError::Conflict(_) => SaveStatus::Conflict,
@@ -513,7 +544,7 @@ impl LocalResultService {
                             .map(|error| error.to_string())
                             .unwrap_or_default()
                     );
-                    self.persist_result(&record)?;
+                    self.persist_result(&record).await?;
                     Ok(record)
                 }
             },
@@ -529,7 +560,7 @@ impl LocalResultService {
                         .map(|error| error.to_string())
                         .unwrap_or_default()
                 );
-                self.persist_result(&record)?;
+                self.persist_result(&record).await?;
                 Ok(record)
             }
         }
@@ -565,17 +596,19 @@ impl LocalResultService {
             saved_at: None,
             error: None,
         };
-        self.persist_result(&record)?;
+        self.persist_result(&record).await?;
         record.save_status = SaveStatus::Writing;
-        self.persist_result(&record)?;
+        self.persist_result(&record).await?;
         on_ready(&record, Some(video_url.to_string()));
 
-        let result = match self.is_sp25_video_result(task_id) {
-            Ok(true) => {
+        let task = self.storage.get_task_execution(task_id)?;
+        let result = if is_dreamina_video_gateway(&task.adapter_id_snapshot, task.remote_model_id_snapshot.as_deref()) {
+            self.prepare_gateway_video(&record, &task, Some(video_url), on_progress).await
+        } else {
+            let downloaded = if GatewayProfile::from_task(&task).is_some_and(GatewayProfile::uses_signed_result_url) {
                 self.download_sp25_video_with_refresh(&mut record, video_url, false, on_progress)
                     .await
-            }
-            Ok(false) => {
+            } else {
                 self.download_video_with_retry(
                     task_id,
                     video_url,
@@ -584,13 +617,12 @@ impl LocalResultService {
                     on_progress,
                 )
                 .await
-            }
-            Err(error) => Err(error),
-        }
-        .and_then(|bytes| self.prepare_bytes(bytes, MediaType::Video));
+            };
+            downloaded.and_then(|bytes| self.prepare_bytes(bytes, MediaType::Video))
+        };
         match result {
             Ok(prepared) => match self
-                .commit_prepared(task_id, 1, Some(remote_task_id), MediaType::Video, prepared)
+                .commit_prepared(task_id, 1, Some(remote_task_id), MediaType::Video, prepared, false)
                 .await
             {
                 Ok(saved) => Ok(saved),
@@ -611,7 +643,7 @@ impl LocalResultService {
                             .map(|error| error.to_string())
                             .unwrap_or_default()
                     );
-                    self.persist_result(&record)?;
+                    self.persist_result(&record).await?;
                     Ok(record)
                 }
             },
@@ -628,7 +660,7 @@ impl LocalResultService {
                         .map(|error| error.to_string())
                         .unwrap_or_default()
                 );
-                self.persist_result(&record)?;
+                self.persist_result(&record).await?;
                 Ok(record)
             }
         }
@@ -666,15 +698,15 @@ impl LocalResultService {
             saved_at: None,
             error: None,
         };
-        self.persist_result(&record)?;
+        self.persist_result(&record).await?;
         record.save_status = SaveStatus::Writing;
-        self.persist_result(&record)?;
+        self.persist_result(&record).await?;
         on_ready(&record, None);
 
         let result = self.prepare_bytes(bytes, MediaType::Video);
         match result {
             Ok(prepared) => match self
-                .commit_prepared(task_id, 1, Some(remote_task_id), MediaType::Video, prepared)
+                .commit_prepared(task_id, 1, Some(remote_task_id), MediaType::Video, prepared, false)
                 .await
             {
                 Ok(saved) => Ok(saved),
@@ -695,7 +727,7 @@ impl LocalResultService {
                             .map(|error| error.to_string())
                             .unwrap_or_default()
                     );
-                    self.persist_result(&record)?;
+                    self.persist_result(&record).await?;
                     Ok(record)
                 }
             },
@@ -712,7 +744,7 @@ impl LocalResultService {
                         .map(|error| error.to_string())
                         .unwrap_or_default()
                 );
-                self.persist_result(&record)?;
+                self.persist_result(&record).await?;
                 Ok(record)
             }
         }
@@ -759,9 +791,9 @@ impl LocalResultService {
             ));
         }
         let mut record = self.pending_text_result(task_id, remote_task_id, text);
-        self.persist_result(&record)?;
+        self.persist_result(&record).await?;
         record.save_status = SaveStatus::Writing;
-        self.persist_result(&record)?;
+        self.persist_result(&record).await?;
         // 文本无需下载/校验，没有可即时预览的媒体地址，直接交回生命周期。
         on_ready(&record, None);
 
@@ -863,7 +895,7 @@ impl LocalResultService {
                 }
             }
         };
-        self.persist_result(&saved)?;
+        self.persist_result(&saved).await?;
         Ok(saved)
     }
 
@@ -883,9 +915,26 @@ impl LocalResultService {
                 .and_then(|value| value.as_str())
                 .unwrap_or("<未知>")
         );
+        let preserve_existing = record.media_type == MediaType::Video && record.final_path.is_some();
+        self.lifecycle.commit_waiting_for_database(&record.task_id, GenerationLifecycleFact::ResultRecoveryStarted {
+            result: record.clone(),
+        }).await?;
         record.save_status = SaveStatus::Writing;
         record.error = None;
-        self.persist_result(&record)?;
+
+        if record.media_type == MediaType::Audio && record.source["kind"] == "binary"
+            && let Some(call_id) = record.source["providerCallId"].as_str()
+        {
+            let lifecycle = self.lifecycle.clone();
+            let task_id = record.task_id.clone();
+            let call_id = call_id.to_owned();
+            let audio = tauri::async_runtime::spawn_blocking(move || lifecycle.load_audio_receipt(&task_id, &call_id))
+                .await.map_err(|error| std::io::Error::other(error.to_string()))?;
+            return match audio {
+                Ok(audio) => self.save_audio(&record.task_id, audio.bytes, &audio.mime_type, &audio.extension, |_, _| {}).await,
+                Err(error) => self.finish_resumed_result_failure(record, error).await,
+            };
+        }
 
         // Context-IR 文本结果：扩写文本内联在 source.text，无需下载，直接重新落盘。
         if record.media_type == MediaType::Text {
@@ -911,7 +960,29 @@ impl LocalResultService {
                 });
         }
 
-        let source = match record.source.get("kind").and_then(|value| value.as_str()) {
+        let source_kind = record.source.get("kind").and_then(Value::as_str);
+        if record.media_type == MediaType::Video
+            && matches!(source_kind, Some("url" | "content"))
+            && let Ok(task) = self.storage.get_task_execution(&record.task_id)
+            && (is_dreamina_video_gateway(&task.adapter_id_snapshot, task.remote_model_id_snapshot.as_deref())
+                || (task.adapter_id_snapshot == MOYU_ADAPTER_ID && task.logical_request["importedRemoteVideo"] == true))
+        {
+            let former_url = record.source["url"].as_str();
+            let prepared = self.prepare_gateway_video(&record, &task, former_url, on_progress).await;
+            let saved = match prepared {
+                Ok(prepared) => self.commit_prepared(
+                    &record.task_id, record.result_index, record.remote_task_id.as_deref(), MediaType::Video,
+                    prepared, preserve_existing,
+                ).await,
+                Err(error) => Err(error),
+            };
+            return match saved {
+                Ok(saved) => Ok(saved),
+                Err(error) => self.finish_resumed_result_failure(record, error).await,
+            };
+        }
+
+        let source = match source_kind {
             Some("url") => record
                 .source
                 .get("url")
@@ -986,7 +1057,7 @@ impl LocalResultService {
                 .and_then(|bytes| self.prepare_bytes(bytes, MediaType::Image)),
             Err(error) => Err(error),
         };
-        match outcome {
+        let saved = match outcome {
             Ok(prepared) => self
                 .commit_prepared(
                     &record.task_id,
@@ -994,11 +1065,61 @@ impl LocalResultService {
                     record.remote_task_id.as_deref(),
                     media_type,
                     prepared,
+                    preserve_existing,
                 )
-                .await
-                .or_else(|error| self.finish_resumed_result_failure(record, error)),
-            Err(error) => self.finish_resumed_result_failure(record, error),
+                .await,
+            Err(error) => Err(error),
+        };
+        match saved {
+            Ok(saved) => Ok(saved),
+            Err(error) => self.finish_resumed_result_failure(record, error).await,
         }
+    }
+
+    async fn prepare_gateway_video(
+        &self,
+        record: &GenerationResultRecord,
+        task: &super::storage::TaskExecutionRecord,
+        original_url: Option<&str>,
+        on_progress: impl FnMut(TransferProgress) + Send + 'static,
+    ) -> BackendResult<PreparedMedia> {
+        let progress = Arc::new(Mutex::new(on_progress));
+        let auth = self.download_auth(&record.task_id);
+        let public = ResultDownloadAuth::default();
+        let provider_origin = url::Url::parse(&task.base_url_snapshot).ok().map(|url| url.origin());
+        let part = self.download_part_path(&record.task_id, record.result_index);
+        let policy = TransferPolicy { max_parts: 1, ..production_policy() };
+        let download = |url: url::Url| {
+            let progress = Arc::clone(&progress);
+            let part = &part;
+            let auth = if provider_origin.as_ref() == Some(&url.origin()) { &auth } else { &public };
+            async move {
+                let bytes = self.download_with_retry_policy(
+                    url.as_str(), auth, part, policy,
+                    None, move |update| (progress.lock().unwrap_or_else(|err| err.into_inner()))(update),
+                ).await?;
+                self.prepare_bytes(bytes, MediaType::Video)
+            }
+        };
+        let original = original_url.and_then(|url| url::Url::parse(url).ok());
+        let mut failure = None;
+        if let Some(url) = &original {
+            match download(url.clone()).await {
+                Ok(media) => return Ok(media),
+                Err(error) => failure = Some(error),
+            }
+        }
+        for url in self.providers.gateway_result_download_urls(task).await? {
+            if Some(&url) != original.as_ref() {
+                match download(url).await {
+                    Ok(media) => return Ok(media),
+                    Err(error) => failure = Some(error),
+                }
+            }
+        }
+        Err(failure.unwrap_or_else(|| BackendError::protocol(
+            "原视频任务没有可下载的产物", json!({ "taskId": record.task_id }),
+        )))
     }
 
     /// 从已持久化的供应商原始响应里取出指定结果索引的 `b64_json`。
@@ -1007,17 +1128,29 @@ impl LocalResultService {
     /// 原始响应回读），以及 URL 直链下载失败后的兜底（供应商同时返回链接与 Base64 时
     /// 仍有第二条路可取）。
     fn recover_base64_source(&self, task_id: &str, result_index: u32) -> BackendResult<String> {
-        let raw = self.storage.last_successful_submit_response(task_id)?;
-        base64_from_provider_response(&raw, result_index).ok_or_else(|| {
-            BackendError::protocol(
-                "persisted provider response has no Base64 value for the result",
-                json!({
-                    "taskId": task_id,
-                    "resultIndex": result_index,
-                    "rawResponse": raw
-                }),
-            )
-        })
+        let result = self.storage.get_result(task_id, result_index)?;
+        let (phase, response) = self.storage.image_result_response(task_id, result.source["providerCallId"].as_str())?;
+        if let Some(data) = base64_from_provider_response(&response.body, result_index) {
+            return Ok(data);
+        }
+        let task = self.storage.get_task_execution(task_id)?;
+        let sources = if phase == "observe" {
+            parse_task_image_observation(&task, &response).map(|observation| observation.images)
+        } else {
+            parse_task_image_submission(&task, &response).map(|submission| match submission {
+                GenerationSubmission::Images(sources) => sources,
+                _ => Vec::new(),
+            })
+        };
+        if let Ok(sources) = sources
+            && let Some(ImageSource::Base64 { data, .. }) = sources.into_iter().nth(result_index.saturating_sub(1) as usize)
+        {
+            return Ok(data);
+        }
+        Err(BackendError::protocol(
+            "persisted provider response has no Base64 value for the result",
+            json!({ "taskId": task_id, "resultIndex": result_index, "callId": response.call_id }),
+        ))
     }
 
     /// URL 直链下载失败后的兜底：改用同一份供应商响应里的内联 Base64。
@@ -1052,7 +1185,7 @@ impl LocalResultService {
         }
     }
 
-    fn finish_resumed_result_failure(
+    async fn finish_resumed_result_failure(
         &self,
         mut record: GenerationResultRecord,
         error: BackendError,
@@ -1069,7 +1202,7 @@ impl LocalResultService {
             record.save_status.as_str(),
             error.payload().message
         );
-        self.persist_result(&record)?;
+        self.persist_result(&record).await?;
         Ok(record)
     }
 
@@ -1204,11 +1337,8 @@ impl LocalResultService {
                 tokio::time::sleep(std::time::Duration::from_millis(nominal + jitter)).await;
             }
             let progress = Arc::clone(&on_progress);
-            let client = fake_ip_aware_streaming_download_client(
-                url,
-                result_transfer::streaming_client().unwrap_or_else(|_| self.client.clone()),
-            )
-            .await;
+            let mut client = self.client.clone();
+            client.direct = fake_ip_aware_streaming_download_client(url, client.direct).await;
             if let Some(source) = per_use_source {
                 self.sp25_download_limiter.acquire(source).await;
             }
@@ -1320,14 +1450,25 @@ impl LocalResultService {
         remote_task_id: Option<&str>,
         media_type: MediaType,
         prepared: PreparedMedia,
+        preserve_existing: bool,
     ) -> BackendResult<GenerationResultRecord> {
         let task = self.storage.get_task_execution(task_id)?;
         let (relative_directory, stem) =
             result_location(task_id, result_index, remote_task_id, &task.logical_request);
         let directory = self.downloads_directory.join(&relative_directory);
         tokio::fs::create_dir_all(&directory).await?;
-        let file_name = format!("{stem}.{}", prepared.extension);
-        let final_path = directory.join(&file_name);
+        let mut file_name = format!("{stem}.{}", prepared.extension);
+        let mut final_path = directory.join(&file_name);
+        if preserve_existing && tokio::fs::try_exists(&final_path).await?
+            && !tokio::fs::read(&final_path).await.is_ok_and(|bytes| sha256_bytes(&bytes) == prepared.sha256)
+        {
+            // Keep the old file when a verified result is recovered with different bytes.
+            file_name = format!(
+                "recovered-{}-r{result_index}-{}.{}",
+                safe_file_stem(task_id), &prepared.sha256[..16], prepared.extension,
+            );
+            final_path = directory.join(&file_name);
+        }
         let relative_path = relative_directory.join(&file_name);
         info!(
             "[save] 准备写入结果文件: taskId={}, resultIndex={}, 目标路径={}, 大小 {} 字节",
@@ -1396,13 +1537,20 @@ impl LocalResultService {
             }
         }
 
+        let mut source = self.storage.get_result(task_id, result_index)?.source;
+        if media_type == MediaType::Image
+            && let Some(source) = source.as_object_mut()
+            && let Some(adjustment) = image_size_adjustment(&task.logical_request, &prepared.bytes)
+        {
+            source.insert("sizeAdjustment".into(), adjustment);
+        }
         let record = GenerationResultRecord {
             display_name: None,
             task_id: task_id.to_string(),
             result_index,
             media_type,
             remote_task_id: remote_task_id.map(ToOwned::to_owned),
-            source: self.storage.get_result(task_id, result_index)?.source,
+            source,
             save_status: SaveStatus::Succeeded,
             final_path: Some(final_path.to_string_lossy().into_owned()),
             relative_path: Some(relative_path.to_string_lossy().into_owned()),
@@ -1412,7 +1560,7 @@ impl LocalResultService {
             saved_at: Some(now_ms()),
             error: None,
         };
-        self.persist_result(&record)?;
+        self.persist_result(&record).await?;
         info!(
             "[save] 结果保存成功（已落盘并写入保存记录）: taskId={}, resultIndex={}, 路径={}, 大小 {} 字节, mime={}, sha256={}",
             task_id,
@@ -1434,16 +1582,17 @@ impl LocalResultService {
         if record.save_status != SaveStatus::Succeeded {
             return Ok(record);
         }
-        let path = record.final_path.as_deref().ok_or_else(|| {
-            BackendError::protocol(
-                "saved result has no final path",
-                json!({
-                    "taskId": task_id,
-                    "resultIndex": result_index
-                }),
-            )
-        })?;
-        if !tokio::fs::try_exists(path).await? {
+        let path = record.final_path.as_deref().unwrap_or_default();
+        let missing = if path.is_empty() {
+            true
+        } else {
+            match tokio::fs::metadata(path).await {
+                Ok(metadata) => !metadata.is_file() || metadata.len() == 0,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+                Err(error) => return Err(error.into()),
+            }
+        };
+        if missing {
             warn!(
                 "[save] 校验发现本地结果文件已缺失，标记 local_missing: taskId={}, resultIndex={}, 路径={path}",
                 task_id, result_index
@@ -1454,12 +1603,14 @@ impl LocalResultService {
                 "message": "saved local result no longer exists",
                 "path": path
             }));
-            self.persist_result(&record)?;
+            self.persist_result(&record).await?;
             return Ok(record);
         }
-        let bytes = tokio::fs::read(path).await?;
-        let actual_hash = sha256_bytes(&bytes);
-        if record.sha256.as_deref() != Some(actual_hash.as_str()) {
+        let Some(expected_hash) = record.sha256.as_deref().filter(|hash| !hash.is_empty()) else {
+            return Ok(record);
+        };
+        let actual_hash = sha256_bytes(&tokio::fs::read(path).await?);
+        if expected_hash != actual_hash {
             warn!(
                 "[save] 校验发现本地结果内容与保存记录不一致，标记 conflict: taskId={}, resultIndex={}, 路径={path}",
                 task_id, result_index
@@ -1472,7 +1623,7 @@ impl LocalResultService {
                 "expectedSha256": record.sha256,
                 "actualSha256": actual_hash
             }));
-            self.persist_result(&record)?;
+            self.persist_result(&record).await?;
         }
         Ok(record)
     }

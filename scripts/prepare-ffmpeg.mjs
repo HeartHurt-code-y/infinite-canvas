@@ -312,22 +312,23 @@ async function prepare() {
     (!existsSync(ffprobePath) ||
       (!lstatSync(ffprobePath).isSymbolicLink() && sha256(ffprobePath) === existing.ffprobeSha256));
   if (ready) {
+    let nextManifest = existing;
     if (isDarwin) {
       ensureMacExecutableSignature(ffmpegPath);
       if (existsSync(ffprobePath)) ensureMacExecutableSignature(ffprobePath);
-      existing = {
+      nextManifest = {
         ...existing,
         platform: process.platform,
         arch: process.arch,
         ffmpegSha256: sha256(ffmpegPath),
         ffprobeSha256: existsSync(ffprobePath) ? sha256(ffprobePath) : null,
       };
-      writeFileSync(manifestPath, JSON.stringify(existing, null, 2) + "\n");
+    } else if (process.platform === "win32") {
+      nextManifest = ensureWindowsFfmpegLicense(destination, existing);
     }
-    if (process.platform === "win32") {
-      const licensed = ensureWindowsFfmpegLicense(destination, existing);
-      if (JSON.stringify(existing) !== JSON.stringify(licensed))
-        writeFileSync(manifestPath, JSON.stringify(licensed, null, 2) + "\n");
+    // The Rust build script watches the manifest. Preserve its mtime on cache hits.
+    if (JSON.stringify(existing) !== JSON.stringify(nextManifest)) {
+      writeFileSync(manifestPath, JSON.stringify(nextManifest, null, 2) + "\n");
     }
     console.log(`[ffmpeg:prepare] 内置 FFmpeg 已就绪：v${existing.version}`);
     return;

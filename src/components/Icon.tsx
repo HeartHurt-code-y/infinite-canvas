@@ -29,15 +29,13 @@
  * 因此可以按渲染尺寸做视觉补偿；多数现代线性图标集只有单一字重，
  * 在 10px 与 48px 会呈现同样的相对笔画，两端必然有一端不合适。
  *
- * 这里故意不使用 `@phosphor-icons/react` 的桶导入：项目已用
- * no-restricted-imports 明确禁止（会让 Vite 分析整个图标桶）。因此逐个深导入
+ * `@phosphor-icons/react` 的桶导入会加载整个图标目录，因此逐个导入
  * 实际用到的图标，并以它们构成唯一的具名映射——这同时让「产品里到底用了
  * 哪些图标」只有一处答案。
  */
 /* eslint-disable react-refresh/only-export-components --
  * 本模块刻意把「图标映射 + 图标组件 + 类型 + 查询函数」放在一个文件里：
- * 项目的 no-restricted-imports 禁止桶导入 Phosphor（会让 Vite 分析全部 9000+
- * 图标），因此图标必须逐个深导入；拆成两个文件就意味着要把 59 个导入抄一遍。
+ * 图标逐个导入以缩小启动脚本，映射和组件放在一起共享这些导入。
  * 这里没有导出常量组件，fast refresh 的损失仅限于本文件自身的编辑体验。 */
 import { createElement, forwardRef } from "react";
 import type { CSSProperties } from "react";

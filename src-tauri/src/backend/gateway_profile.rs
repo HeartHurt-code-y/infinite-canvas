@@ -28,6 +28,9 @@ const SP25_PER_USE_VIDEO_PROFILE: &str = "sp25_per_use_video_v1";
 const RD_VIDEO_PROFILE: &str = "rd_video_v1";
 /// 魔芋 PixVerse V6/C1（根字段 + metadata 开关）。
 const MOYU_PIXVERSE_VIDEO_PROFILE: &str = "moyu_pixverse_video_v1";
+const MOYU_HAPPYWAN_VIDEO_PROFILE: &str = "moyu_happywan_video_v1";
+/// 魔芋 Magi-2（`/v2/generations`，parts 多模态参考 + 驼峰根字段）。
+const MOYU_MAGI2_VIDEO_PROFILE: &str = "moyu_magi2_video_v1";
 /// 魔芋 Seedance 2.5 草稿样片（draft_task 晋升合同）。
 const MOYU_SEEDANCE_DRAFT_PROFILE: &str = "moyu_seedance_25_draft_v1";
 /// 饭众烟连接的全部视频模型使用统一任务与素材上传协议。
@@ -50,6 +53,9 @@ pub(crate) enum GatewayProfile {
     RdVideo,
     /// 魔芋 PixVerse V6/C1。
     PixVerse,
+    HappyWan,
+    /// 魔芋 Magi-2。
+    Magi2,
     /// 魔芋 Seedance 2.5 草稿样片。
     SeedanceDraft,
     FzyVideo,
@@ -61,10 +67,12 @@ impl GatewayProfile {
     /// 家族成员清单（遍历顺序即模型 ID 判定顺序）。已注册家族的模型 ID 互不
     /// 交叠；一旦出现子串包含关系（如 RD 的 `seedance-2.5` 含在通用 Seedance
     /// 系里），必须把更专属的家族排在前面。
-    pub(crate) const REGISTRY: [GatewayProfile; 6] = [
+    pub(crate) const REGISTRY: [GatewayProfile; 8] = [
         GatewayProfile::Sp25PerUse,
         GatewayProfile::RdVideo,
         GatewayProfile::PixVerse,
+        GatewayProfile::HappyWan,
+        GatewayProfile::Magi2,
         GatewayProfile::SeedanceDraft,
         GatewayProfile::FzyVideo,
         GatewayProfile::AtlasCloudVideo,
@@ -75,6 +83,8 @@ impl GatewayProfile {
             GatewayProfile::Sp25PerUse => SP25_PER_USE_VIDEO_PROFILE,
             GatewayProfile::RdVideo => RD_VIDEO_PROFILE,
             GatewayProfile::PixVerse => MOYU_PIXVERSE_VIDEO_PROFILE,
+            GatewayProfile::HappyWan => MOYU_HAPPYWAN_VIDEO_PROFILE,
+            GatewayProfile::Magi2 => MOYU_MAGI2_VIDEO_PROFILE,
             GatewayProfile::SeedanceDraft => MOYU_SEEDANCE_DRAFT_PROFILE,
             GatewayProfile::FzyVideo => FZY_VIDEO_PROFILE,
             GatewayProfile::AtlasCloudVideo => ATLASCLOUD_VIDEO_PROFILE,
@@ -88,6 +98,8 @@ impl GatewayProfile {
             SP25_PER_USE_VIDEO_PROFILE => Some(Self::Sp25PerUse),
             RD_VIDEO_PROFILE => Some(Self::RdVideo),
             MOYU_PIXVERSE_VIDEO_PROFILE => Some(Self::PixVerse),
+            MOYU_HAPPYWAN_VIDEO_PROFILE => Some(Self::HappyWan),
+            MOYU_MAGI2_VIDEO_PROFILE => Some(Self::Magi2),
             MOYU_SEEDANCE_DRAFT_PROFILE => Some(Self::SeedanceDraft),
             FZY_VIDEO_PROFILE => Some(Self::FzyVideo),
             ATLASCLOUD_VIDEO_PROFILE => Some(Self::AtlasCloudVideo),
@@ -118,6 +130,10 @@ impl GatewayProfile {
             GatewayProfile::Sp25PerUse => is_sp25_per_use_video_model(model_id),
             GatewayProfile::RdVideo => is_rd_video_model(model_id),
             GatewayProfile::PixVerse => is_pixverse_video_model(model_id),
+            GatewayProfile::HappyWan => ["happywan", "happywan-prime"]
+                .iter()
+                .any(|id| model_id.eq_ignore_ascii_case(id)),
+            GatewayProfile::Magi2 => model_id.eq_ignore_ascii_case("magi-2"),
             GatewayProfile::SeedanceDraft => is_seedance_draft_video_model(model_id),
             // 连接决定协议；不能把同名型号在其他供应商上的协议改成饭众烟。
             GatewayProfile::FzyVideo => false,
@@ -143,7 +159,10 @@ impl GatewayProfile {
             // Atlas 视频协议只在 Atlas Cloud 连接上成立。
             GatewayProfile::AtlasCloudVideo => dialect == RequestDialect::AtlasCloud,
             GatewayProfile::Sp25PerUse | GatewayProfile::RdVideo => true,
-            GatewayProfile::PixVerse | GatewayProfile::SeedanceDraft => {
+            GatewayProfile::PixVerse
+            | GatewayProfile::HappyWan
+            | GatewayProfile::Magi2
+            | GatewayProfile::SeedanceDraft => {
                 dialect == RequestDialect::OpenAiCompatible
             }
         }
@@ -211,6 +230,8 @@ impl GatewayProfile {
     /// 轮询节奏。恒定家族（按次、RD、草稿样片）与通用网关一致：5 秒一查、不限时。
     pub(crate) fn poll_cadence(self) -> GatewayPollCadence {
         match self {
+            GatewayProfile::HappyWan => GatewayPollCadence::uniform(Duration::from_secs(15)),
+            GatewayProfile::Magi2 => GatewayPollCadence::uniform(Duration::from_secs(10)),
             GatewayProfile::PixVerse => GatewayPollCadence {
                 initial_interval: DEFAULT_VIDEO_POLL_INTERVAL,
                 settle_after: PIXVERSE_SETTLE_AFTER,

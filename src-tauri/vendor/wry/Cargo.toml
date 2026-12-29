@@ -10,10 +10,10 @@
 # See Cargo.toml.orig for the original contents.
 
 [package]
-edition = "2021"
-rust-version = "1.77"
+edition = "2024"
+rust-version = "1.92"
 name = "wry"
-version = "0.55.1"
+version = "0.58.2"
 authors = ["Tauri Programme within The Commons Conservancy"]
 build = "build.rs"
 exclude = [
@@ -36,10 +36,7 @@ repository = "https://github.com/tauri-apps/wry"
 
 [package.metadata.docs.rs]
 no-default-features = true
-features = [
-    "protocol",
-    "os-webview",
-]
+features = ["os-webview"]
 targets = [
     "x86_64-unknown-linux-gnu",
     "x86_64-pc-windows-msvc",
@@ -48,12 +45,10 @@ targets = [
 
 [features]
 default = [
-    "protocol",
     "os-webview",
     "x11",
 ]
 devtools = []
-fullscreen = []
 linux-body = [
     "webkit2gtk/v2_40",
     "os-webview",
@@ -66,10 +61,8 @@ os-webview = [
     "dep:gtk",
     "soup3",
 ]
-protocol = []
 serde = ["dpi/serde"]
 tracing = ["dep:tracing"]
-transparent = []
 x11 = [
     "x11-dl",
     "gdkx11",
@@ -113,6 +106,10 @@ name = "multiwindow"
 path = "examples/multiwindow.rs"
 
 [[example]]
+name = "permission_handler"
+path = "examples/permission_handler.rs"
+
+[[example]]
 name = "reparent"
 path = "examples/reparent.rs"
 
@@ -149,9 +146,6 @@ version = "0.1"
 [dependencies.http]
 version = "1.1"
 
-[dependencies.once_cell]
-version = "1"
-
 [dependencies.raw-window-handle]
 version = "0.6"
 features = ["std"]
@@ -164,35 +158,35 @@ version = "0.1"
 optional = true
 
 [dev-dependencies.base64]
-version = "0.22"
+version = "0.23"
 
 [dev-dependencies.dom_query]
-version = "0.27.0"
+version = "0.30.0"
 default-features = false
 
 [dev-dependencies.getrandom]
 version = "0.3"
 
 [dev-dependencies.glow]
-version = "0.16.0"
+version = "0.18.0"
 
 [dev-dependencies.http-range]
 version = "0.1"
 
 [dev-dependencies.libloading]
-version = "0.8.9"
+version = "0.9.0"
 
 [dev-dependencies.percent-encoding]
 version = "2.3"
 
 [dev-dependencies.pollster]
-version = "0.4.0"
+version = "1.0.0"
 
 [dev-dependencies.sha2]
-version = "0.10"
+version = "0.11"
 
 [dev-dependencies.tao]
-version = "0.35"
+version = "0.38"
 
 [dev-dependencies.wgpu]
 version = "23"
@@ -201,18 +195,18 @@ version = "23"
 version = "0.30"
 
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies.dirs]
-version = "6"
+version = "7"
 
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies.gdkx11]
-version = "0.18"
+version = "0.19.0"
 optional = true
 
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies.gtk]
-version = "0.18"
+version = "0.19.0"
 optional = true
 
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies.javascriptcore-rs]
-version = "=1.1.2"
+version = "2"
 features = ["v2_28"]
 optional = true
 
@@ -220,16 +214,16 @@ optional = true
 version = "2.3"
 
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies.soup3]
-version = "0.5"
+version = "0.9.0"
 optional = true
 
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies.webkit2gtk]
-version = "=2.0.2"
+version = "3"
 features = ["v2_38"]
 optional = true
 
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies.webkit2gtk-sys]
-version = "=2.0.2"
+version = "3"
 optional = true
 
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies.x11-dl]
@@ -240,13 +234,13 @@ optional = true
 version = "2.21"
 
 [target.'cfg(target_os = "android")'.dependencies.base64]
-version = "0.22"
+version = "0.23"
 
 [target.'cfg(target_os = "android")'.dependencies.crossbeam-channel]
 version = "0.5"
 
 [target.'cfg(target_os = "android")'.dependencies.dom_query]
-version = "0.27.0"
+version = "0.30.0"
 default-features = false
 
 [target.'cfg(target_os = "android")'.dependencies.jni]
@@ -259,13 +253,13 @@ version = "0.2"
 version = "0.9"
 
 [target.'cfg(target_os = "android")'.dependencies.sha2]
-version = "0.10"
+version = "0.11"
 
 [target.'cfg(target_os = "android")'.dependencies.tao-macros]
-version = "0.1"
+version = "0.1.4"
 
 [target.'cfg(target_os = "ios")'.dependencies.objc2-ui-kit]
-version = "0.3.0"
+version = "0.3.2"
 features = [
     "std",
     "objc2-core-foundation",
@@ -276,11 +270,12 @@ features = [
     "UIApplication",
     "UIEvent",
     "UIColor",
+    "UIInterface",
 ]
 default-features = false
 
 [target.'cfg(target_os = "macos")'.dependencies.objc2-app-kit]
-version = "0.3.0"
+version = "0.3.2"
 features = [
     "std",
     "objc2-core-foundation",
@@ -305,10 +300,10 @@ default-features = false
 version = "1"
 
 [target.'cfg(target_os = "windows")'.dependencies.webview2-com]
-version = "0.38"
+version = "0.39"
 
 [target.'cfg(target_os = "windows")'.dependencies.windows]
-version = "0.61"
+version = "0.62"
 features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
@@ -327,7 +322,7 @@ features = [
 ]
 
 [target.'cfg(target_os = "windows")'.dependencies.windows-core]
-version = "0.61"
+version = "0.62"
 
 [target.'cfg(target_os = "windows")'.dependencies.windows-version]
 version = "0.1"
@@ -336,7 +331,7 @@ version = "0.1"
 version = "0.6"
 
 [target.'cfg(target_vendor = "apple")'.dependencies.dirs]
-version = "6"
+version = "7"
 
 [target.'cfg(target_vendor = "apple")'.dependencies.objc2]
 version = "0.6.4"
@@ -346,7 +341,7 @@ features = [
 ]
 
 [target.'cfg(target_vendor = "apple")'.dependencies.objc2-core-foundation]
-version = "0.3.0"
+version = "0.3.2"
 features = [
     "std",
     "CFCGTypes",
@@ -354,12 +349,9 @@ features = [
 default-features = false
 
 [target.'cfg(target_vendor = "apple")'.dependencies.objc2-foundation]
-version = "0.3.0"
+version = "0.3.2"
 features = [
     "std",
-    # Required by the vendored URL scheme handler patch: `NSData::from_vec`
-    # (zero-copy response body) is gated behind this feature. wry 0.57.0
-    # enables it upstream as well.
     "block2",
     "objc2-core-foundation",
     "NSURLRequest",
@@ -380,11 +372,12 @@ features = [
     "NSValue",
     "NSRange",
     "NSRunLoop",
+    "NSURLResponse",
 ]
 default-features = false
 
 [target.'cfg(target_vendor = "apple")'.dependencies.objc2-web-kit]
-version = "0.3.0"
+version = "0.3.2"
 features = [
     "std",
     "objc2-core-foundation",
@@ -418,6 +411,14 @@ default-features = false
 
 [target.'cfg(target_vendor = "apple")'.dependencies.url]
 version = "2.5"
+
+[target.'cfg(target_vendor = "apple")'.build-dependencies.objc2-foundation]
+version = "0.3.2"
+features = [
+    "std",
+    "NSProcessInfo",
+]
+default-features = false
 
 [lints.rust.unexpected_cfgs]
 level = "warn"

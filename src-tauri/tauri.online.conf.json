@@ -1,18 +1,19 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "build": {
-    "beforeBuildCommand": "pnpm ffmpeg:prepare && pnpm build"
+    "beforeBuildCommand": "bun run ffmpeg:prepare && bun run build"
   },
   "bundle": {
     "resources": {
       "resources/ffmpeg/": "ffmpeg/",
-      "resources/fonts/liblib-extended/": "fonts/liblib-extended/"
+      "resources/video-depth/": "video-depth/"
     }
   },
   "plugins": {
     "updater": {
       "endpoints": [
-        "https://sd20-zq.tos-cn-beijing.volces.com/infinite-canvas/updates/{{target}}-{{arch}}-online/latest.json"
+        "https://infinite-canvas-updates-proxy.fzy-ai-bp180.workers.dev/releases/download/updates/{{target}}-{{arch}}-online-latest.json",
+        "https://github.com/HeartHurt-code-y/infinite-canvas/releases/download/updates/{{target}}-{{arch}}-online-latest.json"
       ]
     }
   }

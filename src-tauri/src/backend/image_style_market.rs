@@ -14,6 +14,8 @@ pub struct ImageStyleReference {
     pub image_url: String,
     pub author: String,
     pub model_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_asset_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -51,6 +53,12 @@ pub async fn categories(client: &reqwest::Client) -> BackendResult<Value> {
 }
 
 pub fn validate_reference(style: &ImageStyleReference) -> BackendResult<()> {
+    if let Some(asset_id) = &style.local_asset_id {
+        if !asset_id.trim().is_empty() && !style.id.trim().is_empty() && !style.name.trim().is_empty() {
+            return Ok(());
+        }
+        return Err(BackendError::validation("本地风格参考无效，请在创作广场重新添加", Value::Null));
+    }
     let url = url::Url::parse(&style.image_url)?;
     let host = url.host_str().unwrap_or("");
     if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some()
@@ -83,6 +91,7 @@ pub async fn browse(client: &reqwest::Client, query: StyleMarketQuery) -> Backen
             image_url: row.get("imageUrl").or_else(|| row.get("webpUrl"))?.as_str()?.into(),
             author: row.get("nickname").and_then(Value::as_str).unwrap_or("").into(),
             model_url: format!("https://www.liblib.art/modelinfo/{id}"),
+            local_asset_id: None,
         };
         validate_reference(&style).ok().map(|_| style)
     }).collect();

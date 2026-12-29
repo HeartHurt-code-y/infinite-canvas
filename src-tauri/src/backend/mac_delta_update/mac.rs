@@ -24,7 +24,7 @@ use tokio::time::timeout;
 use url::Url;
 
 const NETWORK_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
-const OBJECT_PATH: &str = "/infinite-canvas/updates/mac-delta/objects/";
+const OBJECT_RELATIVE_PATH: &str = "mac-delta-objects/";
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static STATUS: LazyLock<Mutex<MacDeltaUpdateStatus>> =
@@ -69,39 +69,13 @@ pub fn status() -> MacDeltaUpdateStatus {
         .clone()
 }
 
-fn trusted_origin() -> Result<Url, String> {
-    let config: serde_json::Value = serde_json::from_str(include_str!("../../../tauri.conf.json"))
-        .map_err(|_| "读取内置 macOS 更新源失败")?;
-    let endpoint = config["plugins"]["updater"]["endpoints"][0]
-        .as_str()
-        .ok_or("内置 macOS 更新源缺失")?;
-    Url::parse(endpoint).map_err(|_| "内置 macOS 更新源无效".into())
-}
-
-fn same_origin(a: &Url, b: &Url) -> bool {
-    a.scheme() == b.scheme()
-        && a.host_str() == b.host_str()
-        && a.port_or_known_default() == b.port_or_known_default()
-}
-
-fn trusted_url(raw: &str, expected_path: &str) -> Result<Url, String> {
-    let url = Url::parse(raw).map_err(|_| "macOS 差分地址无效")?;
-    let origin = trusted_origin()?;
-    if url.scheme() != "https"
-        || !same_origin(&url, &origin)
-        || url.path() != expected_path
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return Err("macOS 差分地址不属于可信更新源".into());
-    }
-    Ok(url)
+fn trusted_url(raw: &str, expected_relative: &str) -> Result<Url, String> {
+    crate::backend::update_origin::trusted_release_url(raw, Some(expected_relative))
+        .map_err(|_| "macOS 差分地址不属于可信更新源".into())
 }
 
 fn trusted_object_base(raw: &str) -> Result<Url, String> {
-    trusted_url(raw, OBJECT_PATH)
+    trusted_url(raw, OBJECT_RELATIVE_PATH)
 }
 
 fn verify_manifest_signature(bytes: &[u8], signature: &str) -> Result<(), String> {
@@ -129,24 +103,17 @@ fn verify_manifest_signature(bytes: &[u8], signature: &str) -> Result<(), String
 }
 
 fn http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|error| format!("创建 macOS 差分下载客户端失败：{error}"))
+    crate::backend::update_origin::updater_http_client("macOS 差分")
 }
 
 async fn get_manifest(client: &reqwest::Client, url: Url) -> Result<Vec<u8>, String> {
-    let response = timeout(NETWORK_IDLE_TIMEOUT, client.get(url).send())
-        .await
-        .map_err(|_| "macOS 差分清单连接超时")?
-        .map_err(|error| format!("下载 macOS 差分清单失败：{error}"))?;
-    if !response.status().is_success() {
-        return Err(format!(
-            "下载 macOS 差分清单失败：HTTP {}",
-            response.status()
-        ));
-    }
+    let response = crate::backend::update_origin::get_with_fallback(
+        client,
+        &url,
+        NETWORK_IDLE_TIMEOUT,
+        "macOS 差分清单",
+    )
+    .await?;
     let mut bytes = Vec::new();
     let mut stream = response.bytes_stream();
     while let Some(chunk) = timeout(NETWORK_IDLE_TIMEOUT, stream.next())
@@ -225,16 +192,13 @@ async fn fetch_object(
     let url = object_base
         .join(sha256)
         .map_err(|_| "macOS 差分对象地址无效")?;
-    let response = timeout(NETWORK_IDLE_TIMEOUT, client.get(url).send())
-        .await
-        .map_err(|_| "macOS 差分对象连接超时")?
-        .map_err(|error| format!("下载 macOS 差分对象失败：{error}"))?;
-    if !response.status().is_success() {
-        return Err(format!(
-            "下载 macOS 差分对象失败：HTTP {}",
-            response.status()
-        ));
-    }
+    let response = crate::backend::update_origin::get_with_fallback(
+        client,
+        &url,
+        NETWORK_IDLE_TIMEOUT,
+        "macOS 差分对象",
+    )
+    .await?;
     if response
         .content_length()
         .is_some_and(|length| length != size)
@@ -426,7 +390,7 @@ async fn prepare_inner(app: &AppHandle, version: &str) -> Result<Option<Prepared
     };
     let url = trusted_url(
         &descriptor.url,
-        &format!("/infinite-canvas/updates/mac-delta/{version}/darwin-aarch64/manifest.json"),
+        &format!("v{version}/mac-delta-manifest-darwin-aarch64.json"),
     )?;
     let client = http_client()?;
     let bytes = get_manifest(&client, url).await?;

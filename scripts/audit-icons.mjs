@@ -3,9 +3,9 @@
  * 只读，不修改任何东西。
  *
  * 用法：
- *   node scripts/audit-icons.mjs                （需要先跑 pnpm dev）
- *   node scripts/audit-icons.mjs --self-check   （先自检检测器，再跑审查）
- *   AUDIT_URL=http://localhost:1420/ node scripts/audit-icons.mjs
+ *   bun scripts/audit-icons.mjs                （需要先跑 bun run dev）
+ *   bun scripts/audit-icons.mjs --self-check   （先自检检测器，再跑审查）
+ *   AUDIT_URL=http://localhost:1420/ bun scripts/audit-icons.mjs
  *
  * 退出码：发现「图标对比度不足」时为 1，可直接接进 CI。
  *

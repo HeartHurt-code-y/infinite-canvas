@@ -15,4 +15,4 @@ if [ -n "${APPLE_CERTIFICATE:-}" ]; then
   security import "$signing_temp/certificate.p12" -k "$signing_keychain" -P "${APPLE_CERTIFICATE_PASSWORD:-}" -T /usr/bin/codesign
   security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$signing_password" "$signing_keychain" >/dev/null
 fi
-node scripts/macos-signing-identity.mjs
+bun scripts/macos-signing-identity.mjs

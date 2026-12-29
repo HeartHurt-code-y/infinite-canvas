@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 use tauri::{AppHandle, Emitter as _, Manager as _, State};
 use tauri_plugin_log::log::{debug, error, info, warn};
 
@@ -22,8 +22,9 @@ use super::{
     mac_delta_update::{self, MacDeltaUpdateStatus},
     material_transfer,
     model_schema::{
-        GATEWAY_TTS_REQUEST_PROFILE, provider_scoped_model_definition_id,
-        validate_schema_for_operations,
+        GATEWAY_TTS_REQUEST_PROFILE, RequestDialect, operations_from_schema,
+        provider_scoped_model_definition_id,
+        schema_for_enabled_operations, validate_schema_for_operations,
     },
     prompt_optimize::{OptimizeVideoPromptCommand, OptimizedPromptResult},
     provider_adapter::ProviderAdapterKind,
@@ -47,12 +48,12 @@ use super::{
         ImportedAssetSource, ListAssetGroupsCommand, LocalAssetListQuery, LocalAssetPage,
         LocalBase64AssetGroupRecord, LocalBase64AssetPage, LocalBase64AssetRecord, MediaType,
         ModelDefinition, MoveLocalBase64AssetsCommand, ObserveAssetStatusCommand,
-        ProviderConnection, ProviderModelBinding, ProviderModelSelection, ProviderTokenGroup,
+        ProviderConnection, ProviderModelBinding, ProviderTokenGroup,
         RealPersonAuthLink, RealPersonGroup, RealPersonProviderCommand, RecoveryReport,
         RefreshAssetCoverCommand, RefreshAssetMediaCommand, RefreshLocalAssetMediaCommand,
         RefreshStagingObjectCommand, RemoteModelOption, RemoteVideoTaskPage, RenameAssetCommand,
-        ReplaceProviderModelBindingsCommand, SaveCanvasDocumentCommand, SaveExistingAssetCommand,
-        SaveExistingAssetResult, SaveStatus, SetCredentialCommand, StagingJobRecord,
+        SaveCanvasDocumentCommand, SaveExistingAssetCommand, SetProviderModelEnabledCommand,
+        SaveExistingAssetResult, SaveStatus, SetCredentialCommand, StagingJobRecord, StagingStatus,
         StartGenerationCommand, StartStagingCommand, StartVideoDownloadCommand,
         StartVideoFrameExtractionCommand, TosBucketPullSummary, TosStagingConfig,
         UpdateAssetGroupCommand, UpsertProviderConnectionCommand, UpsertProviderTokenGroupCommand,
@@ -298,20 +299,76 @@ pub fn list_provider_connections(
 }
 
 #[tauri::command]
+pub fn set_generation_paused(
+    app: AppHandle,
+    state: State<'_, BackendState>,
+    provider_connection_id: String,
+    model_definition_id: Option<String>,
+    paused: bool,
+) -> CommandResult<()> {
+    state.storage.set_generation_paused(
+        &provider_connection_id,
+        model_definition_id.as_deref(),
+        paused,
+    ).command()?;
+    let _ = app.emit("provider-catalog:changed", provider_connection_id);
+    Ok(())
+}
+
+fn save_generation_key(
+    state: &BackendState,
+    provider_id: &str,
+    token_group: Option<&str>,
+    credential_ref: &str,
+    secret: &str,
+) -> BackendResult<bool> {
+    let previous = match state.credentials.get(credential_ref) {
+        Ok(value) => Some(value),
+        Err(BackendError::NotFound(_)) => None,
+        Err(error) => return Err(error),
+    };
+    if previous.as_deref() == Some(secret) {
+        return Ok(false);
+    }
+
+    let mut key_written = false;
+    let result = state.storage.pause_models_for_key_change(provider_id, token_group, || {
+        state.credentials.set(credential_ref, secret)?;
+        key_written = true;
+        Ok(())
+    });
+    // SQLite and the credential store commit separately. Restore the old key
+    // if the database commit failed after the credential write.
+    if result.is_err() && key_written {
+        match previous {
+            Some(value) => state.credentials.set(credential_ref, &value)?,
+            None => state.credentials.delete(credential_ref)?,
+        }
+    }
+    result.map(|()| true)
+}
+
+#[tauri::command]
 pub fn set_credential(
+    app: AppHandle,
     state: State<'_, BackendState>,
     command: SetCredentialCommand,
 ) -> CommandResult<CredentialStatus> {
-    super::provider::preserve_asset_library_token_when_replacing_provider_key(
-        &state.credentials,
-        &command.credential_ref,
-        &command.secret,
-    )
-    .command()?;
-    state
-        .credentials
-        .set(&command.credential_ref, &command.secret)
-        .command()?;
+    if let Some(provider_id) =
+        super::provider::provider_connection_id_from_api_key_ref(&command.credential_ref)
+    {
+        super::provider::preserve_asset_library_token_when_replacing_provider_key(
+            &state.credentials, &command.credential_ref, &command.secret,
+        ).command()?;
+        if save_generation_key(&state, provider_id, None, &command.credential_ref, &command.secret).command()? {
+            let _ = app.emit("provider-catalog:changed", provider_id);
+        }
+    } else {
+        state.credentials.set(&command.credential_ref, &command.secret).command()?;
+        if let Some(provider_id) = command.credential_ref.strip_prefix("asset-library-token:") {
+            let _ = app.emit("provider-catalog:changed", provider_id);
+        }
+    }
     state.credentials.status(&command.credential_ref).command()
 }
 
@@ -355,7 +412,7 @@ pub fn list_generation_models(
     build_generation_model_catalog(&state).command()
 }
 
-fn build_generation_model_catalog(
+pub(crate) fn build_generation_model_catalog(
     state: &State<'_, BackendState>,
 ) -> BackendResult<Vec<GenerationModelCatalogEntry>> {
     let providers = state.storage.list_provider_connections()?;
@@ -391,14 +448,30 @@ fn build_generation_model_catalog(
         if remote_model_id == super::model_schema::ATLASCLOUD_REGION_EDIT_BINDING {
             continue;
         }
+        let operations = binding.enabled_operations.iter().copied().filter(|operation|
+            super::canvas_model_capabilities::operation_restriction(&provider.adapter_id, &remote_model_id, *operation).is_none()
+        ).collect::<Vec<_>>();
+        if operations.is_empty() {
+            continue;
+        }
+        let mut operation_schema = definition.operations.clone();
+        if operations.contains(&GenerationOperation::VideoGeneration)
+            && super::model_schema::is_seedance_25_video_model(&remote_model_id)
+        {
+            super::model_schema::apply_request_dialect(
+                &mut operation_schema,
+                &remote_model_id,
+                RequestDialect::for_adapter(&provider.adapter_id),
+            );
+        }
         entries.push(GenerationModelCatalogEntry {
             provider_connection_id: binding.provider_connection_id.clone(),
             provider_display_name: provider.display_name.clone(),
             model_definition_id: binding.model_definition_id.clone(),
             remote_model_id,
             display_name: definition.display_name.clone(),
-            operations: binding.enabled_operations.clone(),
-            operation_schema: definition.operations.clone(),
+            operations,
+            operation_schema,
         });
     }
     Ok(entries)
@@ -435,11 +508,22 @@ pub async fn fetch_provider_models(
     provider_connection_id: String,
     token_group: Option<String>,
 ) -> CommandResult<Vec<RemoteModelOption>> {
-    state
+    let provider = state.storage.get_provider_connection(&provider_connection_id).command()?;
+    let group = token_group.as_deref();
+    let refresh_id = state.storage.begin_provider_model_catalog_refresh(&provider, group).command()?;
+    let mut models = state
         .providers
-        .list_models(&provider_connection_id, token_group.as_deref())
+        .list_models(&provider_connection_id, group)
         .await
-        .command()
+        .command()?;
+    for model in &mut models {
+        model.available_operations = model_operations(&provider, &model.id, &model.operation_schema);
+        if super::canvas_model_capabilities::retired_model_reason(&provider.adapter_id, &model.id).is_some() {
+            model.enabled = false;
+        }
+    }
+    state.storage.save_provider_model_catalog(&provider_connection_id, group, &refresh_id, &models).command()?;
+    Ok(models)
 }
 
 #[tauri::command]
@@ -468,6 +552,7 @@ pub fn list_provider_token_groups(
 
 #[tauri::command]
 pub fn upsert_provider_token_group(
+    app: AppHandle,
     state: State<'_, BackendState>,
     command: UpsertProviderTokenGroupCommand,
 ) -> CommandResult<ProviderTokenGroup> {
@@ -477,16 +562,15 @@ pub fn upsert_provider_token_group(
         .command()?;
     // 分组密钥只写入 Windows 凭据管理器，不落库；为空表示沿用已保存密钥。
     if let Some(secret) = command.secret.filter(|value| !value.trim().is_empty()) {
-        state
-            .credentials
-            .set(&group.credential_ref, &secret)
-            .command()?;
+        save_generation_key(&state, &group.provider_connection_id, Some(&group.group_name), &group.credential_ref, &secret).command()?;
     }
+    let _ = app.emit("provider-catalog:changed", &group.provider_connection_id);
     Ok(group)
 }
 
 #[tauri::command]
 pub fn delete_provider_token_group(
+    app: AppHandle,
     state: State<'_, BackendState>,
     command: DeleteProviderTokenGroupCommand,
 ) -> CommandResult<()> {
@@ -497,84 +581,143 @@ pub fn delete_provider_token_group(
     if let Some(credential_ref) = credential_ref {
         // best-effort 清理已保存的分组密钥；凭据本身不存在不算错误。
         let _ = state.credentials.delete(&credential_ref);
+        let _ = app.emit("provider-catalog:changed", &command.provider_connection_id);
     }
     Ok(())
 }
 
-/// 应用能执行的语音合成协议只有两种：豆包语音 OpenSpeech 的 SSE 接口，以及
-/// OpenAI 兼容网关的 `POST /v1/tts/create`（魔芋 `seed-audio` 系）。端点由连接
-/// 适配器决定，因此这里按连接判定，不看模型显示名，也不按域名猜。
-fn validate_speech_bindings(
-    provider_connection_id: &str,
-    adapter_id: &str,
-    selections: &[ProviderModelSelection],
-) -> BackendResult<()> {
-    let is_voice_connection = adapter_id == super::provider_adapter::DOUBAO_VOICE_ADAPTER_ID;
-    let gateway_connection =
-        ProviderAdapterKind::parse(adapter_id) == Some(ProviderAdapterKind::Moyu);
-    for selection in selections {
-        if !selection.enabled {
-            continue;
-        }
-        if is_voice_connection {
-            if selection.remote_model_id != "seed-tts-2.0"
-                || selection.enabled_operations != vec![GenerationOperation::SpeechGeneration]
-            {
-                return Err(BackendError::validation(
-                    "豆包语音连接只允许绑定 seed-tts-2.0 语音生成模型",
-                    json!({"remoteModelId": selection.remote_model_id}),
-                ));
+fn model_operations(
+    provider: &ProviderConnection,
+    model_id: &str,
+    schema: &Value,
+) -> Vec<GenerationOperation> {
+    use GenerationOperation::SpeechGeneration;
+    let kind = ProviderAdapterKind::parse(&provider.adapter_id);
+    operations_from_schema(schema)
+        .into_iter()
+        .filter(|&operation| {
+            if super::canvas_model_capabilities::operation_restriction(
+                &provider.adapter_id, model_id, operation,
+            ).is_some() {
+                return false;
             }
-            continue;
-        }
-        if !selection
-            .enabled_operations
-            .contains(&GenerationOperation::SpeechGeneration)
-        {
-            continue;
-        }
-        let profile = selection
-            .operation_schema
-            .pointer("/speech_generation/requestProfileId")
-            .and_then(Value::as_str);
-        if !gateway_connection || profile != Some(GATEWAY_TTS_REQUEST_PROFILE) {
-            return Err(BackendError::validation(
-                if gateway_connection {
-                    "该语音模型的合成端点不是应用已接入的网关 /v1/tts/create，请重新拉取模型目录后启用语音生成。"
-                } else {
-                    "语音生成模型只能绑定在独立的火山豆包语音连接或 OpenAI 兼容网关连接上。"
-                },
-                json!({
-                    "providerConnectionId": provider_connection_id,
-                    "remoteModelId": selection.remote_model_id,
-                    "requestProfileId": profile,
-                }),
-            ));
-        }
-    }
-    Ok(())
+            if kind == Some(ProviderAdapterKind::DoubaoVoice) {
+                return operation == SpeechGeneration && model_id == "seed-tts-2.0";
+            }
+            if operation != SpeechGeneration {
+                return true;
+            }
+            let profile = schema.pointer("/speech_generation/requestProfileId").and_then(Value::as_str);
+            super::provider::canvas_audio::contract(model_id).is_some_and(|contract| {
+                profile == Some(contract.profile.as_str())
+                    && super::provider::canvas_audio::supports_contract(
+                        &provider.adapter_id, &provider.base_url, contract,
+                    )
+            }) || (kind == Some(ProviderAdapterKind::Moyu) && profile == Some(GATEWAY_TTS_REQUEST_PROFILE))
+        })
+        .collect()
 }
 
 #[tauri::command]
-pub fn replace_provider_model_bindings(
+pub async fn list_saved_provider_models(
     state: State<'_, BackendState>,
-    command: ReplaceProviderModelBindingsCommand,
-) -> CommandResult<Vec<ProviderModelBinding>> {
-    validate_model_selections(&command).command()?;
-    let provider = state
-        .storage
-        .get_provider_connection(&command.provider_connection_id)
-        .command()?;
-    validate_speech_bindings(
-        &command.provider_connection_id,
-        &provider.adapter_id,
-        &command.selections,
-    )
-    .command()?;
-    state
-        .storage
-        .replace_provider_model_bindings(&command)
-        .command()
+    provider_connection_id: String,
+    catalog_token_group: Option<String>,
+) -> CommandResult<Vec<RemoteModelOption>> {
+    let provider = state.storage.get_provider_connection(&provider_connection_id).command()?;
+    let definitions = state.storage.list_model_definitions().command()?;
+    let bindings = state.storage.list_bindings(Some(&provider_connection_id)).command()?;
+    let definitions: std::collections::HashMap<_, _> =
+        definitions.iter().map(|definition| (definition.id.as_str(), definition)).collect();
+    let bound_models = bindings.into_iter().filter_map(|binding| {
+        let definition = definitions.get(binding.model_definition_id.as_str())?;
+        let id = binding.remote_model_id.or_else(|| definition.remote_model_id.clone())?;
+        if id == super::model_schema::ATLASCLOUD_REGION_EDIT_BINDING
+            || super::canvas_model_capabilities::retired_model_reason(&provider.adapter_id, &id).is_some()
+        {
+            return None;
+        }
+        Some(RemoteModelOption {
+            available_operations: model_operations(&provider, &id, &definition.operations),
+            id,
+            model_definition_id: binding.model_definition_id,
+            display_name: definition.display_name.clone(),
+            owned_by: None,
+            enabled: binding.enabled,
+            operation_schema: definition.operations.clone(),
+            token_group: binding.token_group,
+        })
+    });
+    let mut saved_by_id = BTreeMap::new();
+    for model in bound_models {
+        // Match the preference used when loading the remote catalog.
+        let rank = (
+            model.model_definition_id == provider_scoped_model_definition_id(&provider_connection_id, &model.id),
+            model.enabled,
+        );
+        if saved_by_id.get(&model.id).is_none_or(|(previous_rank, _)| rank > *previous_rank) {
+            saved_by_id.insert(model.id.clone(), (rank, model));
+        }
+    }
+
+    // A supplied group narrows the list to its last successful pull. The
+    // empty string is the default token's cache key; None is model management.
+    let mut models = state.storage.list_discovered_provider_models(
+        &provider_connection_id, catalog_token_group.as_deref(),
+    ).command()?;
+    for model in &mut models {
+        if let Some((_, saved)) = saved_by_id.remove(&model.id) {
+            model.model_definition_id = saved.model_definition_id;
+            model.enabled = saved.enabled;
+            model.token_group = saved.token_group;
+            if model.available_operations.is_empty() {
+                model.operation_schema = saved.operation_schema;
+            }
+        }
+        model.available_operations = model_operations(&provider, &model.id, &model.operation_schema);
+    }
+    if catalog_token_group.is_none() {
+        models.extend(saved_by_id.into_values().map(|(_, model)| model));
+    }
+    Ok(models)
+}
+
+#[tauri::command]
+pub fn set_provider_model_enabled(
+    state: State<'_, BackendState>,
+    command: SetProviderModelEnabledCommand,
+) -> CommandResult<ProviderModelBinding> {
+    if command.remote_model_id.trim().is_empty() || command.display_name.trim().is_empty()
+        || !command.operation_schema.is_object()
+        || command.remote_model_id == super::model_schema::ATLASCLOUD_REGION_EDIT_BINDING
+    {
+        return Err(BackendError::validation("模型需要有效的 ID、名称和能力配置。", Value::Null).payload());
+    }
+    let provider = state.storage.get_provider_connection(&command.provider_connection_id).command()?;
+    if let Some(reason) = super::canvas_model_capabilities::retired_model_reason(
+        &provider.adapter_id, &command.remote_model_id,
+    ) {
+        return Err(BackendError::validation(reason, Value::Null).payload());
+    }
+    if command.token_group.is_some() {
+        state.storage.resolve_binding_credential_ref(&provider.id, command.token_group.as_deref()).command()?;
+    }
+    let mut schema = command.operation_schema.clone();
+    let mut operations = Vec::new();
+    if command.enabled {
+        operations = model_operations(&provider, &command.remote_model_id, &schema);
+        schema = schema_for_enabled_operations(
+            &schema, &command.remote_model_id, &operations, RequestDialect::for_adapter(&provider.adapter_id),
+        );
+        operations = model_operations(&provider, &command.remote_model_id, &schema);
+        if operations.is_empty() {
+            return Err(BackendError::validation(
+                "暂未识别到此模型的可用能力。", json!({ "remoteModelId": command.remote_model_id }),
+            ).payload());
+        }
+        validate_schema_for_operations(&schema, &operations).command()?;
+    }
+    state.storage.set_provider_model_enabled(&command, &schema, &operations).command()
 }
 
 /// 保存画布文档。
@@ -596,7 +739,7 @@ pub async fn save_canvas_document(
         )
         .payload());
     }
-    state.storage.save_canvas_document(&command).command()
+    state.storage.save_canvas_document(command).command()
 }
 
 /// 读取画布文档。`async` 理由同 `save_canvas_document`（不占 UI 线程）。
@@ -614,6 +757,21 @@ pub async fn list_canvas_documents(
     state: State<'_, BackendState>,
 ) -> CommandResult<Vec<CanvasDocumentSummary>> {
     state.storage.list_canvas_documents().command()
+}
+
+#[tauri::command]
+pub async fn list_canvas_project_library(
+    state: State<'_, BackendState>,
+) -> CommandResult<super::storage::CanvasProjectLibrary> {
+    state.storage.canvas_project_library().command()
+}
+
+#[tauri::command]
+pub async fn change_canvas_project(
+    state: State<'_, BackendState>,
+    action: super::storage::CanvasProjectAction,
+) -> CommandResult<()> {
+    state.storage.change_canvas_project(action).command()
 }
 
 /// 删除画布文档。`async` 理由同 `save_canvas_document`（不占 UI 线程）。
@@ -658,7 +816,7 @@ pub fn get_runtime_component_update_status() -> RuntimeResourceUpdateStatus {
 }
 
 #[tauri::command]
-pub fn start_generation(
+pub async fn start_generation(
     state: State<'_, BackendState>,
     command: StartGenerationCommand,
 ) -> CommandResult<String> {
@@ -682,9 +840,12 @@ pub fn start_canvas_image_generation(
 ) -> CommandResult<String> {
     use super::canvas_image::CanvasImageMode;
     let mode = command.mode;
-    super::canvas_image::compile(command).and_then(|mut generation| {
+    let topaz_upscale = matches!(mode, CanvasImageMode::Upscale) && state.storage
+        .get_provider_connection(&command.generation.provider_connection_id).command()?.adapter_id
+            == super::provider_adapter::TOPAZ_ADAPTER_ID;
+    super::canvas_image::compile(command, topaz_upscale).and_then(|mut generation| {
         match mode {
-            CanvasImageMode::Upscale => generation.model_definition_id = state.storage.ensure_image_upscaler(&generation.provider_connection_id)?,
+            CanvasImageMode::Upscale => generation.model_definition_id = state.storage.ensure_image_upscaler(&generation.provider_connection_id, topaz_upscale)?,
             CanvasImageMode::MaskedEdit => generation.model_definition_id = state.storage.ensure_image_region_editor(&generation.provider_connection_id)?,
             _ => {}
         }
@@ -746,6 +907,29 @@ pub fn start_video_clip(
 #[tauri::command]
 pub async fn start_clip_render(state: State<'_, BackendState>, command: super::video_clip_render::StartClipRender) -> CommandResult<super::video_clip_render::ClipRenderJob> {
     state.clip_render.start(command).command()
+}
+
+#[tauri::command]
+pub async fn probe_clip_audio(state: State<'_, BackendState>, target: super::types::MediaReferenceTarget) -> CommandResult<super::video_preparation::VideoPreparationProbe> {
+    state.clip_render.probe_clip_audio(target).await.command()
+}
+
+#[tauri::command]
+pub async fn detect_clip_pauses(state: State<'_, BackendState>, clips: Vec<super::video_clip_render::ClipEdit>) -> CommandResult<Vec<super::video_clip_render::ClipEdit>> {
+    state.clip_render.detect_clip_pauses(clips).await.command()
+}
+
+#[tauri::command]
+pub async fn prepare_clip_speech_media(
+    state: State<'_, BackendState>, id: uuid::Uuid, clips: Vec<super::video_clip_render::ClipEdit>,
+    references: Vec<super::video_clip_render::ClipSpeechReference>,
+) -> CommandResult<super::video_clip_render::ClipSpeechMedia> {
+    state.clip_render.prepare_clip_speech_media(id, clips, references).await.command()
+}
+
+#[tauri::command]
+pub async fn release_clip_speech_media(state: State<'_, BackendState>, id: uuid::Uuid) -> CommandResult<()> {
+    state.clip_render.release_clip_speech_media(id).await.command()
 }
 
 #[tauri::command]
@@ -837,8 +1021,9 @@ pub fn control_long_video(
 pub fn promote_seedance_draft(
     state: State<'_, BackendState>,
     task_id: String,
+    resolution: Option<String>,
 ) -> CommandResult<String> {
-    state.tasks.promote_seedance_draft(&task_id).command()
+    state.tasks.promote_seedance_draft(&task_id, resolution.as_deref().unwrap_or("1080p")).command()
 }
 
 #[tauri::command]
@@ -861,6 +1046,7 @@ pub async fn run_prompt_node(
     app: AppHandle,
     state: State<'_, BackendState>,
     command: OptimizeVideoPromptCommand,
+    client_task_id: Option<String>,
 ) -> CommandResult<OptimizedPromptResult> {
     let deps = super::prompt_optimize::PromptVisionDeps {
         app: &app,
@@ -872,7 +1058,19 @@ pub async fn run_prompt_node(
         local_base64_assets: &state.local_base64_assets,
         local_results: &state.local_results,
     };
-    super::prompt_optimize::optimize_video_prompt(&deps, command)
+    let client_task_id = client_task_id.as_deref().map(uuid::Uuid::parse_str)
+        .transpose().map_err(|_| BackendError::validation("文本任务身份无效", json!({}))).command()?;
+    if let Some(id) = client_task_id
+        && command.general_text
+        && command.source_node_id.as_deref() == Some(&format!("tv-director-{id}"))
+    {
+        let prepared = super::prompt_optimize::prepare_text_task(&deps, &command, Some(id)).command()?;
+        return state.tasks.run_director_text(
+            &prepared.task_id,
+            super::prompt_optimize::run_prepared_text_task(&deps, &prepared, &command),
+        ).await.command();
+    }
+    super::prompt_optimize::optimize_video_prompt(&deps, command, client_task_id)
         .await
         .command()
 }
@@ -888,7 +1086,21 @@ pub async fn start_text_generation(
     state: State<'_, BackendState>,
     command: super::prompt_optimize::StartTextGenerationCommand,
 ) -> CommandResult<String> {
+    let client_task_id = command.client_task_id.as_deref().map(uuid::Uuid::parse_str)
+        .transpose().map_err(|_| BackendError::validation("文本任务身份无效", json!({}))).command()?;
     let internal = super::prompt_optimize::start_text_generation_command(command);
+    let existing_task = || -> BackendResult<Option<String>> {
+        let Some(id) = client_task_id else { return Ok(None); };
+        let id = id.to_string();
+        match state.storage.get_task_progress(&id) {
+            Ok(task) if task.summary.operation == GenerationOperation::TextGeneration
+                && task.logical_request == serde_json::to_value(&internal)? => Ok(Some(id)),
+            Ok(_) => Err(BackendError::Conflict("文本任务身份已被另一份请求使用。".into())),
+            Err(BackendError::NotFound(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    };
+    if let Some(id) = existing_task().command()? { return Ok(id); }
     let deps = super::prompt_optimize::PromptVisionDeps {
         app: &app,
         storage: &state.storage,
@@ -899,9 +1111,15 @@ pub async fn start_text_generation(
         local_base64_assets: &state.local_base64_assets,
         local_results: &state.local_results,
     };
-    let prepared = match super::prompt_optimize::prepare_text_task(&deps, &internal) {
+    let prepared = match super::prompt_optimize::prepare_text_task(&deps, &internal, client_task_id) {
         Ok(prepared) => prepared,
-        Err(error) => return Err(error).command(),
+        Err(error) => {
+            // A concurrent caller may have won the task insert for this same identity.
+            return match existing_task().command()? {
+                Some(id) => Ok(id),
+                None => Err(error).command(),
+            };
+        }
     };
     let task_id = prepared.task_id.clone();
     let logged_task_id = task_id.clone();
@@ -920,7 +1138,7 @@ pub async fn start_text_generation(
         if let Err(error) =
             super::prompt_optimize::run_prepared_text_task(&deps, &prepared, &internal).await
         {
-            error!("[generation] 创作台文本生成失败: taskId={logged_task_id}, {error}");
+            error!("[generation] 文本生成失败: taskId={logged_task_id}, {error}");
         }
     });
     Ok(task_id)
@@ -949,6 +1167,99 @@ pub async fn translate_canvas_text(
 }
 
 #[tauri::command]
+pub async fn list_canvas_history_media(
+    state: State<'_, BackendState>,
+    media_type: Option<super::types::MediaType>,
+    page: u32,
+    page_size: u32,
+    canvas_id: Option<String>,
+    oldest_first: Option<bool>,
+    include_unsaved_video: Option<bool>,
+) -> CommandResult<super::types::CanvasHistoryMediaPage> {
+    state.storage.list_canvas_history_media(
+        media_type, page, page_size, canvas_id.as_deref(), oldest_first.unwrap_or(false),
+        include_unsaved_video.unwrap_or(false),
+    ).command()
+}
+
+#[tauri::command]
+pub async fn remove_canvas_history_media(
+    state: State<'_, BackendState>,
+    task_id: String,
+    result_index: u32,
+) -> CommandResult<()> {
+    state.storage.remove_canvas_history_media(&task_id, result_index).command()
+}
+
+#[tauri::command]
+pub async fn parse_canvas_upload_document(request: tauri::ipc::Request<'_>) -> CommandResult<String> {
+    let extension = request.headers().get("x-document-extension").and_then(|value| value.to_str().ok())
+        .ok_or_else(|| BackendError::validation("缺少文档格式", Value::Null).payload())?
+        .to_owned();
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(BackendError::validation("缺少文档内容", Value::Null).payload());
+    };
+    if bytes.len() > super::canvas_resource_documents::MAX_BYTES {
+        return Err(BackendError::validation("文档超过 25 MB", Value::Null).payload());
+    }
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || super::canvas_resource_documents::extract(&bytes, &extension))
+        .await
+        .map_err(|_| BackendError::protocol("文档解析进程异常", Value::Null).payload())?
+        .command()
+}
+
+#[tauri::command]
+pub async fn list_liblib_history(
+    state: State<'_, BackendState>,
+    query: super::liblib_history::HistoryQuery,
+) -> CommandResult<super::liblib_history::HistoryPage> {
+    super::liblib_history::list(&state, query).await.command()
+}
+
+#[tauri::command]
+pub async fn set_liblib_history_token(
+    state: State<'_, BackendState>,
+    token: Option<String>,
+) -> CommandResult<()> {
+    super::liblib_history::set_token(&state, token).command()
+}
+
+#[tauri::command]
+pub async fn materialize_liblib_toolbox_media(
+    state: State<'_, BackendState>,
+    asset_id: String,
+    media_type: super::types::MediaType,
+) -> CommandResult<String> {
+    let library = state.local_base64_assets.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        library.toolbox_preview_path(&asset_id, media_type).map(|path| path.to_string_lossy().into_owned())
+    }).await.map_err(|error| super::error::BackendError::Conflict(error.to_string())).and_then(|result| result);
+    result.command()
+}
+
+#[tauri::command]
+pub async fn read_liblib_toolbox(
+    state: State<'_, BackendState>,
+    operation: String,
+    team_id: Option<u64>,
+    workflow_uuid: Option<String>,
+) -> CommandResult<serde_json::Value> {
+    super::liblib_history::toolbox_request(&state, &operation, team_id, workflow_uuid.as_deref()).await.command()
+}
+
+#[tauri::command]
+pub async fn import_liblib_history_media(
+    state: State<'_, BackendState>,
+    url: String,
+    media_type: super::types::MediaType,
+    name: String,
+    group_id: Option<String>,
+) -> CommandResult<LocalBase64AssetRecord> {
+    super::liblib_history::import(&state, url, media_type, name, group_id).await.command()
+}
+
+#[tauri::command]
 pub async fn list_generation_tasks(
     state: State<'_, BackendState>,
     query: GenerationTaskListQuery,
@@ -972,14 +1283,13 @@ pub async fn get_generation_task_progress(
     state.tasks.get_progress(&task_id).command()
 }
 
-/// 取消在途生成任务：停止向供应商轮询、停止把产物写进磁盘。
-/// 终态任务（已成功/已失败）不动，历史保留。
+/// 请求供应商取消可取消的任务，按远端确认结果更新本地记录。
 #[tauri::command]
 pub async fn cancel_generation_task(
     state: State<'_, BackendState>,
     task_id: String,
 ) -> CommandResult<GenerationTaskDetail> {
-    state.tasks.cancel(&task_id).command()
+    state.tasks.cancel(&task_id).await.command()
 }
 
 #[tauri::command]
@@ -1000,6 +1310,24 @@ pub async fn list_remote_video_tasks(
     super::remote_video_tasks::list(&state.providers, &state.storage, &command)
         .await
         .command()
+}
+
+#[tauri::command]
+pub async fn restore_remote_video(
+    app: AppHandle,
+    state: State<'_, BackendState>,
+    command: super::remote_video_tasks::RestoreRemoteVideoCommand,
+) -> CommandResult<GenerationResultRecord> {
+    let result = super::remote_video_tasks::restore(&state, command).await.command()?;
+    let _ = app.emit("generation:result-saved", json!({ "taskId": result.task_id, "result": result }));
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn list_asset_library_accounts(
+    state: State<'_, BackendState>,
+) -> CommandResult<Vec<super::types::AssetLibraryAccount>> {
+    state.providers.asset_library_accounts().command()
 }
 
 #[tauri::command]
@@ -1212,12 +1540,14 @@ pub async fn pull_tos_bucket_assets(
             Ok(summary)
         }
         Err(bad_request) => {
-            let record = bad_request.runtime_record();
+            let payload = bad_request.payload();
             error!(
-                "[staging] pull_tos_bucket_assets 命令失败: 耗时 {}ms, 错误: {record}",
-                started_at.elapsed().as_millis()
+                "[staging] pull_tos_bucket_assets 命令失败: 耗时 {}ms, 错误类型={}, 错误: {}",
+                started_at.elapsed().as_millis(),
+                payload.kind,
+                payload.message
             );
-            Err(bad_request.payload())
+            Err(payload)
         }
     }
 }
@@ -1253,12 +1583,14 @@ pub fn start_staging_upload(
             job
         }
         Err(bad_request) => {
-            let record = bad_request.runtime_record();
+            let payload = bad_request.payload();
             error!(
-                "[staging] 暂存任务记录创建失败: 耗时 {}ms, 错误: {record}",
-                started_at.elapsed().as_millis()
+                "[staging] 暂存任务记录创建失败: 耗时 {}ms, 错误类型={}, 错误: {}",
+                started_at.elapsed().as_millis(),
+                payload.kind,
+                payload.message
             );
-            return Err(bad_request.payload());
+            return Err(payload);
         }
     };
 
@@ -1285,24 +1617,21 @@ pub fn start_staging_upload(
                 json!({ "jobId": spawned_job_id, "job": job })
             }
             Err(runtime_error) => {
-                let record = runtime_error.runtime_record();
+                let payload = runtime_error.payload();
                 error!(
-                    "[staging] 后台暂存执行失败: jobId={}, 总耗时 {}ms, 错误: {record}",
+                    "[staging] 后台暂存执行失败: jobId={}, 总耗时 {}ms, 错误类型={}, 错误: {}",
                     spawned_job_id,
-                    run_started_at.elapsed().as_millis()
+                    run_started_at.elapsed().as_millis(),
+                    payload.kind,
+                    payload.message
                 );
-                if matches!(
-                    &runtime_error,
-                    BackendError::Protocol { details, .. }
-                        if details.get("terminalStatus").and_then(Value::as_str)
-                            .is_some_and(|status| status.eq_ignore_ascii_case("TimedOut"))
-                ) {
-                    match storage.get_staging_job(&spawned_job_id) {
-                        Ok(job) => json!({ "jobId": spawned_job_id, "job": job }),
-                        Err(_) => json!({ "jobId": spawned_job_id, "error": record }),
+                // The persisted failure includes the stage that failed. Sending only the
+                // error would discard it and can make the UI stop polling before it reads it.
+                match storage.get_staging_job(&spawned_job_id) {
+                    Ok(job) if matches!(job.status, StagingStatus::Failed) && job.error.is_some() => {
+                        json!({ "jobId": spawned_job_id, "job": job })
                     }
-                } else {
-                    json!({ "jobId": spawned_job_id, "error": record })
+                    _ => json!({ "jobId": spawned_job_id, "error": runtime_error.runtime_record() }),
                 }
             }
         };
@@ -1346,11 +1675,15 @@ pub fn resume_staging_import(
             // 把前端仍在执行的任务误判为失败。
             Err(BackendError::Conflict(_)) => return,
             Err(runtime_error) => {
-                let record = runtime_error.runtime_record();
-                error!("[staging] 海外素材续查失败: jobId={spawned_job_id}, 错误: {record}");
+                let payload = runtime_error.payload();
+                error!(
+                    "[staging] 海外素材续查失败: jobId={spawned_job_id}, 错误类型={}, 错误: {}",
+                    payload.kind,
+                    payload.message
+                );
                 match storage.get_staging_job(&spawned_job_id) {
                     Ok(job) => json!({ "jobId": spawned_job_id, "job": job }),
-                    Err(_) => json!({ "jobId": spawned_job_id, "error": record }),
+                    Err(_) => json!({ "jobId": spawned_job_id, "error": runtime_error.runtime_record() }),
                 }
             }
         };
@@ -1375,9 +1708,10 @@ pub fn list_local_assets(
 pub async fn import_local_base64_asset(
     state: State<'_, BackendState>,
     command: ImportLocalBase64AssetCommand,
+    canvas_id: Option<String>,
 ) -> CommandResult<LocalBase64AssetRecord> {
     let library = state.local_base64_assets.clone();
-    tauri::async_runtime::spawn_blocking(move || library.import(command))
+    tauri::async_runtime::spawn_blocking(move || library.import_in_canvas(command, canvas_id.as_deref()))
         .await
         .map_err(|error| {
             BackendError::Conflict(format!("local import worker failed: {error}")).payload()
@@ -1413,11 +1747,44 @@ pub async fn verify_generation_material(
 }
 
 #[tauri::command]
-pub fn list_local_base64_assets(
+pub async fn list_local_base64_assets(
     state: State<'_, BackendState>,
     query: Option<LocalAssetListQuery>,
 ) -> CommandResult<LocalBase64AssetPage> {
     state.local_base64_assets.list(query).command()
+}
+
+#[tauri::command]
+pub async fn list_local_asset_tags(
+    state: State<'_, BackendState>,
+    asset_id: Option<String>,
+) -> CommandResult<Vec<String>> {
+    state.storage.list_local_asset_tags(asset_id.as_deref()).command()
+}
+
+#[tauri::command]
+pub async fn remove_canvas_uploaded_media(
+    state: State<'_, BackendState>,
+    asset_id: String,
+    canvas_id: Option<String>,
+) -> CommandResult<()> {
+    state.storage.remove_canvas_uploaded_media(&asset_id, canvas_id.as_deref()).command()
+}
+
+#[tauri::command]
+pub async fn create_local_asset_tag(state: State<'_, BackendState>, name: String) -> CommandResult<()> {
+    state.storage.create_local_asset_tag(&name).command()
+}
+
+#[tauri::command]
+pub async fn update_local_asset_metadata(
+    state: State<'_, BackendState>,
+    asset_id: String,
+    name: String,
+    group_id: Option<String>,
+    tags: Vec<String>,
+) -> CommandResult<()> {
+    state.storage.update_local_asset_metadata(&asset_id, &name, group_id.as_deref(), &tags).command()
 }
 
 #[tauri::command]
@@ -1504,12 +1871,14 @@ pub fn refresh_local_asset_media(
             Ok(url)
         }
         Err(error) => {
-            let record = error.runtime_record();
+            let payload = error.payload();
             error!(
-                "[staging] refresh_local_asset_media 命令失败: stagingJobId={staging_job_id}, 耗时 {}ms, 错误: {record}",
-                started_at.elapsed().as_millis()
+                "[staging] refresh_local_asset_media 命令失败: stagingJobId={staging_job_id}, 耗时 {}ms, 错误类型={}, 错误: {}",
+                started_at.elapsed().as_millis(),
+                payload.kind,
+                payload.message
             );
-            Err(error.payload())
+            Err(payload)
         }
     }
 }
@@ -1529,9 +1898,10 @@ pub fn refresh_staging_object_url(
 pub fn resolve_imported_asset_source(
     state: State<'_, BackendState>,
     asset_id: String,
+    provider_connection_id: Option<String>,
 ) -> CommandResult<Option<ImportedAssetSource>> {
     let started_at = std::time::Instant::now();
-    match state.staging.imported_asset_source(&asset_id) {
+    match state.staging.imported_asset_source(&asset_id, provider_connection_id.as_deref()) {
         Ok(source) => {
             info!(
                 "[staging] resolve_imported_asset_source 命令成功: assetId={}, 找到原件={}, 耗时 {}ms",
@@ -1542,13 +1912,15 @@ pub fn resolve_imported_asset_source(
             Ok(source)
         }
         Err(error) => {
-            let record = error.runtime_record();
+            let payload = error.payload();
             error!(
-                "[staging] resolve_imported_asset_source 命令失败: assetId={}, 耗时 {}ms, 错误: {record}",
+                "[staging] resolve_imported_asset_source 命令失败: assetId={}, 耗时 {}ms, 错误类型={}, 错误: {}",
                 asset_id.trim(),
-                started_at.elapsed().as_millis()
+                started_at.elapsed().as_millis(),
+                payload.kind,
+                payload.message
             );
-            Err(error.payload())
+            Err(payload)
         }
     }
 }
@@ -1570,12 +1942,14 @@ pub fn list_asset_import_outputs(
             Ok(records)
         }
         Err(error) => {
-            let record = error.runtime_record();
+            let payload = error.payload();
             error!(
-                "[staging] list_asset_import_outputs 命令失败: 耗时 {}ms, 错误: {record}",
-                started_at.elapsed().as_millis()
+                "[staging] list_asset_import_outputs 命令失败: 耗时 {}ms, 错误类型={}, 错误: {}",
+                started_at.elapsed().as_millis(),
+                payload.kind,
+                payload.message
             );
-            Err(error.payload())
+            Err(payload)
         }
     }
 }
@@ -1604,13 +1978,15 @@ pub fn get_staging_job(
             Ok(job)
         }
         Err(not_found) => {
-            let record = not_found.runtime_record();
+            let payload = not_found.payload();
             error!(
-                "[staging] get_staging_job 命令失败: jobId={}, 耗时 {}ms, 错误: {record}",
+                "[staging] get_staging_job 命令失败: jobId={}, 耗时 {}ms, 错误类型={}, 错误: {}",
                 job_id,
-                started_at.elapsed().as_millis()
+                started_at.elapsed().as_millis(),
+                payload.kind,
+                payload.message
             );
-            Err(not_found.payload())
+            Err(payload)
         }
     }
 }
@@ -1681,92 +2057,6 @@ fn validate_provider_command(
     }
     ProviderAdapterKind::require(&command.adapter_id)?
         .normalize_base_url(command.base_url.clone())?;
-    Ok(())
-}
-
-fn validate_model_selections(
-    command: &ReplaceProviderModelBindingsCommand,
-) -> Result<(), BackendError> {
-    if command.provider_connection_id.trim().is_empty() {
-        return Err(BackendError::validation(
-            "provider connection id must not be empty",
-            json!({ "command": command }),
-        ));
-    }
-
-    let mut model_ids = std::collections::HashSet::new();
-    for selection in &command.selections {
-        if selection.model_definition_id.trim().is_empty()
-            || selection.display_name.trim().is_empty()
-            || selection.remote_model_id.trim().is_empty()
-        {
-            return Err(BackendError::validation(
-                "selected model requires ids and a display name",
-                json!({ "selection": selection }),
-            ));
-        }
-        if selection.enabled != !selection.enabled_operations.is_empty() {
-            return Err(BackendError::validation(
-                "enabled models require operations and disabled models must not expose operations",
-                json!({ "selection": selection }),
-            ));
-        }
-        if !model_ids.insert(selection.model_definition_id.as_str()) {
-            return Err(BackendError::validation(
-                "selected model definition ids must be unique",
-                json!({ "modelDefinitionId": selection.model_definition_id }),
-            ));
-        }
-        let expected_model_definition_id = provider_scoped_model_definition_id(
-            &command.provider_connection_id,
-            &selection.remote_model_id,
-        );
-        if selection.model_definition_id != expected_model_definition_id {
-            return Err(BackendError::validation(
-                "selected model definition must be scoped to its provider connection",
-                json!({
-                    "providerConnectionId": command.provider_connection_id,
-                    "remoteModelId": selection.remote_model_id,
-                    "modelDefinitionId": selection.model_definition_id,
-                    "expectedModelDefinitionId": expected_model_definition_id
-                }),
-            ));
-        }
-        let has_image_operation = selection.enabled_operations.iter().any(|operation| {
-            matches!(
-                operation,
-                GenerationOperation::TextToImage | GenerationOperation::ImageToImage
-            )
-        });
-        let has_video_operation = selection
-            .enabled_operations
-            .contains(&GenerationOperation::VideoGeneration);
-        if has_image_operation && has_video_operation {
-            return Err(BackendError::validation(
-                "a saved model must be classified as either an image model or a video model",
-                json!({
-                    "modelDefinitionId": selection.model_definition_id,
-                    "enabledOperations": selection.enabled_operations
-                }),
-            ));
-        }
-        if !selection.operation_schema.is_null() && !selection.operation_schema.is_object() {
-            return Err(BackendError::validation(
-                "selected model operation schema must be a JSON object",
-                json!({
-                    "modelDefinitionId": selection.model_definition_id,
-                    "operationSchema": selection.operation_schema
-                }),
-            ));
-        }
-        if selection.enabled {
-            validate_schema_for_operations(
-                &selection.operation_schema,
-                &selection.remote_model_id,
-                &selection.enabled_operations,
-            )?;
-        }
-    }
     Ok(())
 }
 

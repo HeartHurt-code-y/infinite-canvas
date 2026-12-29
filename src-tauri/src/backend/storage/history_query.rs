@@ -75,9 +75,21 @@ pub(super) fn tasks(
         query.created_from,
         query.created_to,
     )?;
+    if let Some(media_type) = query.saved_media_type {
+        filters.push(
+            "EXISTS (SELECT 1 FROM generation_results r WHERE r.task_id = generation_tasks.id
+                     AND r.media_type = ? AND r.save_status = 'succeeded' AND r.final_path IS NOT NULL)",
+            [media_type.as_str().to_owned().into()],
+        );
+    }
+    let (cursor_predicate, direction) = if query.oldest_first {
+        ("(created_at > ? OR (created_at = ? AND id > ?))", "ASC")
+    } else {
+        ("(created_at < ? OR (created_at = ? AND id > ?))", "DESC")
+    };
     if let Some(cursor) = &query.cursor {
         filters.push(
-            "(created_at < ? OR (created_at = ? AND id > ?))",
+            cursor_predicate,
             [
                 cursor.created_at.into(),
                 cursor.created_at.into(),
@@ -100,7 +112,7 @@ pub(super) fn tasks(
         );
     }
     let sql = format!(
-        "{} ORDER BY created_at DESC, id ASC LIMIT ?",
+        "{} ORDER BY created_at {direction}, id ASC LIMIT ?",
         task_summary_sql(&filters.where_clause()),
     );
     filters.parameters.push(fetch_limit.into());

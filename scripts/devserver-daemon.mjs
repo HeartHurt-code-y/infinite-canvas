@@ -1,14 +1,10 @@
 /*
  * 以脱离 DSH 作业树的方式管理画布 dev server。
  *
- * 用法：node scripts/devserver-daemon.mjs start|stop|status
+ * 用法：bun scripts/devserver-daemon.mjs start|stop|status
  *
- * 为什么需要它：用后台作业（`run_in_background`）起的 vite 会挂在作业进程树下，
- * 已经两次在没有报错的情况下被整个终止（exit -1，日志停在依赖预打包阶段）。
- * 这里用 detached + unref 起独立进程，生命周期与作业树无关。
- *
- * 状态与日志刻意放在仓库之外：vite 会监听项目目录，把日志写在项目里会让它
- * 监听一个自己不断写入的文件，正是本仓库多次 EBUSY 退出的成因。
+ * 使用独立进程，让 Bun 前端继续服务后续打开的桌面窗口。
+ * 状态与日志独立于项目源码。
  */
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -17,10 +13,11 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const STATE = join(homedir(), ".dsh", "tmp", "canvas-devserver");
+const PORT = Number(process.env.CANVAS_DEV_PORT ?? process.env.PORT ?? 1420);
+const stateRoot = join(homedir(), ".dsh", "tmp", "canvas-devserver");
+const STATE = PORT === 1420 ? stateRoot : join(stateRoot, String(PORT));
 const PID_FILE = join(STATE, "devserver.pid");
 const LOG_FILE = join(STATE, "devserver.log");
-const PORT = Number(process.env.CANVAS_DEV_PORT ?? 1420);
 
 const isAlive = (pid) => {
   try {
@@ -55,14 +52,7 @@ if (command === "start") {
   const out = openSync(LOG_FILE, "w");
   const child = spawn(
     process.execPath,
-    [
-      join(ROOT, "node_modules/vite/bin/vite.js"),
-      "--port",
-      String(PORT),
-      "--strictPort",
-      "--clearScreen",
-      "false",
-    ],
+    [join(ROOT, "scripts", "frontend.ts"), "dev"],
     { cwd: ROOT, detached: true, stdio: ["ignore", out, out], windowsHide: true },
   );
   child.unref();

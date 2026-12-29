@@ -1,15 +1,12 @@
 [package]
 name = "infinite-canvas"
-version = "1.2.1"
+version = "2.6.5"
 description = "A Tauri desktop application for an infinite canvas"
 # publish = false 的私有应用；此字段仅为满足 cargo-deny 许可证治理。
 license = "MIT"
 edition = "2024"
-# edition 2024 本身要求 1.85，但本仓库的代码在用 let-chains（`if let … && let …`，
-# 2024 版稳定于 Rust 1.88）；依赖里 `notify-rust 4.18`（经 tauri-plugin-notification）
-# 又要求 1.89。MSRV 声明要覆盖真正能编过这份代码的最低版本，否则用 1.88 的机器
-# 会在依赖解析阶段撞上 "requires rustc 1.89.0 or newer" 这种难以定位的报错。
-rust-version = "1.89"
+# Tauri 2.13 和 Wry 0.58 要求 Rust 1.92 或更新版本。
+rust-version = "1.92"
 publish = false
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -19,16 +16,20 @@ publish = false
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "infinite_canvas_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Windows and macOS link this crate into the desktop executable through its rlib.
+crate-type = ["rlib"]
+
+[features]
+partner-license = []
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2.8.0", features = [] }
 sha2 = "0.10"
 serde_json = "1"
 hex = "0.4"
 
 [dependencies]
-tauri = { version = "2", features = ["protocol-asset"] }
+tauri = { version = "2.13.0", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -40,6 +41,9 @@ futures-util = "0.3"
 fs2 = "0.4.3"
 hex = "0.4"
 hmac = "0.12"
+# 与 reqwest 共用系统代理匹配规则和流式请求体，保留 NO_PROXY 与文件流。
+hyper-util = { version = "0.1", features = ["client-proxy", "client-proxy-system"] }
+http-body-util = "0.1"
 minisign-verify = "0.2.5"
 dirs = "6"
 dunce = "1.0.5"
@@ -47,6 +51,7 @@ infer = "0.19"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "tiff"] }
 rand = "0.9"
 regex = "1"
+ring = "0.17"
 # system-proxy: 启用 Windows 注册表 / macOS 系统配置代理读取（企业代理环境适配；
 # 环境变量 HTTP_PROXY/HTTPS_PROXY/NO_PROXY 由 reqwest 默认自动读取）
 # rustls-tls-native-roots: 信任操作系统证书存储（企业 MITM 解密代理把根证书装入
@@ -61,8 +66,9 @@ tokio-util = { version = "0.7", features = ["io"] }
 url = "2"
 uuid = { version = "1", features = ["serde", "v4"] }
 tauri-plugin-clipboard-manager = "2"
-tauri-plugin-dialog = "2"
-tauri-plugin-fs = "2"
+# Linux 文件对话框走桌面 Portal，避免 rfd 的 GTK 0.18 与 Tauri 的 GTK 0.19 冲突。
+tauri-plugin-dialog = { version = "2.8.4", default-features = false, features = ["xdg-portal"] }
+tauri-plugin-fs = "2.7.1"
 tauri-plugin-http = "2"
 tauri-plugin-log = "2"
 tauri-plugin-notification = "2"
@@ -76,10 +82,14 @@ tar = "0.4"
 unicode-normalization = "0.1"
 ttf-parser = "0.25.1"
 ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
+lopdf = { version = "0.47.0", default-features = false }
+rust-docx = { version = "0.3.1", default-features = false }
+rust-pptx = { version = "0.4.1", default-features = false }
+rtf-parser-tt = "0.6.0"
+calamine = { version = "0.31.0", default-features = false }
 
-# 原先这里有 [dev-dependencies] tokio（macros / rt-multi-thread / test-util），
-# 只为 `#[tokio::test]` 与时间暂停服务。测试资产已整体移除，生产代码也不用
-# tokio 的 macros / rt-multi-thread（异步走 tauri::async_runtime），故整段删除。
+[dev-dependencies]
+proptest = "1"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"
@@ -112,6 +122,11 @@ keyring = { version = "3.6.3", default-features = false }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# dev 构建只保留行号级符号：全量 DWARF 会让 debug 产物多出十几 GB PDB，
+# 并明显拖慢 rustc 与链接。需要变量级调试时临时改回 debug = true。
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.release]
 codegen-units = 1
 lto = true
@@ -133,14 +148,8 @@ opt-level = "s"
 debug = "line-tables-only"
 strip = "debuginfo"
 
-# 本地 fork 的 wry 0.55.1：macOS 自定义协议回写路径做一组「不再 abort 进程」的补丁（详见
-# vendor/wry/VENDORED-PATCH.md）：
-# 1) Foundation 的 NSData / NSHTTPURLResponse 调用全部包进 objc2::exception::catch，
-#    避免 NSException 穿过 Rust 帧直接把进程 abort（wry 上游 0.55/0.57 都未覆盖）；
-# 2) 响应体所有权直接转移进 NSData（等价 wry 0.57），去掉每个响应的二次整包拷贝，
-#    降低大图/大视频预览的瞬时内存峰值；
-# 3) 主线程回调里（start_task / 404 应答）不再有 unwrap 等 Rust panic 点，锁中毒也不再
-#    让后续协议永久 panic。
-# 升级 tauri/wry 时必须先评估上游是否已修复，再按 VENDORED-PATCH.md 重打补丁。
+# Wry 0.58.2 上游已接管响应体所有权转移和异步协议任务的回收。
+# 本地补丁保留 macOS Foundation 异常和 WKURLSchemeHandler 的请求容错，详见
+# vendor/wry/VENDORED-PATCH.md。升级时以对应上游版本为基准移植仍需要的补丁。
 [patch.crates-io]
 wry = { path = "vendor/wry" }

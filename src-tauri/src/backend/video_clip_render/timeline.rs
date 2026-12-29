@@ -17,13 +17,50 @@ pub struct ClipOverlay {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ClipAudio {
+    pub id: String, pub target: MediaReferenceTarget, pub name: String, pub source_identity: String,
+    pub offset: f64, pub start: f64, pub end: f64, pub volume: f64, pub fade: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<ClipAudioRole>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub speed: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub muted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub fade_in: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub fade_out: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipAudioRole { Narration, BackgroundMusic, SoundEffect }
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipVisualMode { BRoll, PictureInPicture }
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipVisualCorner { TopLeft, TopRight, BottomLeft, BottomRight }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipVisual {
+    pub id: String, pub target: MediaReferenceTarget, pub source_identity: String, pub name: String,
+    pub offset: f64, pub start: f64, pub end: f64, pub mode: ClipVisualMode,
+    pub corner: ClipVisualCorner, pub scale: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ClipTimelineSettings {
     pub format: String, pub subtitles: String, pub overlays: Vec<ClipOverlay>,
     #[serde(default)] pub muted: bool,
     #[serde(default)] pub instructions: String,
+    #[serde(default)] pub audio: Vec<ClipAudio>,
+    #[serde(default)] pub visuals: Vec<ClipVisual>,
+    #[serde(default)] pub audio_muted: bool,
+    #[serde(default)] pub local_only: bool,
 }
 impl Default for ClipTimelineSettings {
-    fn default() -> Self { Self { format: "mp4".into(), subtitles: "soft".into(), overlays: Vec::new(), muted: false, instructions: String::new() } }
+    fn default() -> Self { Self { format: "mp4".into(), subtitles: "soft".into(), overlays: Vec::new(), muted: false, instructions: String::new(), audio: Vec::new(), visuals: Vec::new(), audio_muted: false, local_only: false } }
 }
 impl ClipTimelineSettings {
     pub(super) fn validate(&self) -> BackendResult<()> {
@@ -31,6 +68,22 @@ impl ClipTimelineSettings {
             return Err(invalid("剪辑导出格式或字幕设置无效"));
         }
         let mut ids = std::collections::HashSet::new();
+        if self.audio.len() > 30 || self.audio.iter().any(|track| track.id.is_empty() || !ids.insert(&track.id)
+            || track.target.media_type() != MediaType::Audio || track.source_identity.is_empty()
+            || !track.start.is_finite() || !track.end.is_finite() || track.start < 0.0 || track.end - track.start < 0.04
+            || !(0.0..300.0).contains(&track.offset) || !(0.0..=2.0).contains(&track.volume)
+            || track.speed.is_some_and(|speed| !(0.5..=2.0).contains(&speed))
+            || [track.fade_in, track.fade_out].into_iter().flatten().any(|fade| !(0.0..=300.0).contains(&fade))) {
+            return Err(invalid("音频轨无效：请检查素材、裁切范围、轨道位置与音量"));
+        }
+        ids.clear();
+        if self.visuals.len() > 30 || self.visuals.iter().any(|track| track.id.is_empty() || !ids.insert(&track.id)
+            || track.target.media_type() != MediaType::Video || track.source_identity.is_empty()
+            || !track.start.is_finite() || !track.end.is_finite() || track.start < 0.0 || track.end - track.start < 0.04
+            || !(0.0..300.0).contains(&track.offset) || !(0.15..=0.75).contains(&track.scale)) {
+            return Err(invalid("补充画面轨无效：请检查视频素材、裁切范围、起始时间和画中画大小"));
+        }
+        ids.clear();
         for item in &self.overlays {
             typography::validate(item)?;
             if item.id.is_empty() || !ids.insert(&item.id) || !matches!(item.kind.as_str(), "text" | "subtitle")
@@ -51,6 +104,129 @@ pub(super) fn overlap(left: &ClipEdit, right: &ClipEdit) -> f64 {
 }
 
 impl ClipRenderService {
+    pub async fn probe_clip_audio(&self, target: MediaReferenceTarget) -> BackendResult<super::super::video_preparation::VideoPreparationProbe> {
+        if target.media_type() != MediaType::Audio { return Err(invalid("音频轨需要音频素材")); }
+        let source = self.inner.sources.prepare_media(&target).await?;
+        let result = async {
+            let ffmpeg = self.inner.engine.ensure_ffmpeg().await?;
+            let identity = source_signature(&source.path).await?;
+            let mut probe = probe_path(&ffmpeg, &source.path).await?;
+            if probe.audio_streams.is_empty() || identity != source_signature(&source.path).await? {
+                return Err(invalid("音频已变化或没有可读取的音轨"));
+            }
+            probe.source_identity = identity;
+            Ok(probe)
+        }.await;
+        let released = self.inner.sources.release(&source.preview_id).await;
+        let probe = result?;
+        released?;
+        Ok(probe)
+    }
+
+    async fn mix_timeline_audio(&self, settings: &ClipTimelineSettings, ffmpeg: &Path, directory: &Path, elapsed: f64, cancel: &AtomicBool) -> BackendResult<bool> {
+        let tracks: Vec<_> = settings.audio.iter().filter(|track| !settings.audio_muted && !track.muted.unwrap_or(false) && track.offset < elapsed && track.volume > 0.0).collect();
+        if tracks.is_empty() { return Ok(false); }
+        let mut args = vec!["-i".into(), "joined.mp4".into()];
+        let mut graph = String::from("[0:a:0]aresample=48000,aformat=channel_layouts=stereo[original];");
+        let mut inputs = String::from("[original]");
+        for (index, track) in tracks.iter().enumerate() {
+            check_cancel(cancel)?;
+            let source = self.inner.sources.prepare_media(&track.target).await?;
+            let file = format!("soundtrack-{index}");
+            let path = directory.join(&file);
+            let result: BackendResult<()> = async {
+                tokio::fs::copy(&source.path, &path).await?;
+                if source_signature(&path.to_string_lossy()).await? != track.source_identity {
+                    return Err(invalid(format!("「{}」的音频文件已变化，请重新添加", track.name)));
+                }
+                let probe = probe_path(ffmpeg, &path.to_string_lossy()).await?;
+                if probe.audio_streams.is_empty() || track.end > probe.duration_seconds + 0.05 {
+                    return Err(invalid(format!("「{}」的裁切范围超出实际音频时长", track.name)));
+                }
+                Ok(())
+            }.await;
+            let released = self.inner.sources.release(&source.preview_id).await;
+            result?;
+            released?;
+            let duration = track.end - track.start;
+            let speed = track.speed.unwrap_or(1.0);
+            let played = duration / speed;
+            args.extend(["-ss".into(), track.start.to_string(), "-i".into(), file]);
+            graph.push_str(&format!("[{}:a:0]aresample=48000,aformat=channel_layouts=stereo,atrim=duration={duration},asetpts=PTS-STARTPTS,volume={}", index + 1, track.volume));
+            if speed != 1.0 { graph.push_str(&format!(",atempo={speed}")); }
+            let default_fade = if track.fade { 0.3_f64.min(played / 2.0) } else { 0.0 };
+            let fade_in = track.fade_in.unwrap_or(default_fade).min(played);
+            let fade_out = track.fade_out.unwrap_or(default_fade).min(played);
+            if fade_in > 0.0 { graph.push_str(&format!(",afade=t=in:d={fade_in}")); }
+            if fade_out > 0.0 { graph.push_str(&format!(",afade=t=out:st={}:d={fade_out}", played - fade_out)); }
+            graph.push_str(&format!(",adelay={}:all=1[m{index}];", (track.offset * 1000.0).round() as u32));
+            inputs.push_str(&format!("[m{index}]"));
+        }
+        graph.push_str(&format!("{inputs}amix=inputs={}:duration=first:normalize=0,alimiter=limit=0.98:level=0:latency=1[mix]", tracks.len() + 1));
+        args.extend(["-filter_complex".into(), graph, "-map".into(), "[mix]".into(), "-t".into(), elapsed.to_string(), "-c:a".into(), "pcm_s16le".into(), "mixed.wav".into()]);
+        self.ffmpeg(ffmpeg, directory, args, cancel).await?;
+        Ok(true)
+    }
+
+    async fn composite_timeline_visuals(
+        &self, settings: &ClipTimelineSettings, ffmpeg: &Path, directory: &Path,
+        elapsed: f64, size: (u32, u32), cancel: &AtomicBool,
+    ) -> BackendResult<&'static str> {
+        let tracks: Vec<_> = settings.visuals.iter().filter(|track| elapsed - track.offset >= 0.04).collect();
+        if tracks.is_empty() { return Ok("joined.mp4"); }
+        let (width, height) = size;
+        let even = |value: f64| ((value / 2.0).round() as u32 * 2).max(2);
+        let margin = even(f64::from(width.min(height)) * 0.025);
+        let mut args = vec!["-filter_complex_threads".into(), "1".into(), "-i".into(), "joined.mp4".into()];
+        let mut graph = String::from("[0:v:0]settb=AVTB,setpts=PTS-STARTPTS[base0];");
+        for (index, track) in tracks.iter().enumerate() {
+            check_cancel(cancel)?;
+            let source = self.inner.sources.prepare_media(&track.target).await?;
+            let file = format!("visual-source-{index}");
+            let path = directory.join(&file);
+            let prepared: BackendResult<()> = async {
+                tokio::fs::copy(&source.path, &path).await?;
+                let local = path.to_string_lossy();
+                if source_signature(&local).await? != track.source_identity {
+                    return Err(invalid(format!("「{}」的视频文件已变化，请重新添加", track.name)));
+                }
+                let metadata = probe_path(ffmpeg, &local).await?;
+                if metadata.width == 0 || metadata.height == 0 || track.end > metadata.duration_seconds + 0.05 {
+                    return Err(invalid(format!("「{}」的裁切范围超出实际视频时长", track.name)));
+                }
+                Ok(())
+            }.await;
+            let released = self.inner.sources.release(&source.preview_id).await;
+            prepared?;
+            released?;
+            let duration = (track.end - track.start).min(elapsed - track.offset);
+            let until = track.offset + duration;
+            let next = index + 1;
+            let (framing, x, y) = match track.mode {
+                ClipVisualMode::BRoll => (format!("scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}"), 0, 0),
+                ClipVisualMode::PictureInPicture => {
+                    let w = even(f64::from(width) * track.scale);
+                    let h = even(f64::from(height) * track.scale);
+                    let x = match track.corner { ClipVisualCorner::TopLeft | ClipVisualCorner::BottomLeft => margin, _ => width - w - margin };
+                    let y = match track.corner { ClipVisualCorner::TopLeft | ClipVisualCorner::TopRight => margin, _ => height - h - margin };
+                    (format!("scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black"), x, y)
+                }
+            };
+            args.extend(["-ss".into(), track.start.to_string(), "-i".into(), file]);
+            graph.push_str(&format!(
+                "[{next}:v:0]trim=duration={duration},settb=AVTB,setpts=PTS-STARTPTS+{offset}/TB,{framing},setsar=1[ins{index}];\
+                 [base{index}][ins{index}]overlay={x}:{y}:eof_action=pass:repeatlast=0:enable='gte(t,{offset})*lt(t,{until})'[base{next}];",
+                offset = track.offset,
+            ));
+        }
+        args.extend(["-filter_complex".into(), graph.trim_end_matches(';').into(), "-map".into(), format!("[base{}]", tracks.len()),
+            "-map".into(), "0:a:0".into(), "-t".into(), elapsed.to_string(), "-c:v".into(), "libx264".into(),
+            "-preset".into(), "fast".into(), "-crf".into(), "19".into(), "-pix_fmt".into(), "yuv420p".into(),
+            "-c:a".into(), "copy".into(), "visuals.mp4".into()]);
+        self.ffmpeg(ffmpeg, directory, args, cancel).await?;
+        Ok("visuals.mp4")
+    }
+
     pub(super) async fn finish_timeline(&self, id: &str, command: &StartClipRender, clips: Vec<ClipEdit>, ffmpeg: &Path, directory: &Path, cancel: &AtomicBool) -> BackendResult<()> {
         if clips.is_empty() { return Err(invalid("没有可导出的片段")); }
         let (width, height) = dimensions(&command.params);
@@ -129,15 +305,19 @@ impl ClipRenderService {
         let soft = command.settings.subtitles == "soft" && !srt.is_empty();
         let webm = command.settings.format == "webm";
         let filename = if webm { "output.webm" } else { "output.mp4" };
-        let mut args = vec!["-i".into(), "joined.mp4".into()];
+        let mixed = self.mix_timeline_audio(&command.settings, ffmpeg, directory, elapsed, cancel).await?;
+        let video = self.composite_timeline_visuals(&command.settings, ffmpeg, directory, elapsed, (width, height), cancel).await?;
+        let mut args = vec!["-i".into(), video.into()];
         if soft { args.extend(["-i".into(), "captions.srt".into()]); }
-        args.extend(["-map".into(), "0:v:0".into(), "-map".into(), "0:a:0".into()]);
+        if mixed { args.extend(["-i".into(), "mixed.wav".into()]); }
+        args.extend(["-map".into(), "0:v:0".into(), "-map".into(), if mixed && soft { "2:a:0" } else if mixed { "1:a:0" } else { "0:a:0" }.into()]);
         if ass_count > 0 { args.extend(["-vf".into(), "ass=overlays.ass:fontsdir=fonts".into()]); }
         if webm {
             args.extend(["-c:v".into(), "libvpx-vp9".into(), "-deadline".into(), "realtime".into(), "-cpu-used".into(), "5".into(), "-crf".into(), "32".into(), "-b:v".into(), "0".into(), "-c:a".into(), "libopus".into()]);
         } else if ass_count > 0 {
             args.extend(["-c:v".into(), "libx264".into(), "-preset".into(), "fast".into(), "-crf".into(), "20".into(), "-c:a".into(), "copy".into()]);
         } else { args.extend(["-c".into(), "copy".into()]); }
+        if mixed && !webm { args.extend(["-c:a".into(), "aac".into()]); }
         if soft { args.extend(["-map".into(), "1:0".into(), "-c:s".into(), if webm { "webvtt" } else { "mov_text" }.into(), "-metadata:s:s:0".into(), "language=zho".into()]); }
         args.extend(["-t".into(), elapsed.to_string()]);
         if !webm { args.extend(["-movflags".into(), "+faststart".into()]); }

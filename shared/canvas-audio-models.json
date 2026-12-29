@@ -1,0 +1,13 @@
+{
+  "mureka-8": { "tool": "music", "profile": "moyu_mureka_song_v1", "adapter": "moyu_v1", "name": "Mureka V8", "path": "/v1/song/generate", "observePath": "/v1/song/query/{task_id}", "musicInput": "lyrics" },
+  "mureka-9": { "tool": "music", "profile": "moyu_mureka_song_v1", "adapter": "moyu_v1", "name": "Mureka V9", "path": "/v1/song/generate", "observePath": "/v1/song/query/{task_id}", "musicInput": "lyrics" },
+  "moyu-minimax-voice-design": { "tool": "voiceDesign", "profile": "moyu_minimax_voice_design_v1", "adapter": "moyu_v1", "name": "MiniMax 音色设计", "path": "/v1/tts/voice_design" },
+  "moyu-seed-audio-sfx": { "tool": "soundEffect", "profile": "moyu_seed_audio_sfx_v1", "adapter": "moyu_v1", "name": "Seed Audio 1.0（音效）", "path": "/v1/tts/create" },
+  "minimax/music-2.6": { "tool": "music", "profile": "atlascloud_music_v1", "adapter": "atlascloud_v1", "name": "MiniMax Music 2.6", "path": "/api/v1/model/generateAudio", "observePath": "/api/v1/model/prediction/{task_id}", "musicInput": "instrumental" },
+  "minimax/music-3.0": { "tool": "music", "profile": "atlascloud_music_v1", "adapter": "atlascloud_v1", "name": "MiniMax Music 3.0", "path": "/api/v1/model/generateAudio", "observePath": "/api/v1/model/prediction/{task_id}" },
+  "bytedance/seed-audio-1.0": { "tool": "speech", "profile": "atlascloud_seed_audio_v1", "adapter": "atlascloud_v1", "name": "Seed Audio 1.0", "path": "/api/v1/model/generateAudio", "observePath": "/api/v1/model/prediction/{task_id}" },
+  "eleven_v3": { "tool": "speech", "profile": "elevenlabs_speech_v1", "adapter": "elevenlabs_v1", "name": "Eleven V3", "path": "/v1/text-to-speech/{voice_id}" },
+  "music_v2_5": { "tool": "music", "profile": "elevenlabs_music_v1", "adapter": "elevenlabs_v1", "name": "Eleven Music v2.5", "path": "/v1/music" },
+  "eleven_text_to_sound_v3": { "tool": "soundEffect", "profile": "elevenlabs_sfx_v1", "adapter": "elevenlabs_v1", "name": "Eleven SFX V3", "path": "/v1/sound-generation" },
+  "eleven_ttv_v3": { "tool": "voiceDesign", "profile": "elevenlabs_voice_design_v1", "adapter": "elevenlabs_v1", "name": "Eleven Voice Design V3", "path": "/v1/text-to-voice/design" }
+}

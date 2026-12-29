@@ -12,7 +12,14 @@ import {
   componentFileSha256,
 } from "./runtime-resources.mjs";
 import { buildLatestManifest } from "./write-latest-json.mjs";
-import { tosUpdatesPublicBaseUrl, tosUpdatesObjectKey } from "./tos-updates-config.mjs";
+import {
+  GITHUB_UPDATES_FEED_TAG,
+  githubAsciiAssetName,
+  githubFeedAssetName,
+  githubFeedUrl,
+  githubReleaseBaseUrl,
+  githubReleaseTag,
+} from "./github-updates-config.mjs";
 import {
   assertEditionSourcesUnchanged,
   collectEditionSourceFingerprint,
@@ -93,7 +100,7 @@ export function editionBuildPlan(
     ) &&
     !passthrough.includes("--no-bundle")
   )
-    passthrough.push("--bundles", "app,dmg");
+    passthrough.push("--bundles", "app");
   const targetDirectory = path.join(root, ".cache/tauri-editions", edition, "target");
   const generatedConfigPath = path.join(
     root,
@@ -245,8 +252,6 @@ export async function archiveEditionBundles(
     applicationVersion,
     root = COMPONENT_REPO_ROOT,
     sourceSnapshot,
-    createInstallDmg = async (options) =>
-      (await import("./create-macos-install-dmg.mjs")).createMacInstallDmg(options),
     createInstallPackage = async (options) =>
       (await import("./create-macos-install-package.mjs")).createMacInstallPackage(options),
   } = {},
@@ -287,7 +292,6 @@ export async function archiveEditionBundles(
           isMac &&
           !(
             (prefix === "macos" && /\.app\.tar\.gz(?:\.sig)?$/.test(name)) ||
-            (prefix === "dmg" && name.endsWith(".dmg")) ||
             (prefix === "pkg" && name.endsWith(".pkg"))
           )
         )
@@ -320,19 +324,6 @@ export async function archiveEditionBundles(
   if (isMac) {
     const appPath = path.join(bundleRoot, "macos", `${config.productName}.app`);
     await assertComponentRoot(appPath, root);
-    const dmgs = (await readdir(path.join(bundleRoot, "dmg"))).filter((name) =>
-      name.endsWith(".dmg"),
-    );
-    if (dmgs.length !== 1)
-      throw new Error(
-        "Mac edition requires exactly one Tauri DMG before embedding installation helpers",
-      );
-    await createInstallDmg({
-      filename: path.join(bundleRoot, "dmg", dmgs[0]),
-      appPath,
-      root,
-      platform: "darwin",
-    });
     const packageName = editionArtifactBasename("application.pkg", plan.edition, {
       platform: plan.platform,
       applicationVersion,
@@ -356,7 +347,6 @@ export async function archiveEditionBundles(
     if (!packageInfo.isFile() || packageInfo.isSymbolicLink() || packageInfo.size === 0)
       throw new Error("Mac edition requires a materialized nonempty installation PKG");
     await visit(path.join(bundleRoot, "macos"), "macos");
-    await visit(path.join(bundleRoot, "dmg"), "dmg");
     await visit(packageDirectory, "pkg");
   } else await visit(bundleRoot);
   if (artifacts.length) {
@@ -451,11 +441,13 @@ export async function writeOnlineEditionReleasePlan({
   const signed =
     installer && artifacts.some((artifact) => artifact.path === `${installer.path}.sig`);
   const channel = `${platform}-online`;
-  const baseUrl = `${tosUpdatesPublicBaseUrl()}/${channel}`;
+  const releaseTag = githubReleaseTag(applicationVersion);
+  const baseUrl = githubReleaseBaseUrl(releaseTag);
   let feed = null;
   if (signed) {
     const signature = (await readFile(path.join(output, `${installer.path}.sig`), "utf8")).trim();
     if (!signature) throw new Error("Online updater signature is empty");
+    const installerAssetName = githubAsciiAssetName(path.basename(installer.path));
     const latest = buildLatestManifest({
       version: applicationVersion,
       notes:
@@ -466,7 +458,7 @@ export async function writeOnlineEditionReleasePlan({
       pubDate: new Date().toISOString(),
       platforms: {
         [platform]: {
-          url: `${baseUrl}/${encodeURIComponent(path.basename(installer.path))}`,
+          url: `${baseUrl}/${encodeURIComponent(installerAssetName)}`,
           signature,
         },
       },
@@ -474,8 +466,8 @@ export async function writeOnlineEditionReleasePlan({
     await writeFile(path.join(output, "latest.json"), JSON.stringify(latest, null, 2) + "\n");
     feed = {
       localPath: path.join(output, "latest.json"),
-      objectKey: tosUpdatesObjectKey(`${channel}/latest.json`),
-      url: `${baseUrl}/latest.json`,
+      objectKey: `${GITHUB_UPDATES_FEED_TAG}/${githubFeedAssetName(channel)}`,
+      url: githubFeedUrl(channel),
     };
   }
   await writeFile(
@@ -489,14 +481,15 @@ export async function writeOnlineEditionReleasePlan({
         channel,
         feed,
         artifacts: artifacts.map((artifact) => {
-          const publicName =
+          const rawName =
             isMac && artifact.path === "helper/install-macos.sh"
               ? `install-macos-${applicationVersion}.sh`
               : path.basename(artifact.path);
+          const publicName = githubAsciiAssetName(rawName);
           return {
             ...artifact,
             localPath: path.join(output, artifact.path),
-            objectKey: tosUpdatesObjectKey(`${channel}/${publicName}`),
+            objectKey: `${releaseTag}/${publicName}`,
             url: `${baseUrl}/${encodeURIComponent(publicName)}`,
           };
         }),
@@ -543,7 +536,6 @@ export async function buildTauriEdition(edition, passthrough = [], options = {})
       applicationVersion,
       root,
       sourceSnapshot: sourceBefore,
-      ...(options.createInstallDmg ? { createInstallDmg: options.createInstallDmg } : {}),
       ...(options.createInstallPackage
         ? { createInstallPackage: options.createInstallPackage }
         : {}),

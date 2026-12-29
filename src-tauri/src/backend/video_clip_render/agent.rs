@@ -1,6 +1,7 @@
 //! Independent creative Agent. Public LibTV behaviour informs the five skills;
 //! the tool protocol and execution below are local implementations, not recovered server code.
 use super::*;
+use super::timeline::{ClipAudio, ClipAudioRole};
 use crate::backend::{prompt_optimize::{self, PromptReferenceInput, PromptVisionDeps},
     tasks::FrozenGenerationProfile, types::{ExplicitMediaInput, GenerationTaskStatus, SaveStatus},
     video_clip::{VideoClipMaterial, VideoClipMode}};
@@ -15,6 +16,7 @@ currentTimeline是用户当前编辑的轨道，按列表顺序，含真实sourc
 2. {"tool":"finish","summary":"简短创作方案","outputs":[{"title":"产物名","product":null,"shots":[{"source":0,"start":0.0,"end":3.0,"duration":3,"prompt":"画面与动作描述","narration":"旁白或空串","caption":"字幕或空串","volume":1.0,"fade":false}]}]} 提交可执行方案。
 source/product是素材清单里的0起序号，不是素材名。所有字段必须齐全。不输出shell、路径、网址、外部工具或其它JSON形状。
 默认/素材混剪只剪现有视频：每个shot的source必填，start/end在该视频允许范围内。只有一个output，product=null，narration为空。不得虚构画面时间、语音转录或音乐节拍；只见过抽帧不能声称看完整视频。
+soundtrackCuts是独立音乐轨在成片时间轴上实测的瞬态时间（秒）。非空时优先把硬切放到这些点附近，为本地卡点保留裁切余量。不要把素材自己的声音误当背景音乐。
 讲解/口播：每个shot的source=null，以prompt生成画面，以narration合成真实声音，再在本机配音。只生成一个output，product=null。每镜旁白须简短且能在镜头时长内说完，字幕优先与旁白一致。口播画面应为连续一致的同一位虚构讲述者，提示词写明台词与声音参考；口型能力由视频模型决定，不能承诺本地口型克隆。
 批量广告：每张产品图恰好一个output，product指对应图片，全部覆盖且不重复；source=null。每个产物只使用自己的产品图，参考视频用于节奏与运镜。narration为空，广告文案用caption。禁止跨产品混用外观。
 每产物1至12镜头，所有产物合计最多24个生成镜头；剪现有视频最多60段。每镜duration为1至30的整数秒，现有视频裁切可用小数且至少0.04秒。每产物总时长不超过300秒，目标时长0表示素材决定。每镜volume为0至2，caption最多2000字，narration最多500字。遵守所提供的模型时长参数，默认每镜4至8秒。最多4轮规划，信息足够就finish。不要向用户索要你已经得到的素材。"#;
@@ -41,6 +43,26 @@ pub struct AgentStep {
 pub struct AgentOutput {
     pub id: String, pub name: String, pub path: String,
     pub project_path: String, pub subtitle_path: String, pub duration_seconds: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mix_segments: Vec<MixSegment>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MixSegment {
+    pub path: String,
+    pub name: String,
+    pub duration_seconds: f64,
+    pub source_node_key: Option<String>,
+    pub clip: ClipEdit,
+    pub audio: Vec<MixSegmentAudio>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MixSegmentAudio {
+    pub path: String,
+    pub name: String,
+    pub source_node_key: Option<String>,
+    pub track: ClipAudio,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,6 +93,8 @@ pub(super) struct AgentState {
     video: Option<FrozenGenerationProfile>, speech: Option<FrozenGenerationProfile>,
     inputs: Vec<FrozenInput>, tasks: Vec<AgentTask>, observations: Vec<Value>,
     plan: Option<CreativePlan>, renders: Vec<String>,
+    #[serde(default)]
+    soundtrack_cuts: Option<Vec<f64>>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -116,6 +140,7 @@ impl ClipRenderService {
             video: if existing { None } else { Some(freeze(&request.video, GenerationOperation::VideoGeneration)?) },
             speech: if voice { Some(freeze(&request.speech, GenerationOperation::SpeechGeneration)?) } else { None },
             inputs: Vec::new(), tasks: Vec::new(), observations: Vec::new(), plan: None, renders: Vec::new(),
+            soundtrack_cuts: None,
         }))
     }
     fn agent_directory(&self, id: &str) -> PathBuf { self.inner.directory.join(format!("{id}.agent")) }
@@ -138,7 +163,7 @@ impl ClipRenderService {
         let Some(state) = record.agent_state else { return Ok(()); };
         for task in state.tasks {
             match self.inner.tasks.get_progress(&task.id) {
-                Ok(p) if !p.summary.status.is_terminal() => { self.inner.tasks.cancel(&task.id)?; },
+                Ok(p) if !p.summary.status.is_terminal() => { self.inner.tasks.stop_locally(&task.id)?; },
                 Ok(_) | Err(BackendError::NotFound(_)) => {}, Err(error) => return Err(error),
             }
         }
@@ -259,7 +284,11 @@ impl ClipRenderService {
         command.provider_connection_id = profile.provider.id.clone(); command.model_definition_id = profile.model_definition_id.clone();
         command.prompt = vec![PromptSegment::Text { text: prompt }]; command.explicit_media = media;
         command.parameters = parameters; command.generation_count = 1; command.video_task_type = None;
-        command.camera_control_snapshot = None; command.image_preset_snapshot = None; command.workflow_run_id = None;
+        command.camera_control_snapshot = None;
+        command.multi_angle_snapshot = None;
+        command.relight_snapshot = None;
+        command.image_preset_snapshot = None;
+        command.workflow_run_id = None;
         command.model_operation_schema_snapshot = None; command.output_name = Some(name.into());
         Ok(command)
     }
@@ -365,7 +394,8 @@ impl ClipRenderService {
             let input = serde_json::to_string(&json!({"mode":request.mode,"brief":brief,"targetSeconds":record.command.params.duration_seconds,
                 "aspectRatio":record.command.params.aspect_ratio,"resolution":record.command.params.resolution,"materials":manifest,
                 "videoParameters":state.video.as_ref().map(|p| &p.operation_schema["parameters"]),"observations":state.observations,
-                "remainingRounds":MAX_ROUNDS-round,"maxGeneratedShots":24,"currentTimeline":current_timeline}))?;
+                "remainingRounds":MAX_ROUNDS-round,"maxGeneratedShots":24,"currentTimeline":current_timeline,
+                "soundtrackCuts":state.soundtrack_cuts}))?;
             let mut references = Vec::new();
             for source in &state.inputs {
                 if request.materials[source.index].node_type == "image" {
@@ -412,9 +442,56 @@ impl ClipRenderService {
         self.update(id, |record| { record.job.status = "analyzing".into(); record.job.progress = 2.0; })?;
         let ffmpeg = self.inner.engine.ensure_ffmpeg().await?;
         self.analyze_agent_inputs(id, &ffmpeg, cancel).await?;
+        self.analyze_soundtrack(id, &ffmpeg, cancel).await?;
         self.update(id, |record| { record.job.status = "planning".into(); record.job.progress = 8.0; })?;
         let plan = self.plan_agent(id, &ffmpeg, cancel).await?;
         self.execute_agent_plan(id, plan, &ffmpeg, cancel).await
+    }
+
+    async fn analyze_soundtrack(&self, id: &str, ffmpeg: &Path, cancel: &AtomicBool) -> BackendResult<()> {
+        let record = self.read(id)?;
+        let Some(state) = record.agent_state else { return Ok(()) };
+        if state.soundtrack_cuts.is_some()
+            || record.command.agent.as_ref().is_none_or(|agent| agent.mode != VideoClipMode::SmartMixCut) {
+            return Ok(());
+        }
+        let track = music_track(&record.command.settings);
+        let cuts = if let Some(track) = track {
+            let key = "soundtrack-analysis";
+            self.agent_step(id, key, "analyze_audio", "分析背景音乐卡点", "running", None, None)?;
+            let directory = self.agent_directory(id);
+            let source = self.inner.sources.prepare_media(&track.target).await?;
+            let input = directory.join("soundtrack-analysis.input");
+            let result: BackendResult<Vec<f64>> = async {
+                tokio::fs::copy(&source.path, &input).await?;
+                if source_signature(&input.to_string_lossy()).await? != track.source_identity {
+                    return Err(invalid("背景音乐已更换，请重新连接原音频再生成"));
+                }
+                let duration = (track.end - track.start).min(300.0 - track.offset);
+                let raw = directory.join("soundtrack-analysis.pcm");
+                self.ffmpeg(ffmpeg, &directory, vec![
+                    "-ss".into(), track.start.to_string(), "-i".into(), input.to_string_lossy().into_owned(),
+                    "-t".into(), duration.to_string(), "-vn".into(), "-ac".into(), "1".into(),
+                    "-ar".into(), "8000".into(), "-f".into(), "s16le".into(), raw.to_string_lossy().into_owned(),
+                ], cancel).await?;
+                let samples = tokio::fs::read(&raw).await?;
+                let _ = tokio::fs::remove_file(raw).await;
+                Ok(soundtrack_transients(&samples, track.offset))
+            }.await;
+            let _ = tokio::fs::remove_file(input).await;
+            let released = self.inner.sources.release(&source.preview_id).await;
+            if let Err(error) = &result {
+                self.agent_step(id, key, "analyze_audio", "分析背景音乐卡点", "failed", None, Some(error.to_string()))?;
+            }
+            let cuts = result?;
+            released?;
+            self.agent_step(id, key, "analyze_audio", "分析背景音乐卡点", "succeeded", None,
+                Some(format!("从「{}」识别 {} 个音频瞬态", track.name, cuts.len())))?;
+            cuts
+        } else {
+            Vec::new()
+        };
+        self.agent_update(id, |state, _| state.soundtrack_cuts = Some(cuts))
     }
 
     async fn execute_agent_plan(&self, id: &str, plan: CreativePlan, ffmpeg: &Path, cancel: &AtomicBool) -> BackendResult<()> {
@@ -424,6 +501,24 @@ impl ClipRenderService {
         let request = record.command.agent.as_ref().ok_or_else(|| invalid("Agent请求缺失"))?;
         let existing = matches!(request.mode, VideoClipMode::Default | VideoClipMode::SmartMixCut);
         let directory = self.agent_directory(id);
+        let seedance = state.video.as_ref().is_some_and(|profile|
+            ["seedance-2-0", "seedance-2-5", "seedance-2-6"].iter().any(|id| profile.remote_model_id.contains(id)));
+        let ad_reference = if seedance && request.mode == VideoClipMode::BatchAd {
+            if let Some(input) = state.inputs.iter().find(|input| request.materials[input.index].slot_key == "refVideo"
+                && input.width > 0 && input.height > 0 && u64::from(input.width) * u64::from(input.height) < 407_696) {
+                let path = directory.join("advertising-motion-reference.mp4");
+                let scale = (414_720.0 / (f64::from(input.width) * f64::from(input.height))).sqrt();
+                let width = (f64::from(input.width) * scale / 2.0).ceil() as u32 * 2;
+                let height = (f64::from(input.height) * scale / 2.0).ceil() as u32 * 2;
+                self.agent_step(id, "ad-reference-size", "prepare_reference", "准备广告运镜参考", "running", None, None)?;
+                self.ffmpeg(ffmpeg, &directory, vec!["-i".into(), input.path.clone(), "-an".into(),
+                    "-vf".into(), format!("scale={width}:{height}:flags=lanczos,setsar=1"),
+                    "-c:v".into(), "libx264".into(), "-pix_fmt".into(), "yuv420p".into(),
+                    path.to_string_lossy().into_owned()], cancel).await?;
+                self.agent_step(id, "ad-reference-size", "prepare_reference", "准备广告运镜参考", "succeeded", None, None)?;
+                Some(path)
+            } else { None }
+        } else { None };
         let shot_count: usize = plan.outputs.iter().map(|output| output.shots.len()).sum();
         let mut done = 0;
         self.update(id, |record| { record.job.status = "generating".into(); record.job.progress = 15.0; })?;
@@ -433,6 +528,9 @@ impl ClipRenderService {
                 done += output.shots.len(); continue;
             }
             let mut clips = Vec::new();
+            let mut settings = record.command.settings.clone();
+            let mut narration_tracks: Vec<ClipAudio> = Vec::new();
+            let mut speaker_reference = None;
             for (shot_index, shot) in output.shots.iter().enumerate() {
                 check_cancel(cancel)?;
                 let key = format!("output-{output_index}-shot-{shot_index}");
@@ -456,17 +554,45 @@ impl ClipRenderService {
                         (m.slot_key == "refVideo" || output.product == Some(index)).then_some(index)
                     }).collect();
                     let mut media = frozen_media(&record, &indices)?;
+                    if let Some(reference) = &ad_reference {
+                        if let Some(video) = media.iter_mut().find(|item| item.role == "reference_video") {
+                            video.target = local_target(&reference.to_string_lossy(), MediaType::Video);
+                        }
+                    }
+                    let video_profile = state.video.as_ref().ok_or_else(|| invalid("视频模型未冻结"))?;
+                    let ratio_key = if video_profile.operation_schema["parameters"].get("ratio").is_some() { "ratio" } else { "aspect_ratio" };
+                    let mut parameters = json!({"resolution":record.command.params.resolution,"duration":duration});
+                    parameters[ratio_key] = json!(record.command.params.aspect_ratio);
                     if request.mode == VideoClipMode::TalkingHeadVideo {
-                        if let Some(path) = &speech_path { media.push(ExplicitMediaInput { target: local_target(path, MediaType::Audio), role: "reference_audio".into(), display_name_snapshot: "本镜已生成的真实配音".into(), type_position: None, content_index: None }); }
+                        if let Some(path) = &speech_path {
+                            if seedance {
+                                if speaker_reference.is_none() {
+                                    let mut anchor_parameters = parameters.clone();
+                                    anchor_parameters["duration"] = json!(choose_duration(video_profile, 4.0)?);
+                                    let prompt = format!("为以下口播场景制作一位正面朝向镜头的虚构讲述者参考。固定机位，脸部清晰，保持安静，不加文字。\n整体：{}\n画面：{}", plan.summary, shot.prompt);
+                                    let command = self.agent_command(&record, GenerationOperation::VideoGeneration,
+                                        prompt, Vec::new(), anchor_parameters, "口播人物参考")?;
+                                    let source = self.agent_task(id, &format!("speaker-{output_index}"), "生成口播人物参考",
+                                        command, Vec::new(), cancel).await?;
+                                    let anchor = directory.join(format!("speaker-{output_index}.jpg"));
+                                    self.ffmpeg(ffmpeg, &directory, vec!["-i".into(), source, "-frames:v".into(), "1".into(),
+                                        "-q:v".into(), "3".into(), anchor.to_string_lossy().into_owned()], cancel).await?;
+                                    speaker_reference = Some(anchor);
+                                }
+                                if let Some(anchor) = &speaker_reference {
+                                    media.push(ExplicitMediaInput { target: local_target(&anchor.to_string_lossy(), MediaType::Image),
+                                        role: "reference_image".into(), display_name_snapshot: "固定口播讲述者外观".into(),
+                                        type_position: None, content_index: None });
+                                }
+                            }
+                            media.push(ExplicitMediaInput { target: local_target(path, MediaType::Audio), role: "reference_audio".into(),
+                                display_name_snapshot: "本镜已生成的真实配音".into(), type_position: None, content_index: None });
+                        }
                     }
                     let brief = if shot.narration.is_empty() { String::new() } else if request.mode == VideoClipMode::TalkingHeadVideo {
                         format!("\n同一位虚构讲述者的口播镜头。按音频参考与如下台词表现发音口型：{}。", shot.narration)
                     } else { "\n为旁白制作对应画面，不在画面烧录字幕，声音将在本地配入。".into() };
                     let prompt = format!("整体创作约束：{}\n镜头：{}{brief}", plan.summary, shot.prompt);
-                    let video_profile = state.video.as_ref().ok_or_else(|| invalid("视频模型未冻结"))?;
-                    let ratio_key = if video_profile.operation_schema["parameters"].get("ratio").is_some() { "ratio" } else { "aspect_ratio" };
-                    let mut parameters = json!({"resolution":record.command.params.resolution,"duration":duration});
-                    parameters[ratio_key] = json!(record.command.params.aspect_ratio);
                     let command = self.agent_command(&record, GenerationOperation::VideoGeneration, prompt, media, parameters, &name)?;
                     let generated = self.agent_task(id, &format!("{key}-video"), &format!("生成画面：{} 第{}镜", output.title, shot_index + 1), command, Vec::new(), cancel).await?;
                     let probe = probe_path(ffmpeg, &generated).await?;
@@ -476,13 +602,26 @@ impl ClipRenderService {
                         let target = directory.join(format!("voiced-{output_index}-{shot_index}.mp4"));
                         let key = format!("{key}-mux");
                         self.agent_step(id, &key, "mix_audio", &format!("配音对齐：{} 第{}镜", output.title, shot_index + 1), "running", None, None)?;
-                        // Never cut off spoken audio. A short provider video holds its last frame.
-                        self.ffmpeg(ffmpeg, &directory, vec!["-i".into(), generated, "-i".into(), audio,
-                            "-map".into(), "0:v:0".into(), "-map".into(), "1:a:0".into(),
+                        let target_audio = directory.join(format!("narration-{output_index}-{shot_index}.wav"));
+                        self.ffmpeg(ffmpeg, &directory, vec!["-i".into(), audio,
+                            "-map".into(), "0:a:0".into(), "-c:a".into(), "pcm_s16le".into(),
+                            target_audio.to_string_lossy().into_owned()], cancel).await?;
+                        let audio_path = target_audio.to_string_lossy();
+                        narration_tracks.push(ClipAudio {
+                            id: format!("narration-{output_index}-{shot_index}"),
+                            target: local_target(&audio_path, MediaType::Audio),
+                            source_identity: source_signature(&audio_path).await?,
+                            name: format!("旁白 {}", shot_index + 1),
+                            offset: 0.0, start: 0.0, end: speech_seconds, volume: 1.0, fade: false,
+                            role: Some(ClipAudioRole::Narration),
+                            speed: None, muted: None, fade_in: None, fade_out: None,
+                        });
+                        // Hold the last frame if needed. The actual narration stays on its own track.
+                        self.ffmpeg(ffmpeg, &directory, vec!["-i".into(), generated,
+                            "-map".into(), "0:v:0".into(), "-an".into(),
                             "-vf".into(), format!("tpad=stop_mode=clone:stop_duration={desired},setpts=PTS-STARTPTS"),
-                            "-af".into(), format!("aresample=48000,apad,atrim=duration={desired},asetpts=PTS-STARTPTS"),
                             "-t".into(), desired.to_string(), "-c:v".into(), "libx264".into(), "-preset".into(), "fast".into(),
-                            "-pix_fmt".into(), "yuv420p".into(), "-c:a".into(), "aac".into(), "-movflags".into(), "+faststart".into(), target.to_string_lossy().into_owned()], cancel).await?;
+                            "-pix_fmt".into(), "yuv420p".into(), "-movflags".into(), "+faststart".into(), target.to_string_lossy().into_owned()], cancel).await?;
                         self.agent_step(id, &key, "mix_audio", &format!("配音对齐：{} 第{}镜", output.title, shot_index + 1), "succeeded", None, Some(format!("旁白实际 {speech_seconds:.2}秒")))?;
                         (target.to_string_lossy().into_owned(), 0.0, desired)
                     } else { (generated, 0.0, desired.min(probe.duration_seconds)) };
@@ -493,6 +632,20 @@ impl ClipRenderService {
                     caption: if shot.caption.is_empty() { shot.narration.clone() } else { shot.caption.clone() }, transition: shot.transition.clone() });
                 done += 1;
                 self.update(id, |record| { record.job.progress = 15.0 + 65.0 * done as f64 / shot_count.max(1) as f64; })?;
+            }
+            if !narration_tracks.is_empty() {
+                let mut cursor = 0.0;
+                for (index, (track, clip)) in narration_tracks.iter_mut().zip(&clips).enumerate() {
+                    if index > 0 { cursor -= timeline::overlap(&clips[index - 1], clip); }
+                    track.offset = cursor;
+                    cursor += clip.end - clip.start;
+                }
+                settings.audio.extend(narration_tracks);
+            }
+            if let Some(cuts) = state.soundtrack_cuts.as_ref().filter(|cuts| !cuts.is_empty()) {
+                let aligned = align_soundtrack_cuts(&mut clips, output, &record, request, cuts);
+                self.agent_step(id, "soundtrack-cuts", "beat_sync", "按音乐对齐剪辑点", "succeeded", None,
+                    Some(format!("{aligned} 处硬切落在音乐瞬态上")))?;
             }
             self.update(id, |record| { record.job.status = "rendering".into(); })?;
             let current = self.read(id)?;
@@ -506,7 +659,7 @@ impl ClipRenderService {
             if !existing { params.duration_seconds = 0; }
             let command = StartClipRender { request_id: render_id.clone(), canvas_id: record.command.canvas_id.clone(),
                 source_node_id: format!("clip-agent:{id}:output:{output_index}"), name: format!("{} · {}", record.command.name, output.title),
-                params, clips, planner: None, agent: None, settings: record.command.settings.clone() };
+                params, clips, planner: None, agent: None, settings, short_drama_assembly: false };
             let render = {
                 let _dispatch = self.inner.dispatch.lock().map_err(|_| invalid("Agent调度暂不可用"))?;
                 check_cancel(cancel)?;
@@ -533,7 +686,23 @@ impl ClipRenderService {
                 return Err(invalid("成片的画面、音轨或实际时长不符合交付要求"));
             }
             self.agent_step(id, &step_key, "compose", &format!("合成产物：{}", output.title), "succeeded", None, Some(format!("{:.2}秒 · {width}×{height}", probe.duration_seconds)))?;
-            let output = AgentOutput { id: render_id, name: result.name.clone(), path,
+            let mut mix_segments = Vec::new();
+            if request.mode == VideoClipMode::SmartMixCut {
+                let label = "保存画布混剪分段";
+                self.agent_step(id, "mix-graph", "segments", label, "running", None, None)?;
+                match self.save_mix_segments(&result, output, request, &directory, ffmpeg, cancel).await {
+                    Ok(segments) => {
+                        self.agent_step(id, "mix-graph", "segments", label, "succeeded", None,
+                            Some(format!("{} 个视频分段", segments.len())))?;
+                        mix_segments = segments;
+                    }
+                    Err(error) => {
+                        check_cancel(cancel)?;
+                        self.agent_step(id, "mix-graph", "segments", label, "failed", None, Some(error.to_string()))?;
+                    }
+                }
+            }
+            let output = AgentOutput { id: render_id, name: result.name.clone(), path, mix_segments,
                 project_path: result.project_path.clone().ok_or_else(|| invalid("剪辑工程未保存"))?,
                 subtitle_path: result.subtitle_path.clone().ok_or_else(|| invalid("字幕未保存"))?, duration_seconds: probe.duration_seconds };
             self.agent_update(id, |_, receipt| receipt.outputs.push(output))?;
@@ -547,6 +716,136 @@ impl ClipRenderService {
         self.update(id, |record| { record.job.status = "completed".into(); record.job.progress = 100.0; record.job.error = None; })?;
         Ok(())
     }
+
+    async fn save_mix_segments(&self, render: &ClipRenderJob, plan: &PlannedOutput, request: &ClipAgentRequest,
+        directory: &Path, ffmpeg: &Path, cancel: &AtomicBool) -> BackendResult<Vec<MixSegment>> {
+        let final_path = render.output_path.as_ref().ok_or_else(|| invalid("成片回执缺少文件"))?;
+        let duration = render.duration_seconds.ok_or_else(|| invalid("成片回执缺少时长"))?;
+        let mut soundtrack = None;
+        if let Some(track) = music_track(&render.settings) {
+            let file = tempfile::NamedTempFile::new_in(directory)?;
+            let lease = self.inner.sources.prepare_media(&track.target).await?;
+            let copy = tokio::fs::copy(&lease.path, file.path()).await;
+            let released = self.inner.sources.release(&lease.preview_id).await;
+            copy?;
+            released?;
+            if source_signature(&file.path().to_string_lossy()).await? != track.source_identity {
+                return Err(invalid("背景音乐已改变，无法保存画布分段"));
+            }
+            soundtrack = Some((track, file));
+        }
+        let mut segments = Vec::new();
+        let mut start = 0.0;
+        for (index, clip) in render.clips.iter().enumerate() {
+            let next = render.clips.get(index + 1);
+            let end = (start + clip.end - clip.start - next.map_or(0.0, |next| timeline::overlap(clip, next))).min(duration);
+            if end - start < 0.04 { break; }
+            let path = directory.join(format!("beat_sync_segment_{:02}.mp4", index + 1)).to_string_lossy().into_owned();
+            self.ffmpeg(ffmpeg, directory, vec!["-ss".into(), start.to_string(), "-i".into(), final_path.clone(),
+                "-t".into(), (end - start).max(2.0 / 30.0).to_string(), "-map".into(), "0:v:0".into(), "-map".into(), "0:a:0".into(),
+                "-vf".into(), "fps=30:start_time=0,tpad=stop_mode=clone:stop_duration=0.04".into(),
+                "-c:v".into(), "libx264".into(), "-preset".into(), "veryfast".into(), "-pix_fmt".into(), "yuv420p".into(),
+                "-c:a".into(), "aac".into(), "-movflags".into(), "+faststart".into(), path.clone()], cancel).await?;
+            let duration_seconds = (end - start).min(probe_path(ffmpeg, &path).await?.duration_seconds);
+            if duration_seconds < 0.04 {
+                return Err(invalid(format!("第 {} 段输出没有足够的可用视频帧", index + 1)));
+            }
+            let mut audio = Vec::new();
+            if let Some((track, source)) = &soundtrack {
+                let from = start.max(track.offset);
+                let to = end.min(track.offset + track.end - track.start);
+                if to - from >= 0.04 {
+                    let source_start = track.start + from - track.offset;
+                    let path = directory.join(format!("beat_sync_music_{:02}.wav", index + 1)).to_string_lossy().into_owned();
+                    self.ffmpeg(ffmpeg, directory, vec!["-ss".into(), source_start.to_string(), "-i".into(),
+                        source.path().to_string_lossy().into_owned(), "-t".into(), (to - from).to_string(),
+                        "-map".into(), "0:a:0".into(), "-c:a".into(), "pcm_s16le".into(), path.clone()], cancel).await?;
+                    let source_identity = source_signature(&path).await?;
+                    let name = format!("Audio {:.2}–{:.2}s", source_start, source_start + to - from);
+                    audio.push(MixSegmentAudio { path: path.clone(), name: name.clone(),
+                        source_node_key: target_node_key(&track.target), track: ClipAudio {
+                            id: format!("mix-music-{index}"), target: local_target(&path, MediaType::Audio), name, source_identity,
+                            offset: from - start, start: 0.0, end: to - from, volume: track.volume, fade: false, role: None,
+                            speed: None, muted: None, fade_in: None, fade_out: None,
+                        } });
+                }
+            }
+            let source_node_key = plan.shots.get(index).and_then(|shot| shot.source)
+                .and_then(|index| request.materials.get(index)).and_then(|material| material.target.as_ref())
+                .and_then(target_node_key);
+            segments.push(MixSegment { path, name: format!("beat_sync_segment_{:02}", index + 1), duration_seconds,
+                source_node_key, clip: ClipEdit { transition: None, ..clip.clone() }, audio });
+            start = end;
+        }
+        Ok(segments)
+    }
+}
+
+fn music_track(settings: &ClipTimelineSettings) -> Option<&ClipAudio> {
+    settings.audio.iter()
+        .filter(|track| !matches!(track.role, Some(ClipAudioRole::Narration | ClipAudioRole::SoundEffect)) && track.volume > 0.0 && !settings.audio_muted)
+        .min_by(|left, right| left.offset.total_cmp(&right.offset))
+}
+
+fn target_node_key(target: &MediaReferenceTarget) -> Option<String> {
+    match target {
+        MediaReferenceTarget::Asset { canvas_node_key, .. }
+        | MediaReferenceTarget::LocalAsset { canvas_node_key, .. }
+        | MediaReferenceTarget::LocalBase64Asset { canvas_node_key, .. }
+        | MediaReferenceTarget::LocalResult { canvas_node_key, .. }
+        | MediaReferenceTarget::LocalFile { canvas_node_key, .. }
+        | MediaReferenceTarget::Url { canvas_node_key, .. } => canvas_node_key.clone(),
+    }
+}
+
+fn soundtrack_transients(samples: &[u8], offset: f64) -> Vec<f64> {
+    let mut cuts = Vec::new();
+    let mut baseline = 0.0_f64;
+    let mut previous = 0.0_f64;
+    for (index, window) in samples.chunks_exact(160).enumerate() {
+        let energy = (window.chunks_exact(2).map(|bytes| {
+            let sample = f64::from(i16::from_le_bytes([bytes[0], bytes[1]])) / 32768.0;
+            sample * sample
+        }).sum::<f64>() / 80.0).sqrt();
+        let at = offset + index as f64 / 100.0;
+        if energy > 0.017 && energy > previous * 1.6 && energy > baseline * 1.8
+            && cuts.last().is_none_or(|last| at - last >= 0.19) {
+            // Rendering is 30 fps. Use the same time grid for the cut and the receipt.
+            cuts.push((at * 30.0).round() / 30.0);
+            if cuts.len() == 600 { break; }
+        }
+        baseline = 0.96 * baseline + 0.04 * energy;
+        previous = energy;
+    }
+    cuts
+}
+
+fn align_soundtrack_cuts(clips: &mut [ClipEdit], output: &PlannedOutput, record: &Record, request: &ClipAgentRequest, cuts: &[f64]) -> usize {
+    let mut cursor = 0.0;
+    let mut aligned = 0;
+    let max_end = if record.command.params.duration_seconds == 0 { 300.0 } else { f64::from(record.command.params.duration_seconds) };
+    for index in 0..clips.len().saturating_sub(1) {
+        let natural_end = cursor + clips[index].end - clips[index].start;
+        if clips[index].transition.is_none() {
+            let clip = &mut clips[index];
+            let source = output.shots[index].source.and_then(|index| request.materials.get(index));
+            let boundary = cuts.iter().copied().filter(|at| (*at - natural_end).abs() <= 0.28 && *at < max_end)
+                .filter(|at| {
+                    let end = clip.end + *at - natural_end;
+                    end - clip.start >= 0.08 && source.is_some_and(|source| record.command.clips.iter()
+                        .any(|range| source.target.as_ref() == Some(&range.target) && clip.start >= range.start && end <= range.end))
+                })
+                .min_by(|a, b| (a - natural_end).abs().total_cmp(&(b - natural_end).abs()));
+            if let Some(at) = boundary {
+                clip.end += at - natural_end;
+                cursor = at;
+                aligned += 1;
+                continue;
+            }
+        }
+        cursor = natural_end - timeline::overlap(&clips[index], &clips[index + 1]);
+    }
+    aligned
 }
 
 fn local_target(path: &str, media_type: MediaType) -> MediaReferenceTarget {
@@ -618,6 +917,9 @@ fn validate_plan(record: &Record, plan: &CreativePlan) -> BackendResult<()> {
         }
         if total > 300.1 { return Err(invalid("每个产物总时长不能超过300秒")); }
     }
-    if !existing && (count > 24 || count * if voice { 2 } else { 1 } + MAX_ROUNDS > MAX_PAID_CALLS) { return Err(invalid("生成镜头超出本次模型调用预算，请缩短方案")); }
+    let speaker_reference = usize::from(request.mode == VideoClipMode::TalkingHeadVideo);
+    if !existing && (count > 24 || count * if voice { 2 } else { 1 } + MAX_ROUNDS + speaker_reference > MAX_PAID_CALLS) {
+        return Err(invalid("生成镜头超出本次模型调用预算，请缩短方案"));
+    }
     Ok(())
 }

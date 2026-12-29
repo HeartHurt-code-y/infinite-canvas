@@ -101,13 +101,14 @@ async fn start(app: &AppHandle, state: &BackendState, path: &str, provider_id: &
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return read_receipt(&receipt_file),
         Err(error) => return Err(error.into()),
     }
-    let response = state.providers.client().post(url).bearer_auth(&context.api_key)
+    let request = state.providers.client().post(url).bearer_auth(&context.api_key)
         .timeout(Duration::from_secs(120))
         .json(&json!({
             "model": "bytedance/seed-asr-2.0",
             "audio_url": format!("data:audio/mpeg;base64,{}", STANDARD.encode(encoded.stdout)),
             "format": "mp3", "enable_punc": true, "enable_itn": false, "show_utterances": true,
-        })).send().await;
+        }));
+    let response = state.providers.http.send(request).await;
     let Ok(response) = response else { return Ok(AudioSplitReceipt::Unknown) };
     let status = response.status();
     if matches!(status.as_u16(), 400 | 401 | 402 | 403 | 404 | 413 | 422 | 429) {
@@ -134,9 +135,10 @@ async fn observe(app: &AppHandle, state: &BackendState, path: &str, provider_id:
     if context.adapter_id != ATLASCLOUD_ADAPTER_ID || &context.base_url != base_url || !validate_id(id) {
         return Err(BackendError::validation("请恢复提交识别时使用的 Atlas Cloud 连接。", Value::Null));
     }
-    let response = state.providers.client()
+    let request = state.providers.client()
         .get(endpoint(base_url, &format!("/api/v1/model/prediction/{id}"))?)
-        .bearer_auth(&context.api_key).timeout(Duration::from_secs(20)).send().await?;
+        .bearer_auth(&context.api_key).timeout(Duration::from_secs(20));
+    let response = state.providers.http.send(request).await?;
     if !response.status().is_success() {
         return Err(BackendError::protocol("无法查询 Atlas Cloud 识别进度。", json!({"status": response.status().as_u16()})));
     }

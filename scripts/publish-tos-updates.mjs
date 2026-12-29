@@ -97,7 +97,7 @@ export function wrapTosFetchError(error) {
 }
 
 /**
- * 用 node:https，避免 undici headersTimeout 把大文件上传误判成超时。
+ * 使用 https.request 保持大文件上传和响应读取的总时限。
  * 每次请求有总时限；即使套接字持续写入或服务端始终不结束响应，也不能无限等待。
  *
  * @param {{
@@ -956,7 +956,7 @@ export async function assertMacDeltaMatchesFullArchive(archivePath, manifest) {
   }
 }
 
-async function verifyStagedMacDeltaRelease({
+export async function verifyStagedMacDeltaRelease({
   manifestPath,
   version,
   expectedObjectBaseUrl,
@@ -1457,19 +1457,22 @@ export function assertFullOfflinePublishOptions(
 
 export function collectMacFullOfflineFiles(directory, version) {
   const files = listFilesRecursive(directory);
-  const dmgs = files.filter((filePath) =>
+  const packages = files.filter((filePath) =>
+    path.basename(filePath).endsWith(`_${version}_aarch64.pkg`),
+  );
+  const installers = packages.length ? packages : files.filter((filePath) =>
     path.basename(filePath).endsWith(`_${version}_aarch64.dmg`),
   );
-  if (dmgs.length !== 1) {
+  if (installers.length !== 1) {
     throw new Error(
-      `macOS 完整离线暂存目录需要恰好一个本版 aarch64 DMG，实际找到 ${dmgs.length} 个`,
+      `macOS 完整离线暂存目录需要恰好一个本版 aarch64 安装包，实际找到 ${installers.length} 个`,
     );
   }
   const helpers = files.filter((filePath) => path.basename(filePath) === "install-macos.sh");
   if (helpers.length > 1) {
     throw new Error("macOS 完整离线暂存目录不能包含多个 install-macos.sh");
   }
-  return [...dmgs, ...helpers];
+  return [...installers, ...helpers];
 }
 
 export async function publishUpdaterArtifacts(options) {

@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { readAppVersion, writeLatestJson } from "./write-latest-json.mjs";
-import { tosUpdatesPublicBaseUrl } from "./tos-updates-config.mjs";
+import { githubReleaseBaseUrl, githubReleaseTag } from "./github-updates-config.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BUNDLE_ROOT = path.join(REPO_ROOT, "src-tauri", "target", "release", "bundle");
@@ -45,7 +45,7 @@ export function stageMacosRelease({
   );
   writeLatestJson({
     "bundle-dir": outputDir,
-    "base-url": `${tosUpdatesPublicBaseUrl()}/${platform}`,
+    "base-url": githubReleaseBaseUrl(githubReleaseTag(version)),
     out: path.join(outputDir, "latest.json"),
     version,
     platform,

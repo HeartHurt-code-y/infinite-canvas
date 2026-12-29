@@ -2,6 +2,8 @@
 
 use tokio::io::AsyncReadExt as _;
 
+use std::path::PathBuf;
+
 use super::*;
 
 #[derive(Debug)]

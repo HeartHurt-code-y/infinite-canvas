@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 use super::{
     error::{BackendError, BackendResult},
     gateway_profile::GatewayProfile,
-    model_schema::is_seedance_draft_video_model,
-    provider_adapter::MOYU_ADAPTER_ID,
+    model_schema::{is_ark_seedance_draft_video_model, is_seedance_draft_video_model},
+    provider_adapter::{ARK_ADAPTER_ID, MOYU_ADAPTER_ID},
     storage::TaskExecutionRecord,
     types::{
         GenerationOperation, GenerationTaskStatus, ProviderConnection, StartGenerationCommand,
@@ -23,26 +23,39 @@ pub(crate) struct PreparedDraftPromotion {
 pub(crate) fn prepare_promotion(
     task: &TaskExecutionRecord,
     observed_response: Option<&str>,
+    resolution: &str,
 ) -> BackendResult<PreparedDraftPromotion> {
     let remote_model_id = task.remote_model_id_snapshot.as_deref().unwrap_or_default();
+    let ark = task.adapter_id_snapshot == ARK_ADAPTER_ID
+        && is_ark_seedance_draft_video_model(remote_model_id);
+    let gateway = task.adapter_id_snapshot == MOYU_ADAPTER_ID
+        && is_seedance_draft_video_model(remote_model_id);
     if task.operation != GenerationOperation::VideoGeneration
         || task.status != GenerationTaskStatus::Succeeded
-        || task.adapter_id_snapshot != MOYU_ADAPTER_ID
-        || !is_seedance_draft_video_model(remote_model_id)
+        || !(ark || gateway)
     {
         return Err(BackendError::validation(
             "仅此接口已成功的 Seedance 2.5 草稿样片可以生成正片",
             json!({ "taskId": task.id }),
         ));
     }
+    if !(resolution == "1080p" || (ark && resolution == "4k")) {
+        return Err(BackendError::validation(
+            "该供应商的样片转正片接口不支持所选分辨率",
+            json!({ "taskId": task.id, "resolution": resolution }),
+        ));
+    }
     let source: StartGenerationCommand = serde_json::from_value(task.logical_request.clone())?;
+    let schema = source.model_operation_schema_snapshot.as_ref();
+    let draft_schema = if ark {
+        schema.and_then(|schema| schema.pointer("/request/contentContainer")).and_then(Value::as_str)
+            == Some("root")
+    } else {
+        schema.and_then(|schema| schema.get("requestProfileId")).and_then(Value::as_str)
+            == Some(GatewayProfile::SeedanceDraft.profile_id())
+    };
     if source.parameters.get("draft").and_then(Value::as_bool) != Some(true)
-        || source
-            .model_operation_schema_snapshot
-            .as_ref()
-            .and_then(|schema| schema.get("requestProfileId"))
-            .and_then(Value::as_str)
-            != Some(GatewayProfile::SeedanceDraft.profile_id())
+        || !draft_schema
         || task
             .logical_request
             .get("seedanceDraftSourceTaskId")
@@ -97,9 +110,15 @@ pub(crate) fn prepare_promotion(
         .output_name
         .as_ref()
         .map(|name| format!("{}_正片", name.chars().take(97).collect::<String>()));
+    let mut parameters = json!({ "draft_task_id": remote_task_id });
+    if ark {
+        parameters["resolution"] = json!(resolution);
+    }
     let command = StartGenerationCommand {
         client_task_id: None,
         camera_control_snapshot: None,
+        multi_angle_snapshot: None,
+        relight_snapshot: None,
         image_preset_snapshot: None,
         output_name,
         workflow_run_id: None,
@@ -110,8 +129,9 @@ pub(crate) fn prepare_promotion(
         model_definition_id: task.model_definition_id.clone(),
         prompt: Vec::new(),
         explicit_media: Vec::new(),
-        parameters: json!({ "draft_task_id": remote_task_id }),
+        parameters,
         video_task_type: None,
+        use_original_cloud_media: None,
         model_operation_schema_snapshot: source.model_operation_schema_snapshot,
         generation_count: 1,
     };
@@ -127,6 +147,7 @@ pub(crate) fn prepare_promotion(
             base_url: task.base_url_snapshot.clone(),
             api_key_ref: task.api_key_ref_snapshot.clone(),
             enabled: true,
+            paused: false,
             created_at: 0,
             updated_at: 0,
         },

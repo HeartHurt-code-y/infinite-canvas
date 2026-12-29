@@ -13,7 +13,6 @@
           "description": "生成带有运动轨迹等调度草图分镜",
           "placeholder": "描述一个 10-15 秒内能演完的小剧情片段。可补充角色、场景、道具、动作过程、走位、对白或参考图，系统会整理为 4-6 个中文调度分镜手绘版",
           "icon": "slash-storyboard",
-          "newFeature": true,
           "inputRequirement": "prompt",
           "defaults": {
             "resolution": "4K",
@@ -28,7 +27,6 @@
           "description": "生成完整剧情片段",
           "placeholder": "描述一个 10-15 秒内能演完的小剧情片段，系统会整理为 4-8 个连续分镜，内容过长时会自动提炼关键剧情。提供角色三视图、美术设定图及准确的需求描述，生成效果会更好。",
           "icon": "slash-storyboard",
-          "newFeature": true,
           "inputRequirement": "prompt",
           "defaults": {
             "resolution": "4K",
@@ -43,7 +41,6 @@
           "description": "生成连续分镜长图",
           "placeholder": "点击生成，直接基于当前图像进行25宫格剧情推演；支持文生/参考图生成。",
           "icon": "slash-storyboard-25grid",
-          "newFeature": false,
           "inputRequirement": "prompt_or_image",
           "defaults": {
             "resolution": "4K",
@@ -58,7 +55,6 @@
           "description": "生成四格剧情推演",
           "placeholder": "点击生成，直接基于当前图像进行4宫格剧情推演；支持文生/参考图生成。",
           "icon": "slash-story-beat-4grid",
-          "newFeature": false,
           "inputRequirement": "prompt_or_image",
           "defaults": {
             "resolution": "4K",
@@ -70,10 +66,9 @@
         {
           "scene": "frame_prediction_plus_3s",
           "label": "画面推演 - 3秒后",
-          "description": "基于物理逻辑，生成3秒后的动作结果。",
-          "placeholder": "",
+          "description": "推演画面后续动作",
+          "placeholder": "基于物理逻辑，推演3秒后的动作结果。可补充人物动作、物体运动或镜头要求。",
           "icon": "slash-frame-prediction-plus3s",
-          "newFeature": false,
           "inputRequirement": "image",
           "defaults": {
             "resolution": "4K",
@@ -85,10 +80,9 @@
         {
           "scene": "frame_prediction_minus_5s",
           "label": "画面推演 - 5秒前",
-          "description": "基于物理逻辑，反推5秒前的动作起因。",
+          "description": "还原画面前置状态",
           "placeholder": "基于物理逻辑，反推5秒前的动作起因。",
           "icon": "slash-frame-prediction-minus5s",
-          "newFeature": false,
           "inputRequirement": "image",
           "defaults": {
             "resolution": "4K",
@@ -108,11 +102,10 @@
           "scene": "portrait_texture_adjustment",
           "label": "人像质感调节",
           "description": "降低 AI 感，调整人物与场景的融合、光影和质感",
-          "placeholder": "描述想要的人像，或上传参考图后补充质感与光影要求。",
+          "placeholder": "上传图片或输入描述，选择质感强度，让人物更自然、更真实",
           "icon": "portrait-adjust",
-          "newFeature": true,
           "inputRequirement": "prompt_or_image",
-          "defaults": {},
+          "defaults": { "ratio": "16:9", "resolution": "2K" },
           "instruction": "根据文字描述生成人像，或对参考图片中的人像进行自然质感调整。有参考图时保留人物身份、五官比例、年龄特征、服装与动作关系；按以下选项处理人物与场景的融合、光影、皮肤、纹理和锐度。优先满足用户明确要求，避免替换人物、增加额外人物、过度磨皮或生成前后对比图。",
           "options": [
             {
@@ -252,12 +245,38 @@
           ]
         },
         {
+          "scene": "portrait_emotion_adjustment",
+          "label": "情绪调节",
+          "description": "保留人物身份与画面结构，调整指定人物的表情",
+          "placeholder": "可说明调整哪位人物，以及希望的情绪或表情强度；不填写时调整画面主体。",
+          "icon": "portrait-adjust",
+          "inputRequirement": "image",
+          "defaults": {},
+          "instruction": "以参考图为底图，只调整用户指定人物的面部表情；未指定时调整画面主体。保持人物身份、五官比例、年龄、发型、服饰、姿态、背景、构图和光照一致。让眼睛、眉毛与嘴角自然协调地表达所选情绪，保留皮肤纹理，避免夸张变形。其他人物与物体保持原样。用户的描述用于指定人物及调整表情强度。",
+          "options": [
+            {
+              "key": "emotion",
+              "label": "情绪",
+              "default": "happy",
+              "values": [
+                { "value": "happy", "label": "开心", "instruction": "呈现自然开心的表情，眼神明亮，嘴角适度上扬。" },
+                { "value": "sad", "label": "悲伤", "instruction": "呈现克制而自然的悲伤表情，保持人物身份不变。" },
+                { "value": "angry", "label": "愤怒", "instruction": "通过眉眼和嘴部张力表现愤怒，避免夸张变形。" },
+                { "value": "surprised", "label": "惊讶", "instruction": "呈现自然惊讶的神态，眉眼与嘴部协调变化。" },
+                { "value": "afraid", "label": "害怕", "instruction": "通过眼神和面部张力表达害怕，保持真实自然。" },
+                { "value": "shy", "label": "害羞", "instruction": "呈现含蓄害羞的神态和轻微微笑，不改变人物姿态。" },
+                { "value": "serious", "label": "严肃", "instruction": "呈现沉稳严肃的神态，目光专注，嘴部自然放松。" },
+                { "value": "calm", "label": "平静", "instruction": "呈现平静放松的中性表情。" }
+              ]
+            }
+          ]
+        },
+        {
           "scene": "cinematic_lighting_correction",
           "label": "电影级光影校正",
           "description": "调整画面光影质感",
           "placeholder": "点击生成，直接对当前图像进行电影机光影矫正、景别视角；支持通过文本/参考图生成。",
           "icon": "slash-cinematic-lighting-correction",
-          "newFeature": false,
           "inputRequirement": "image",
           "defaults": {
             "resolution": "4K",
@@ -279,7 +298,6 @@
           "description": "生成全景场景图",
           "placeholder": "点击生成，直接将场景图像转为720全景图；支持文生/参考图生成。",
           "icon": "slash-panoramic-720",
-          "newFeature": false,
           "inputRequirement": "prompt_or_image",
           "defaults": {
             "resolution": "2K",
@@ -294,7 +312,6 @@
           "description": "生成多视角机位图",
           "placeholder": "点击生成，直接基于当前图生成约9个不同的角度、景别视角；支持模型图像分辨率。",
           "icon": "grid-3x3",
-          "newFeature": false,
           "inputRequirement": "image",
           "defaults": {
             "resolution": "4K",
@@ -316,7 +333,6 @@
           "description": "一键生成角色三视图（正面/侧面/背面）。",
           "placeholder": "点击生成，直接基于当前图像生成带正面肖像特写的白底三视图；支持通过文本/参考图生成。",
           "icon": "slash-character-design",
-          "newFeature": false,
           "inputRequirement": "prompt_or_image",
           "defaults": {
             "resolution": "4K",
@@ -354,7 +370,6 @@
           "description": "基于一张参考图生成脸部细节三视图",
           "placeholder": "点击生成，直接基于当前图像生成带正面肖像特写的白底三视图；支持通过文本/参考图生成。",
           "icon": "slash-character-face-turnaround",
-          "newFeature": false,
           "inputRequirement": "prompt_or_image",
           "defaults": {
             "resolution": "2K",
@@ -369,7 +384,6 @@
           "description": "角色主视觉与设定拆解",
           "placeholder": "点击生成，直接基于当前图像生成完整的角色设定图；支持通过文本/参考图生成。",
           "icon": "perspnal-n",
-          "newFeature": false,
           "inputRequirement": "prompt_or_image",
           "defaults": {
             "resolution": "4K",
@@ -384,7 +398,6 @@
           "description": "场景主视觉与空间、材质设定拆解",
           "placeholder": "描述场景，或基于参考图生成完整的场景设定图。",
           "icon": "slash-list",
-          "newFeature": false,
           "inputRequirement": "prompt_or_image",
           "defaults": {
             "resolution": "4K",
@@ -399,7 +412,6 @@
           "description": "产品主视觉与结构、材质细节拆解",
           "placeholder": "描述产品，或基于参考图生成完整的产品设定图。",
           "icon": "slash-product-turnaround",
-          "newFeature": false,
           "inputRequirement": "prompt_or_image",
           "defaults": {
             "resolution": "4K",

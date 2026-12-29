@@ -1,0 +1,221 @@
+.media-export-menu {
+  position: fixed;
+  z-index: calc(var(--z-modal, 400) + 30);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.media-export-menu--canvas {
+  border: 1px solid #3c3c3c;
+  border-radius: 12px;
+  background: #202020;
+  color: #e8e8e8;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+  font-size: 13px;
+}
+
+.media-export-menu--create {
+  border: var(--border-create-popup, 1px solid rgb(255 255 255 / 12%));
+  border-radius: var(--radius-create-popup, 12px);
+  background: var(--color-create-popover, #1f2024);
+  color: var(--color-create-text, #f5f5f5);
+  box-shadow: var(--shadow-create-popup, 0 8px 24px rgb(0 0 0 / 40%));
+  font-family: var(--font-jimeng, inherit);
+  font-size: var(--create-text-sm, 13px);
+}
+
+.media-export-menu__header {
+  padding: 4px 8px 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: rgb(255 255 255 / 50%);
+  user-select: none;
+}
+
+.media-export-menu__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.media-export-menu--canvas .media-export-menu__item:hover:not(:disabled),
+.media-export-menu--canvas .media-export-menu__item:focus-visible {
+  background: #363636;
+  outline: none;
+}
+
+.media-export-menu--create .media-export-menu__item:hover:not(:disabled),
+.media-export-menu--create .media-export-menu__item:focus-visible {
+  background: var(--color-create-block-hover, rgb(255 255 255 / 10%));
+  outline: none;
+}
+
+.media-export-menu__item:focus-visible {
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 55%);
+}
+
+.media-export-menu__label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.media-export-menu__badge {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: rgb(255 255 255 / 48%);
+}
+
+.media-export-menu__divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: rgb(255 255 255 / 10%);
+}
+
+.media-export-menu__custom {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 4px 6px;
+}
+
+.media-export-menu__custom-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.media-export-menu__back {
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 8%);
+  color: rgb(255 255 255 / 85%);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.media-export-menu__back:hover,
+.media-export-menu__back:focus-visible {
+  background: rgb(255 255 255 / 16%);
+  outline: none;
+}
+
+.media-export-menu__custom-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.media-export-menu__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.media-export-menu__field label {
+  font-size: 12px;
+  color: rgb(255 255 255 / 72%);
+}
+
+.media-export-menu__field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.media-export-menu__pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.media-export-menu__pill {
+  padding: 3px 8px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 6px;
+  background: rgb(255 255 255 / 4%);
+  color: rgb(255 255 255 / 80%);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.media-export-menu__pill:hover,
+.media-export-menu__pill:focus-visible {
+  background: rgb(255 255 255 / 14%);
+  outline: none;
+}
+
+.media-export-menu__pill.is-active {
+  border-color: rgb(255 255 255 / 65%);
+  background: rgb(255 255 255 / 22%);
+  color: #fff;
+}
+
+.media-export-menu__input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid rgb(255 255 255 / 16%);
+  border-radius: 6px;
+  background: rgb(0 0 0 / 28%);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+}
+
+.media-export-menu__input:focus-visible {
+  border-color: rgb(255 255 255 / 55%);
+  outline: none;
+}
+
+.media-export-menu__note {
+  font-size: 11px;
+  color: rgb(255 255 255 / 52%);
+}
+
+.media-export-menu__error {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgb(239 68 68 / 16%);
+  color: #fca5a5;
+  font-size: 11px;
+}
+
+.media-export-menu__submit {
+  width: 100%;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: #f5f5f5;
+  color: #141414;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.media-export-menu__submit:hover,
+.media-export-menu__submit:focus-visible {
+  background: #fff;
+  outline: none;
+}

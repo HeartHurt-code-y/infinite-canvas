@@ -34,7 +34,8 @@ use url::Url;
 
 use super::{
     BackendState,
-    media_cache::{MediaCache, is_cacheable_content_type, permits_storage},
+    media_cache::{CacheLimits, MediaCache, is_cacheable_content_type, permits_storage},
+    provider_http::ProviderHttp,
     protocol_reply::{
         self, MEDIA_PROXY_RESPONSE_POOL, ProtocolReplyGuard, WARM_PREVIEW_RESPONSE_POOL,
     },
@@ -572,7 +573,12 @@ pub fn handle_media_proxy_request<R: tauri::Runtime>(
             .path()
             .app_local_data_dir()
             .ok()
-            .map(|directory| MediaCache::new(preview_cache_directory(&directory)))
+            .map(|directory| {
+                MediaCache::with_limits(
+                    preview_cache_directory(&directory),
+                    preview_cache_limits(),
+                )
+            })
     });
     // 本地兜底：暂存对象在导入成功后即被清理，上游素材记录却仍回放那个地址，
     // 于是取字节必然失败。按对象键回到导入任务用原始文件应答（见 `serve_local_copy`）。
@@ -642,8 +648,29 @@ fn preview_cache_dir() -> Option<PathBuf> {
         .clone()
 }
 
+fn preview_cache_limit_slot() -> &'static std::sync::atomic::AtomicU64 {
+    static LIMIT: OnceLock<std::sync::atomic::AtomicU64> = OnceLock::new();
+    LIMIT.get_or_init(|| {
+        std::sync::atomic::AtomicU64::new(CacheLimits::default().max_cache_bytes)
+    })
+}
+
+pub(crate) fn configure_preview_cache_limits(max_cache_bytes: u64) {
+    let clamped = max_cache_bytes.max(1024 * 1024);
+    preview_cache_limit_slot().store(clamped, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn preview_cache_limits() -> CacheLimits {
+    let max_cache_bytes = preview_cache_limit_slot().load(std::sync::atomic::Ordering::Relaxed);
+    let default = CacheLimits::default();
+    CacheLimits {
+        max_entry_bytes: default.max_entry_bytes.min(max_cache_bytes),
+        max_cache_bytes,
+    }
+}
+
 fn preview_cache() -> Option<MediaCache> {
-    preview_cache_dir().map(MediaCache::new)
+    preview_cache_dir().map(|dir| MediaCache::with_limits(dir, preview_cache_limits()))
 }
 
 /// 浏览/回读给出仍有效的图片预览时，后台把字节落入磁盘缓存。
@@ -658,8 +685,9 @@ pub(crate) fn schedule_warm_image_previews(urls: Vec<String>) {
     let Some(dir) = preview_cache_dir() else {
         return;
     };
+    let limits = preview_cache_limits();
     tauri::async_runtime::spawn(async move {
-        warm_image_previews(urls, Arc::new(MediaCache::new(dir))).await;
+        warm_image_previews(urls, Arc::new(MediaCache::with_limits(dir, limits))).await;
     });
 }
 
@@ -1194,10 +1222,10 @@ fn valid_upstream(url: &Url) -> bool {
         && url.password().is_none()
 }
 
-fn upstream_http_client() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+fn upstream_http_client() -> &'static ProviderHttp {
+    static CLIENT: OnceLock<ProviderHttp> = OnceLock::new();
     CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
+        ProviderHttp::new(|| reqwest::Client::builder()
             .no_gzip()
             .no_brotli()
             .no_deflate()
@@ -1215,8 +1243,7 @@ fn upstream_http_client() -> &'static reqwest::Client {
                 } else {
                     attempt.follow()
                 }
-            }))
-            .build()
+            })))
             .expect("media proxy client")
     })
 }
@@ -1272,7 +1299,7 @@ async fn fetch_upstream(
             value.clone()
         }
     });
-    let mut builder = client
+    let mut builder = client.direct
         .request(method, url.clone())
         .header("accept-encoding", "identity");
     // Intentionally do not forward WebView cookies, authorization, origin or referer.
@@ -1283,8 +1310,8 @@ async fn fetch_upstream(
     if let Some(outgoing) = outgoing_range {
         builder = builder.header("range", outgoing);
     }
-    let response = builder
-        .send()
+    let response = client
+        .send(builder)
         .await
         .map_err(|error| UpstreamFailure::from_error(&error))?;
     let status = response.status();

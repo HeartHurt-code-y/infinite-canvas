@@ -26,6 +26,7 @@ use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use super::{
     error::{BackendError, BackendResult},
     provider::{ResultDownloadAuth, redact_url_string},
+    provider_http::ProviderHttp,
 };
 
 /// 生产策略：1 分钟无新字节视为卡住，整次最多 30 分钟；大于 2 MiB 且支持 Range 时最多 4 路。
@@ -55,15 +56,14 @@ pub struct TransferProgress {
 
 /// 结果下载专用客户端：没有整段总超时（避免 10 分钟的慢直链被 90s/300s 杀掉）。
 /// 卡住检测在读循环里做，不依赖 reqwest 的全局 timeout。
-pub fn streaming_client() -> BackendResult<reqwest::Client> {
-    Ok(reqwest::Client::builder()
+pub(super) fn streaming_client() -> BackendResult<ProviderHttp> {
+    Ok(ProviderHttp::new(|| reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(30))
-        .user_agent("InfiniteCanvas/0.1")
-        .build()?)
+        .user_agent("InfiniteCanvas/0.1"))?)
 }
 
-pub async fn download_result(
-    client: reqwest::Client,
+pub(super) async fn download_result(
+    client: ProviderHttp,
     url: &str,
     auth: &ResultDownloadAuth,
     part_path: &Path,
@@ -88,7 +88,7 @@ pub async fn download_result(
 }
 
 async fn download_inner(
-    client: reqwest::Client,
+    client: ProviderHttp,
     url: &str,
     auth: &ResultDownloadAuth,
     part_path: &Path,
@@ -157,7 +157,7 @@ async fn download_inner(
 }
 
 async fn start_fresh(
-    client: reqwest::Client,
+    client: ProviderHttp,
     url: &str,
     auth: &ResultDownloadAuth,
     part_path: &Path,
@@ -222,7 +222,7 @@ async fn start_fresh(
 }
 
 async fn resume_from(
-    client: reqwest::Client,
+    client: ProviderHttp,
     url: &str,
     auth: &ResultDownloadAuth,
     part_path: &Path,
@@ -282,7 +282,7 @@ async fn resume_from(
 }
 
 struct DownloadRequest<'a> {
-    client: reqwest::Client,
+    client: ProviderHttp,
     url: &'a str,
     auth: &'a ResultDownloadAuth,
     part_path: &'a Path,
@@ -387,18 +387,17 @@ async fn download_span(
 }
 
 async fn stream_full(
-    client: reqwest::Client,
+    client: ProviderHttp,
     url: &str,
     auth: &ResultDownloadAuth,
     part_path: &Path,
     stall: Duration,
     progress: &ProgressEmitter,
 ) -> BackendResult<()> {
-    let response = auth
-        .apply(client.get(url), url)
-        .header(reqwest::header::ACCEPT_ENCODING, "identity")
-        .send()
-        .await?;
+    let request = auth
+        .apply(client.direct.get(url), url)
+        .header(reqwest::header::ACCEPT_ENCODING, "identity");
+    let response = client.send(request).await?;
     let status = response.status().as_u16();
     if status != 200 {
         return Err(http_error(status, response).await);
@@ -416,7 +415,7 @@ enum RangeCondition<'a> {
 }
 
 async fn send_range(
-    client: &reqwest::Client,
+    client: &ProviderHttp,
     url: &str,
     auth: &ResultDownloadAuth,
     start: u64,
@@ -428,7 +427,7 @@ async fn send_range(
         None => format!("bytes={start}-"),
     };
     let request = auth
-        .apply(client.get(url), url)
+        .apply(client.direct.get(url), url)
         .header(reqwest::header::ACCEPT_ENCODING, "identity")
         .header(reqwest::header::RANGE, range);
     let request = match condition {
@@ -436,7 +435,7 @@ async fn send_range(
         Some(RangeCondition::IfRange(etag)) => request.header(reqwest::header::IF_RANGE, etag),
         None => request,
     };
-    Ok(request.send().await?)
+    Ok(client.send(request).await?)
 }
 
 async fn stream_into(

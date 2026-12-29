@@ -21,12 +21,15 @@ use super::{
     local_results::{LocalResultService, safe_file_stem, sha256_bytes},
     media_source,
     media_proxy::MAX_MEDIA_FULL_BYTES,
-    model_schema::{is_seedream_image_model, seedance_reference_limits},
+    model_schema::{
+        MOYU_KLING_IMAGE_PROFILE, is_domestic_seedance_reference_model, is_moyu_kling_v4_model,
+        is_seedream_image_model, seedance_reference_limits,
+    },
     provider::{
-        CompiledContentItem, ProviderRuntime, ResolvedGeneration, ResolvedMedia,
+        ark_seedream_accepts_inline_images, CompiledContentItem, ProviderRuntime, ResolvedGeneration, ResolvedMedia,
         redact_request_value, redact_url_string,
     },
-    staging::{StagingLease, StagingService, fake_ip_aware_client},
+    staging::{StagingLease, StagingService},
     storage::TaskExecutionRecord,
     types::{
         ExplicitMediaInput, GenerationOperation, MediaReferenceTarget, MediaType, PromptSegment,
@@ -43,6 +46,10 @@ const ASSET_RESOLVE_RETRIES: u32 = 3;
 /// fake-ip 抖动导致对象存储连接被拒）时的自动指数退避重试次数。`3` 表示除首次
 /// 尝试外再自动重试 3 次（共尝试 4 次），退避节奏为约 2s / 4s / 8s。
 const LOCAL_ASSET_DOWNLOAD_RETRIES: u32 = 3;
+
+// 这是选择传输方式的预算，不是模型的输入上限。按整组 Base64 长度计算，
+// 给提示词、参数和网关转发的 JSON 留空间。
+const FZY_IMAGE_INLINE_BUDGET: usize = 8 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct MediaResolver {
@@ -69,8 +76,9 @@ struct ResolveTargetRequest<'a> {
     prompt_segment_index: Option<usize>,
     /// 前端按输入（连线）顺序分配的全局序号，用于确定 content 数组顺序。
     content_index: Option<u32>,
-    /// 图生图参考图是否必须读成本地字节。Seedream 图生图要公网 URL，不能走这条。
+    /// 是否按供应商契约读取本地素材字节，例如原生方舟支持内联图片。
     needs_local_bytes: bool,
+    use_original_cloud_media: bool,
     /// 是否需要量出素材的真实时长（只有对参考素材时长有硬上限的模型才需要）。
     probe_duration: bool,
 }
@@ -269,6 +277,130 @@ fn build_media_plan<'a>(
     })
 }
 
+/// Check new requests against the public capabilities before opening files or staging media.
+/// Resumed observations continue to use the frozen task and its original contract.
+pub(crate) fn validate_new_video_request(
+    adapter: &str,
+    model: &str,
+    command: &mut StartGenerationCommand,
+    operation_schema: &Value,
+) -> BackendResult<()> {
+    use super::{canvas_model_capabilities as capabilities, types::VideoTaskType};
+
+    if matches!(
+        GatewayProfile::from_operation_schema(operation_schema),
+        Some(GatewayProfile::HappyWan | GatewayProfile::Magi2)
+    ) {
+        // HappyWan and Magi-2 gateways validate media combinations and limits upstream.
+        return Ok(());
+    }
+    let policy = capabilities::video_capabilities(adapter, model);
+    let pixverse = GatewayProfile::from_operation_schema(operation_schema) == Some(GatewayProfile::PixVerse);
+    if policy.is_none() && !pixverse {
+        return Ok(());
+    }
+    let plan = build_media_plan(&command.prompt, &command.explicit_media)?;
+    let count = |kind| plan.inputs.iter().filter(|input| input.target.media_type() == kind).count();
+    let images = count(MediaType::Image);
+    let videos = count(MediaType::Video);
+    let audios = count(MediaType::Audio);
+    let has_role = |role: &str| plan.inputs.iter().any(|input| input.role == role);
+    let invalid = |reason: &str| BackendError::validation(reason, json!({ "model": model }));
+
+    if pixverse {
+        let value = |key: &str| command.parameters["metadata"].get(key).or_else(|| command.parameters.get(key));
+        let v6 = model.eq_ignore_ascii_case("pixverse-v6");
+        let action = value("action").and_then(Value::as_str).filter(|action| !action.is_empty())
+            .unwrap_or_else(|| {
+                if has_role("last_frame") { "transition" }
+                else if images > 1 || (v6 && videos > 0) || value("image_references").and_then(Value::as_array).is_some_and(|items| !items.is_empty()) { "fusion" }
+                else if images == 1 { "img" }
+                else { "text" }
+            });
+        let requested_omni = value("reference_mode").and_then(Value::as_str) == Some("omni")
+            || value("video_references").and_then(Value::as_array).is_some_and(|items| !items.is_empty());
+        for requested in [Some(action), requested_omni.then_some("fusion_omni")].into_iter().flatten() {
+            if let Some(reason) = capabilities::pixverse_action_restriction(model, requested) {
+                return Err(invalid(reason));
+            }
+        }
+        let omni = v6 && action == "fusion" && (requested_omni || videos > 0);
+        if videos > 0 && !omni && matches!(action, "text" | "img" | "transition" | "fusion" | "avatar") {
+            return Err(invalid("当前 PixVerse 模式不接收视频素材；请更换模式或移除视频。"));
+        }
+        if audios > 0 && matches!(action, "text" | "img" | "transition" | "fusion" | "extend") {
+            return Err(invalid("当前 PixVerse 模式不接收音频素材。"));
+        }
+        if action == "img" && images != 1 || action == "transition" && images != 2 {
+            return Err(invalid("PixVerse 图生视频需要 1 张图片，首尾帧需要 2 张图片。"));
+        }
+        if action == "extend" {
+            let source_ids = ["source_video_id", "video_media_id"].into_iter()
+                .filter(|key| value(key).is_some_and(|id| !id.is_null() && id.as_str() != Some(""))).count();
+            if videos + source_ids != 1 {
+                return Err(invalid("PixVerse 视频延长需要且仅能使用一个视频来源。"));
+            }
+        }
+        return Ok(());
+    }
+
+    let Some(policy) = policy else { return Ok(()); };
+    let frame_mode = if has_role("middle_frame") { Some("multi_frame") }
+        else if has_role("last_frame") { Some("first_last_frame") }
+        else if has_role("first_frame") { Some("first_frame") } else { None };
+    let explicit_mode = match command.video_task_type {
+        Some(VideoTaskType::FirstFrame) => Some("first_frame"),
+        Some(VideoTaskType::FirstLastFrame) => Some("first_last_frame"),
+        Some(VideoTaskType::Reference) => Some("reference"),
+        Some(VideoTaskType::Edit) => Some("edit"),
+        Some(VideoTaskType::Extend) => Some("extend"),
+        _ => None,
+    };
+    let legacy_mode = command.parameters.get("omni_reference_task_type").and_then(Value::as_str)
+        .filter(|mode| matches!(*mode, "edit" | "extend"));
+    let mode = explicit_mode.or(legacy_mode).or(frame_mode).unwrap_or_else(|| {
+        if plan.inputs.is_empty() { "text" }
+        else if images == 1 && videos == 0 && audios == 0 && (policy.veo.is_some() || !policy.supports_mode("reference")) { "first_frame" }
+        else { "reference" }
+    });
+    if [Some(mode), frame_mode, legacy_mode].into_iter().flatten().any(|mode| !policy.supports_mode(mode))
+        || plan.inputs.iter().any(|input| !policy.input_kinds.iter().any(|kind| kind == input.target.media_type().as_str()))
+        || policy.max_images.is_some_and(|maximum| images > maximum)
+        || policy.required_kind.as_ref().is_some_and(|kind| !plan.inputs.iter().any(|input| input.target.media_type().as_str() == kind))
+    {
+        return Err(invalid(&policy.reason));
+    }
+    if matches!(mode, "edit" | "extend") && videos == 0 {
+        return Err(invalid("请先连接要编辑或延长的视频。"));
+    }
+    if operation_schema.pointer("/request/mediaEncoding").and_then(Value::as_str) == Some("wan_media_array")
+        && matches!(mode, "first_frame" | "first_last_frame")
+        && (images != if mode == "first_frame" { 1 } else { 2 } || videos > 0 || audios > 0)
+    {
+        return Err(invalid("万相的首帧或首尾帧不能与其他参考素材混用。"));
+    }
+    if let Some(version) = operation_schema.pointer("/request/veoMediaVersion").and_then(Value::as_str) {
+        if mode == "first_frame" && images != 1 || mode == "first_last_frame" && images != 2
+            || mode == "reference" && images == 0
+        {
+            return Err(invalid("Veo 单首帧需要 1 张图，首尾帧需要 2 张图，参考图模式需要 1 至 3 张图。"));
+        }
+        let duration = command.parameters["duration"].as_i64().unwrap_or(8);
+        let high_resolution = command.parameters["resolution"].as_str()
+            .is_some_and(|value| value.eq_ignore_ascii_case("1080p") || value.eq_ignore_ascii_case("4k"));
+        if (version == "3" || mode == "reference" || high_resolution) && duration != 8 {
+            return Err(invalid("Veo 3、参考图模式或 1080P 及以上分辨率需要 8 秒时长。"));
+        }
+        command.video_task_type = Some(match mode {
+            "first_frame" => VideoTaskType::FirstFrame,
+            "first_last_frame" => VideoTaskType::FirstLastFrame,
+            "reference" => VideoTaskType::Reference,
+            _ => VideoTaskType::Auto,
+        });
+    }
+    Ok(())
+}
+
 impl MediaResolver {
     pub fn new(
         providers: ProviderRuntime,
@@ -365,6 +497,19 @@ impl MediaResolver {
             .get("requestProfileId")
             .and_then(Value::as_str)
             .unwrap_or_default();
+        let media_encoding = operation_schema
+            .pointer("/request/mediaEncoding")
+            .and_then(Value::as_str);
+        let happywan = GatewayProfile::from_profile_id(request_profile) == Some(GatewayProfile::HappyWan);
+        let magi2 = GatewayProfile::from_profile_id(request_profile) == Some(GatewayProfile::Magi2);
+        let inline_gateway_media = (happywan || magi2) && !self.staging.generation_input_enabled()?;
+        let fzy_image_inputs = task.operation == GenerationOperation::ImageToImage
+            && media_encoding == Some("fzy_image_inputs");
+        let veo_frames = operation_schema.pointer("/request/veoMediaVersion").is_some();
+        let veo_tail_position = if veo_frames && command.video_task_type == Some(super::types::VideoTaskType::FirstLastFrame) {
+            inputs.iter().find(|input| input.role == "last_frame").or_else(|| inputs.last())
+                .map(|input| input.type_position)
+        } else { None };
         // 已注册网关家族（按次、RD、PixVerse）通过供应商上传接口处理本地素材，
         // 因此解析阶段必须拿到本地字节；纯 URL 素材不受影响。
         let needs_local_bytes = GatewayProfile::from_profile_id(request_profile)
@@ -372,20 +517,38 @@ impl MediaResolver {
             || image_edit_needs_local_bytes(
                 task.operation,
                 task.remote_model_id_snapshot.as_deref(),
-                &operation_schema,
+                media_encoding,
             )
             // 网关语音合成的音色复刻要把参考音频以 Base64 内联进请求体
             // （`audio_data`），因此解析阶段必须拿到本地字节，而不是公网 URL。
-            || task.operation == GenerationOperation::SpeechGeneration;
-        // Seedance 全模态参考对参考音频/参考视频有硬性时长上限，超限后由供应商
-        // 以 400 InvalidParameter 拒绝（"the parameter audio total duration
-        // (seconds) ... must be less than or equal to 30.2"）。只有这些模型需要
+            || task.operation == GenerationOperation::SpeechGeneration
+            || matches!(request_profile, super::subtitle_erase::PROFILE | super::video_matting::PROFILE | super::video_upscale::PROFILE
+                | super::video_upscale::TOPAZ_PROFILE | super::short_drama_video_depth::PROFILE);
+        // Seedance 全模态参考（含国内与海外 Dreamina）对参考音频/参考视频有硬性时长上限，
+        // 超限后由供应商以 400 InvalidParameter 拒绝（"the parameter video/audio total
+        // duration (seconds) ... must be less than or equal to 30.2"）。只有这些模型需要
         // 量素材时长，其它模型不受影响，也不必多付一次 ffprobe。
-        let probe_duration = seedance_reference_limits(
-            task.remote_model_id_snapshot.as_deref().unwrap_or_default(),
-        )
-        .is_some();
+        let remote_model = task.remote_model_id_snapshot.as_deref().unwrap_or_default();
+        let seedance = seedance_reference_limits(remote_model).is_some();
+        let use_original_cloud_media = happywan || magi2 || (task.operation == GenerationOperation::VideoGeneration
+            && seedance
+            && command.use_original_cloud_media == Some(true));
+        let probe_duration = seedance || is_moyu_kling_v4_model(remote_model);
         for input in inputs {
+            let inline_gateway_input = inline_gateway_media && matches!(input.target,
+                MediaReferenceTarget::LocalFile { .. } | MediaReferenceTarget::LocalResult { .. }
+                | MediaReferenceTarget::LocalBase64Asset { .. });
+            let ark_local_image = ark_seedream_accepts_inline_images(task) && matches!(input.target,
+                MediaReferenceTarget::LocalFile { .. } | MediaReferenceTarget::LocalResult { .. } | MediaReferenceTarget::LocalBase64Asset { .. });
+            let is_veo_tail = veo_tail_position == Some(input.type_position);
+            let inline_veo_image = is_veo_tail || (veo_frames && command.video_task_type == Some(super::types::VideoTaskType::Reference));
+            let fzy_remote_image = fzy_image_inputs
+                && input.target.media_type() == MediaType::Image
+                && match input.target {
+                    MediaReferenceTarget::Url { url, .. } => url.starts_with("https://"),
+                    MediaReferenceTarget::LocalAsset { .. } => true,
+                    _ => false,
+                };
             let (resolved, lease) = self
                 .resolve_target(
                     task,
@@ -393,12 +556,14 @@ impl MediaResolver {
                     ResolveTargetRequest {
                         target: input.target,
                         type_position: input.type_position,
-                        role: input.role,
+                        role: if is_veo_tail { "last_frame" } else { input.role },
                         display_name: input.display_name,
                         prompt_segment_index: input.prompt_segment_index,
                         content_index: input.content_index,
-                        needs_local_bytes,
-                        probe_duration,
+                        needs_local_bytes: (needs_local_bytes && !fzy_remote_image)
+                            || inline_veo_image || ark_local_image || inline_gateway_input,
+                        use_original_cloud_media,
+                        probe_duration: probe_duration || (happywan && input.target.media_type() == MediaType::Video),
                     },
                 )
                 .await
@@ -408,17 +573,32 @@ impl MediaResolver {
                             PromptSegment::MediaReference { mention_id, .. } => mention_id,
                             PromptSegment::Text { .. } => unreachable!("planned media reference"),
                         };
-                        BackendError::protocol(
-                            "media reference resolution failed",
-                            json!({
+                        let source = error.payload();
+                        let reason = source.message
+                            .strip_prefix("validation error: ")
+                            .or_else(|| source.message.strip_prefix("protocol error: "))
+                            .unwrap_or(&source.message);
+                        let message = format!(
+                            "参考{}{}「{}」解析失败：{}",
+                            input.target.media_type().position_label(),
+                            input.type_position,
+                            input.display_name,
+                            reason,
+                        );
+                        let details = json!({
                                 "mentionId": mention_id,
                                 "segmentIndex": segment_index,
                                 "mediaType": input.target.media_type(),
                                 "typePosition": input.type_position,
+                                "displayName": input.display_name,
                                 "target": input.target,
                                 "sourceError": error.runtime_record()
-                            }),
-                        )
+                            });
+                        if source.kind == "validation" {
+                            BackendError::validation(message, details)
+                        } else {
+                            BackendError::protocol(message, details)
+                        }
                     } else {
                         error
                     }
@@ -439,14 +619,22 @@ impl MediaResolver {
             push_media(resolved, &mut images, &mut videos, &mut audios);
         }
 
-        validate_media_encoding(task.operation, &images, &videos, &audios)?;
+        validate_media_encoding(task.operation, request_profile, &images, &videos, &audios)?;
+        if request_profile == MOYU_KLING_IMAGE_PROFILE {
+            for image in &mut images {
+                prepare_kling_reference(image).await?;
+            }
+        }
+        if fzy_image_inputs {
+            self.stage_large_fzy_image_inputs(&mut images, staging_leases).await?;
+        }
 
         // 每类数组直接遵循已经校验的同类编号；供应商不能再决定另一套顺序。
         images.sort_by_key(|media| media.type_position);
         videos.sort_by_key(|media| media.type_position);
         audios.sort_by_key(|media| media.type_position);
 
-        Ok(ResolvedGeneration {
+        let mut resolved = ResolvedGeneration {
             rendered_prompt,
             content,
             images,
@@ -455,7 +643,41 @@ impl MediaResolver {
             parameters,
             video_task_type: command.video_task_type,
             operation_schema,
-        })
+        };
+        super::provider::normalize_seedance_task(task.remote_model_id_snapshot.as_deref().unwrap_or_default(), &mut resolved)?;
+        Ok(resolved)
+    }
+
+    async fn stage_large_fzy_image_inputs(
+        &self,
+        images: &mut [ResolvedMedia],
+        staging_leases: &mut Vec<StagingLease>,
+    ) -> BackendResult<()> {
+        let inline_bytes: usize = images.iter().filter_map(|image| {
+            image.bytes.as_ref().map(|bytes| {
+                // "data:" + MIME + ";base64," + padded Base64
+                13 + image.mime_type.len() + bytes.len().div_ceil(3) * 4
+            })
+        }).sum();
+        if inline_bytes <= FZY_IMAGE_INLINE_BUDGET || !self.staging.generation_input_enabled()? {
+            return Ok(());
+        }
+        for image in images {
+            let Some(bytes) = image.bytes.as_deref() else {
+                continue;
+            };
+            // 暂存解析时已校验并计算哈希的原件，避免重新读取可能已被替换的源文件。
+            let temporary = tempfile::NamedTempFile::new()?.into_temp_path();
+            tokio::fs::write(&temporary, bytes).await?;
+            let lease = self
+                .staging
+                .stage_for_remote_input(&temporary.to_string_lossy(), MediaType::Image)
+                .await?;
+            image.remote_reference = Some(lease.get_url.clone());
+            image.bytes = None;
+            staging_leases.push(lease);
+        }
+        Ok(())
     }
 
     async fn resolve_target(
@@ -472,6 +694,7 @@ impl MediaResolver {
             prompt_segment_index,
             content_index,
             needs_local_bytes,
+            use_original_cloud_media,
             probe_duration,
         } = request;
         match target {
@@ -481,7 +704,10 @@ impl MediaResolver {
                 media_type,
                 canvas_node_key,
             } => {
-                let resolved =
+                let preserve_asset_identity = !use_original_cloud_media
+                    && task.operation == GenerationOperation::VideoGeneration
+                    && is_domestic_seedance_reference_model(task.remote_model_id_snapshot.as_deref().unwrap_or_default());
+                let resolution =
                     with_transport_retry("云端素材解析", ASSET_RESOLVE_RETRIES, || {
                         self.assets.resolve(ResolveAsset {
                             identity: super::types::CloudAssetIdentity {
@@ -491,18 +717,62 @@ impl MediaResolver {
                             expected_media_type: *media_type,
                             delivery: if needs_local_bytes {
                                 AssetDelivery::Bytes
+                            } else if use_original_cloud_media {
+                                AssetDelivery::OriginalFile
                             } else {
                                 AssetDelivery::RemoteReadable {
                                     destination_provider_connection_id: task
                                         .provider_connection_id
                                         .clone(),
                                     destination_credential_ref: task.api_key_ref_snapshot.clone(),
+                                    preserve_asset_identity,
                                 }
                             },
                             trace: AssetReadTrace { task, attempt_id },
                         })
                     })
-                    .await?;
+                    .await;
+                let resolved = match resolution {
+                    Ok(resolved) => resolved,
+                    Err(error) => {
+                        let unavailable = matches!(
+                            &error,
+                            BackendError::Validation { details, .. }
+                                if details.get("assetUnavailable").and_then(serde_json::Value::as_bool) == Some(true)
+                        );
+                        if unavailable && !preserve_asset_identity {
+                            if let Some(source) = self.staging.imported_asset_source_for_generation(
+                                asset_id, provider_connection_id, *media_type,
+                            )? {
+                                // 云端身份已失效时，只复用该连接、该素材的导入原件。
+                                // 沿用 LocalFile 的类型/大小校验与临时租约回收，不重建云素材。
+                                let local_target = MediaReferenceTarget::LocalFile {
+                                    path: source.local_path,
+                                    media_type: *media_type,
+                                    canvas_node_key: canvas_node_key.clone(),
+                                };
+                                let (mut media, lease) = Box::pin(self.resolve_target(
+                                    task, attempt_id,
+                                    ResolveTargetRequest {
+                                        target: &local_target, type_position, role, display_name,
+                                        prompt_segment_index, content_index,
+                                        needs_local_bytes, use_original_cloud_media, probe_duration,
+                                    },
+                                )).await?;
+                                media.stable_identity = json!({
+                                    "kind": "asset",
+                                    "providerConnectionId": provider_connection_id,
+                                    "assetId": asset_id,
+                                    "canvasNodeKey": canvas_node_key,
+                                    "resolvedFrom": "local_original",
+                                });
+                                info!("[resolve] 云素材不可读取，改用同一素材的本地导入原件: taskId={}, assetId={}", task.id, asset_id);
+                                return Ok((media, lease));
+                            }
+                        }
+                        return Err(error);
+                    }
+                };
                 let (bytes, remote_reference) = match resolved.access {
                     ResolvedAssetAccess::Bytes(bytes) => (Some(bytes), None),
                     ResolvedAssetAccess::RemoteReference(reference) => {
@@ -519,7 +789,7 @@ impl MediaResolver {
                         &resolved.mime_type,
                         None,
                         bytes.as_deref(),
-                        remote_reference.as_deref(),
+                        resolved.probe_url.as_deref().or(remote_reference.as_deref()),
                     )
                     .await
                 } else {
@@ -814,7 +1084,7 @@ impl MediaResolver {
                 const MAX_LOCAL_FILE_STREAM_BYTES: u64 = 2 * 1024 * 1024 * 1024;
                 let metadata = tokio::fs::metadata(path).await?;
                 let byte_size = metadata.len();
-                let (detected, hash, bytes, remote_reference, lease) = if needs_local_bytes {
+                let (detected, hash, bytes, remote_reference, lease, duration_seconds) = if needs_local_bytes {
                     if byte_size > MAX_MEDIA_FULL_BYTES {
                         return Err(BackendError::validation(
                             format!(
@@ -835,8 +1105,20 @@ impl MediaResolver {
                         )
                     })?;
                     validate_detected_type(*media_type, detected.mime_type())?;
+                    let duration_seconds = if probe_duration {
+                        self.probe_media_duration(
+                            *media_type,
+                            detected.mime_type(),
+                            Some(Path::new(path)),
+                            None,
+                            None,
+                        )
+                        .await
+                    } else {
+                        None
+                    };
                     let hash = sha256_bytes(&bytes);
-                    (detected, hash, Some(bytes), None, None)
+                    (detected, hash, Some(bytes), None, None, duration_seconds)
                 } else {
                     // 这条路径的字节不进内存，2 GiB 只是「别给一个明显异常的文件做
                     // 哈希与上传」的兜底，不是内存上限：原始视频本来就远大于 128 MiB。
@@ -851,25 +1133,25 @@ impl MediaResolver {
                     }
                     let detected = detect_local_file_media_type(path).await?;
                     validate_detected_type(*media_type, detected.mime_type())?;
+                    let duration_seconds = if probe_duration {
+                        self.probe_media_duration(
+                            *media_type,
+                            detected.mime_type(),
+                            Some(Path::new(path)),
+                            None,
+                            None,
+                        )
+                        .await
+                    } else {
+                        None
+                    };
                     let hash = sha256_file(path).await?;
                     let lease = self
                         .staging
                         .stage_for_remote_input(path.as_str(), *media_type)
                         .await?;
                     let remote_reference = Some(lease.get_url.clone());
-                    (detected, hash, None, remote_reference, Some(lease))
-                };
-                let duration_seconds = if probe_duration {
-                    self.probe_media_duration(
-                        *media_type,
-                        detected.mime_type(),
-                        Some(Path::new(path)),
-                        None,
-                        None,
-                    )
-                    .await
-                } else {
-                    None
+                    (detected, hash, None, remote_reference, Some(lease), duration_seconds)
                 };
                 Ok((
                     ResolvedMedia {
@@ -913,7 +1195,7 @@ impl MediaResolver {
                 if *media_type == MediaType::Image && needs_local_bytes {
                     let bytes = self.download_asset_bytes(url).await?;
                     let detected = infer::get(&bytes).ok_or_else(|| BackendError::validation(
-                        "风格参考链接没有返回可识别的图片，请重新选择。", Value::Null))?;
+                        "素材链接没有返回可识别的图片，请重新选择。", Value::Null))?;
                     validate_detected_type(*media_type, detected.mime_type())?;
                     return Ok((ResolvedMedia {
                         media_type: *media_type, type_position, role: role.to_string(),
@@ -989,47 +1271,53 @@ impl MediaResolver {
             return None;
         }
         let status = self.composer.engine_status();
-        if status.state != VideoComposerEngineState::Ready {
-            // 引擎没就绪就不探测：补装引擎可能耗时数分钟，不能让它卡住生成。
-            return None;
-        }
-        let ffmpeg = PathBuf::from(status.binary_path?);
+        let ffmpeg = if status.state == VideoComposerEngineState::Ready {
+            PathBuf::from(status.binary_path?)
+        } else {
+            // 内置引擎未就绪时优先使用系统已安装的 ffmpeg/ffprobe，不触发耗时下载。
+            super::system_ffmpeg::resolve().await?.path
+        };
         let audio = matches!(media_type, MediaType::Audio);
         if let Some(path) = local_path {
-            return media_source::stream_duration(&ffmpeg, &path.to_string_lossy(), audio)
-                .await
-                .ok();
+            return media_source::reference_media_duration_with_timeout(
+                &ffmpeg,
+                &path.to_string_lossy(),
+                audio,
+                std::time::Duration::from_secs(180),
+            )
+            .await
+            .ok();
         }
-        if let Some(bytes) = bytes {
-            // 落盘量时长的代价与素材体积成正比：超大文件不值得为一次校验
-            // 再写一遍磁盘，跳过即可（未知时长不会误伤请求）。
-            const MAX_PROBE_BYTES: usize = 64 * 1024 * 1024;
-            if bytes.len() > MAX_PROBE_BYTES {
-                return None;
-            }
+        // 大文件不再写一份临时副本，有可读取的原文件 URL 时仍可量时长。
+        const MAX_PROBE_BYTES: usize = 64 * 1024 * 1024;
+        if let Some(bytes) = bytes.filter(|bytes| bytes.len() <= MAX_PROBE_BYTES) {
             let temporary = std::env::temp_dir().join(format!(
                 "canvas-reference-probe-{}.{}",
                 Uuid::new_v4(),
                 probe_extension(mime_type)
             ));
-            if tokio::fs::write(&temporary, bytes).await.is_err() {
-                return None;
-            }
-            let duration = media_source::stream_duration(
-                &ffmpeg,
-                &temporary.to_string_lossy(),
-                audio,
-            )
-            .await
-            .ok();
+            let duration = if tokio::fs::write(&temporary, bytes).await.is_ok() {
+                media_source::reference_media_duration_with_timeout(
+                    &ffmpeg,
+                    &temporary.to_string_lossy(),
+                    audio,
+                    std::time::Duration::from_secs(180),
+                )
+                .await
+                .ok()
+            } else {
+                None
+            };
             let _ = tokio::fs::remove_file(&temporary).await;
-            return duration;
+            if duration.is_some() {
+                return duration;
+            }
         }
         let reference = remote_reference?;
         if !(reference.starts_with("http://") || reference.starts_with("https://")) {
             return None;
         }
-        media_source::stream_duration_with_timeout(
+        media_source::reference_media_duration_with_timeout(
             &ffmpeg,
             reference,
             audio,
@@ -1047,8 +1335,7 @@ impl MediaResolver {
         let redacted_url = redact_url_string(url);
         info!("[resolve] 开始下载引用素材字节: url={redacted_url}");
         let started_at = std::time::Instant::now();
-        let client = fake_ip_aware_client(url, self.providers.client().clone()).await;
-        let response = client.get(url).send().await?;
+        let response = self.providers.http.send_asset(url, self.providers.client().get(url)).await?;
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
             let raw = String::from_utf8_lossy(&response.bytes().await?).into_owned();
@@ -1306,39 +1593,58 @@ fn validate_detected_type(expected: MediaType, mime: &str) -> BackendResult<()> 
     }
 }
 
+async fn prepare_kling_reference(image: &mut ResolvedMedia) -> BackendResult<()> {
+    let bytes = image.bytes.take();
+    let invalid_image = |reason: String| BackendError::validation(
+        format!("无法读取参考图「{}」的像素，请将原图另存为 JPG 或 PNG 后重新上传。", image.display_name),
+        json!({"reason": reason, "image": image.archive()}),
+    );
+    let bytes = bytes.ok_or_else(|| invalid_image("没有取得图片文件内容".into()))?;
+    let prepared = tokio::task::spawn_blocking(move || super::image_normalize::normalize_kling_reference(bytes))
+        .await.map_err(|error| invalid_image(error.to_string()))?
+        .map_err(invalid_image)?;
+    if prepared.changed {
+        let (source_width, source_height) = prepared.source_dimensions;
+        let (width, height) = prepared.dimensions;
+        info!("[generation] Kling reference {}: {}×{} → {}×{} ({})",
+            image.type_position, source_width, source_height, width, height, prepared.mime_type);
+        image.sha256 = sha256_bytes(&prepared.bytes);
+    }
+    image.mime_type = prepared.mime_type.into();
+    image.byte_size = prepared.bytes.len() as u64;
+    image.bytes = Some(prepared.bytes);
+    Ok(())
+}
+
 fn image_edit_needs_local_bytes(
     operation: GenerationOperation,
     remote_model_id: Option<&str>,
-    operation_schema: &Value,
+    media_encoding: Option<&str>,
 ) -> bool {
     // 图生图参考图投递形态由模型契约决定，不能一律按「图生图 = 本地字节」处理：
     // - GPT Image 等走 multipart `/v1/images/edits`，Gemini 走 data URI，都需要 bytes。
-    // - Seedream 走 JSON `POST /v1/images/generations`，`image` 只接受公网可读 URL
+    // - 魔芋的 Seedream 走 JSON `POST /v1/images/generations`，`image` 使用公网可读 URL
     //   （https://doc.moyu.info/9280685m0.md）。上一节点本地产物必须暂存后再把
     //   remote_reference 交给构建器，否则会出现
-    //   `seedream image input has no remote-readable reference`。
+    //   `seedream image input has no remote-readable reference`。原生方舟本地参考由上层按素材类型处理。
     if operation != GenerationOperation::ImageToImage {
         return false;
     }
-    // 饭众烟同名 Seedream 也接受 data URI；不能被下面的原生 Seedream URL 规则覆盖。
-    if matches!(operation_schema
-        .pointer("/request/mediaEncoding")
-        .and_then(Value::as_str), Some("fzy_image_inputs" | "atlascloud_canvas_media_tool")) {
+    // 饭众烟先解析本机参考图，再按整组的体积选择 data URI 或临时 URL。
+    if matches!(media_encoding, Some("fzy_image_inputs" | "atlascloud_canvas_media_tool" | "atlascloud_seedream55")) {
         return true;
     }
     if remote_model_id.is_some_and(is_seedream_image_model) {
         return false;
     }
-    operation_schema
-        .pointer("/request/mediaEncoding")
-        .and_then(Value::as_str)
-        != Some("seedream_image_urls")
+    media_encoding != Some("seedream_image_urls")
 }
 
 /// 只拦截当前编码器无法保留的媒体类型，避免付费请求静默漏掉用户素材。
 /// 提示词是否可空、是否必须有参考图以及模型能力交给远端服务判定。
 fn validate_media_encoding(
     operation: GenerationOperation,
+    request_profile: &str,
     images: &[ResolvedMedia],
     videos: &[ResolvedMedia],
     audios: &[ResolvedMedia],
@@ -1365,26 +1671,14 @@ fn validate_media_encoding(
                 }),
             ))
         }
-        // 画布音频节点只接受一段音频参考（音色复刻的 `audio_data`），图片与视频
-        // 在这个端点没有对应字段，带上去只会被上游忽略——那等于静默丢掉用户素材，
-        // 因此在本地就拦下并说明原因。
-        GenerationOperation::SpeechGeneration if !images.is_empty() || !videos.is_empty() => {
+        GenerationOperation::SpeechGeneration
+            if !videos.is_empty() || (!images.is_empty() && request_profile != super::provider::canvas_audio::ATLAS_SEED_AUDIO_PROFILE) =>
+        {
             Err(BackendError::validation(
-                "音频生成只接受一段音频作为音色参考，不支持图片或视频素材。",
+                "音频节点不接收图片或视频参考，请选择音频素材。",
                 json!({
                     "images": images.iter().map(ResolvedMedia::archive).collect::<Vec<_>>(),
                     "videos": videos.iter().map(ResolvedMedia::archive).collect::<Vec<_>>()
-                }),
-            ))
-        }
-        // 网关 TTS 的音色复刻只有一个 `audio_data` 字段：多段参考音频无法表达，
-        // 静默取第一段会让用户以为参考了全部。
-        GenerationOperation::SpeechGeneration if audios.len() > 1 => {
-            Err(BackendError::validation(
-                "音频生成最多只能引用 1 段参考音频，请只保留一段音色参考。",
-                json!({
-                    "audios": audios.iter().map(ResolvedMedia::archive).collect::<Vec<_>>(),
-                    "limit": 1
                 }),
             ))
         }

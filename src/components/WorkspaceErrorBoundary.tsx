@@ -1,4 +1,4 @@
-import { Component, type ReactNode } from "react";
+import { Component, type ErrorInfo, type ReactNode } from "react";
 import { ErrorAlert } from "./ErrorAlert";
 import { frontendLog } from "../lib/ipc";
 import "./WorkspaceErrorBoundary.css";
@@ -17,8 +17,11 @@ export class WorkspaceErrorBoundary extends Component<
   static getDerivedStateFromError(error: Error) {
     return { error };
   }
-  override componentDidCatch(error: Error) {
-    frontendLog("error", `工作区渲染失败：${error.message}`);
+  override componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    const parts = [`工作区渲染失败：${error.message}`];
+    if (error.stack) parts.push(`stack:\n${error.stack}`);
+    if (errorInfo.componentStack) parts.push(`componentStack:${errorInfo.componentStack}`);
+    frontendLog("error", parts.join("\n"));
   }
   override render() {
     if (!this.state.error) return this.props.children;

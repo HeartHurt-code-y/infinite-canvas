@@ -17,7 +17,7 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tauri::Manager as _;
@@ -29,6 +29,14 @@ use super::types::BackendErrorPayload;
 const SOURCE_SIZE_LIMIT_BYTES: u64 = 512 * 1024 * 1024;
 const VIDEO_POSTER_TIMEOUT: Duration = Duration::from_secs(15);
 const VIDEO_POSTER_SIZE_LIMIT_BYTES: usize = 16 * 1024 * 1024;
+
+// 短剧封面的 8 位 JPEG 逐通道从视频范围四舍五入到全范围，避免饱和区域色偏。
+const SHORT_DRAMA_JPEG_FILTERS: &str = concat!(
+    ":out_range=tv,format=yuv420p,",
+    "lutyuv=y='clip(round((val-16)*255/219),0,255)':",
+    "u='clip(round((val-128)*255/224)+128,0,255)':",
+    "v='clip(round((val-128)*255/224)+128,0,255)',setrange=full"
+);
 
 /// 整文件摘要的取样上限：不超过这个体积的源按整文件算内容身份。
 const CONTENT_DIGEST_FULL_LIMIT_BYTES: u64 = 8 * 1024 * 1024;
@@ -44,7 +52,32 @@ pub struct MediaThumbnail {
     pub height: u32,
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VideoPosterPreset {
+    ShortDrama,
+}
+
+fn thumbnail_cache_dir_slot() -> &'static std::sync::Mutex<Option<PathBuf>> {
+    static DIR: std::sync::OnceLock<std::sync::Mutex<Option<PathBuf>>> =
+        std::sync::OnceLock::new();
+    DIR.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+pub(crate) fn configure_thumbnail_cache_directory(directory: PathBuf) {
+    *thumbnail_cache_dir_slot()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(directory);
+}
+
 fn cache_directory(app: &tauri::AppHandle) -> BackendResult<PathBuf> {
+    if let Some(dir) = thumbnail_cache_dir_slot()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+    {
+        return Ok(dir);
+    }
     Ok(app.path().app_local_data_dir()?.join("media-thumbnails"))
 }
 
@@ -235,18 +268,61 @@ async fn create_video_thumbnail(
     source: &str,
     max_dimension: u32,
     ffmpeg: Option<&Path>,
+    preset: Option<VideoPosterPreset>,
 ) -> BackendResult<Option<MediaThumbnail>> {
     let source = Path::new(source);
     if !source.is_file() {
         return Ok(None);
     }
-    let target = cache_path(directory, source, max_dimension)?;
+    // Native VP8/VP9 decoders ignore WebM's separate alpha bitstream. A JPEG
+    // poster then reveals the original background of a successful matting job.
+    // Use libvpx + PNG, with a new cache identity so old opaque posters are skipped.
+    let webm = source.extension().and_then(|v| v.to_str()).is_some_and(|v| v.eq_ignore_ascii_case("webm"));
+    let short_drama_jpeg = !webm && matches!(preset, Some(VideoPosterPreset::ShortDrama));
+    let poster_path = || {
+        cache_path(directory, source, max_dimension).map(|path| {
+            if webm {
+                path.with_extension("webm-alpha-v1.png")
+            } else if short_drama_jpeg {
+                path.with_extension("short-drama-v1.jpg")
+            } else {
+                path
+            }
+        })
+    };
+    let target = poster_path()?;
     if let Some(cached) = read_cached_thumbnail(&target) {
         return Ok(Some(cached));
     }
     let Some(ffmpeg) = ffmpeg else {
         return Ok(None);
     };
+    let decoder = if webm {
+        let ffprobe = ffmpeg.with_file_name(if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" });
+        let mut probe = tokio::process::Command::new(ffprobe);
+        probe.args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "json"])
+            .arg(source).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+        #[cfg(windows)]
+        probe.creation_flags(0x0800_0000);
+        let output = match tokio::time::timeout(VIDEO_POSTER_TIMEOUT, probe.output()).await {
+            Ok(Ok(output)) if output.status.success() => output,
+            _ => return Ok(None),
+        };
+        let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
+        match metadata.pointer("/streams/0/codec_name").and_then(serde_json::Value::as_str) {
+            Some("vp8") => Some("libvpx"),
+            Some("vp9") => Some("libvpx-vp9"),
+            // Fall back to the browser's actual frame, never an opaque poster.
+            _ => return Ok(None),
+        }
+    } else { None };
+    let image_format = if webm { image::ImageFormat::Png } else { image::ImageFormat::Jpeg };
+    // 先按实际显示宽高比（DAR，含非方形像素 SAR）算尺寸，再转方形像素。
+    // 只设置 setsar=1 会挤压变形；显式表达式兼容没有 reset_sar 的旧 FFmpeg。
+    let range_filters = if short_drama_jpeg { SHORT_DRAMA_JPEG_FILTERS } else { "" };
+    let filters = format!(
+        "scale=w='max(1,trunc(if(gte(dar,1),min({max_dimension},iw*sar),min({max_dimension},ih)*dar)))':h='max(1,trunc(if(gte(dar,1),min({max_dimension},iw*sar)/dar,min({max_dimension},ih))))'{range_filters},setsar=1"
+    );
     let mut command = tokio::process::Command::new(ffmpeg);
     command
         .args([
@@ -259,16 +335,13 @@ async fn create_video_thumbnail(
             "1",
             "-filter_threads",
             "1",
-            "-i",
-        ])
-        .arg(source)
+        ]);
+    if let Some(decoder) = decoder { command.args(["-c:v", decoder]); }
+    command.arg("-i").arg(source)
         .args(["-map", "0:v:0", "-an", "-sn", "-dn", "-frames:v", "1", "-vf"])
-        // 先按实际显示宽高比（DAR，含非方形像素 SAR）算尺寸，再转方形像素。
-        // 只设置 setsar=1 会挤压变形；显式表达式兼容没有 reset_sar 的旧 FFmpeg。
-        .arg(format!(
-            "scale=w='max(1,trunc(if(gte(dar,1),min({max_dimension},iw*sar),min({max_dimension},ih)*dar)))':h='max(1,trunc(if(gte(dar,1),min({max_dimension},iw*sar)/dar,min({max_dimension},ih))))',setsar=1"
-        ))
-        .args(["-threads", "1", "-c:v", "mjpeg", "-q:v", "3", "-f", "image2pipe", "pipe:1"])
+        .arg(filters)
+        .args(["-threads", "1", "-c:v", if webm { "png" } else { "mjpeg" }])
+        .args(["-q:v", if short_drama_jpeg { "5" } else { "3" }, "-f", "image2pipe", "pipe:1"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -282,7 +355,7 @@ async fn create_video_thumbnail(
     if output.stdout.len() > VIDEO_POSTER_SIZE_LIMIT_BYTES {
         return Ok(None);
     }
-    let Ok(decoded) = image::load_from_memory_with_format(&output.stdout, image::ImageFormat::Jpeg)
+    let Ok(decoded) = image::load_from_memory_with_format(&output.stdout, image_format)
     else {
         return Ok(None);
     };
@@ -291,7 +364,7 @@ async fn create_video_thumbnail(
         || decoded.width() > max_dimension
         || decoded.height() > max_dimension
         // 源文件在取帧时被替换，不把新文件内容登记到旧缓存身份下。
-        || cache_path(directory, source, max_dimension)? != target
+        || poster_path()? != target
     {
         return Ok(None);
     }
@@ -308,6 +381,7 @@ pub async fn create_media_thumbnail(
     app: tauri::AppHandle,
     source_path: String,
     max_dimension: Option<u32>,
+    video_preset: Option<VideoPosterPreset>,
 ) -> Result<Option<MediaThumbnail>, BackendErrorPayload> {
     let max_dimension = max_dimension.unwrap_or(512).clamp(64, 2048);
     let directory = match cache_directory(&app) {
@@ -319,7 +393,7 @@ pub async fn create_media_thumbnail(
             .try_state::<super::BackendState>()
             .and_then(|state| state.composer.engine_status().binary_path)
             .map(PathBuf::from);
-        create_video_thumbnail(&directory, &source_path, max_dimension, ffmpeg.as_deref()).await
+        create_video_thumbnail(&directory, &source_path, max_dimension, ffmpeg.as_deref(), video_preset).await
     } else {
         tauri::async_runtime::spawn_blocking(move || {
             create_thumbnail(&directory, &source_path, max_dimension)

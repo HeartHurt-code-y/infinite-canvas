@@ -10,7 +10,9 @@ import {
   componentFileSha256,
 } from "./runtime-resources.mjs";
 import { verifyEditionRelease } from "./verify-edition-release.mjs";
+import { macOnlineDeltaManifestUrl, prepareMacOnlineDelta } from "./macos-online-delta.mjs";
 import { tosUpdatesObjectKey, tosUpdatesPublicBaseUrl } from "./tos-updates-config.mjs";
+import { prepareWindowsOnlineUpgrade, windowsUpgradeName } from "./windows-online-upgrade.mjs";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const VERSION =
@@ -84,8 +86,24 @@ function updaterName(version, platform) {
     ? `无限画布_${version}_x64-online-setup.exe`
     : `无限画布_${version}_${platform === "darwin-aarch64" ? "aarch64" : "x64"}-online.app.tar.gz`;
 }
-function assertFeed(feed, version, platformId = COMPONENT_PLATFORM) {
-  exactKeys(feed, ["version", "notes", "pub_date", "platforms"], "Online feed");
+export function windowsOnlineUpdateName(version) {
+  requireValue(VERSION.test(version), "Invalid Windows update version");
+  return `无限画布_${version}_x64-online-update.exe`;
+}
+
+function assertFeed(feed, version, platformId = COMPONENT_PLATFORM, allowLegacyWindowsDelta = false) {
+  const fields = ["version", "notes", "pub_date", "platforms"];
+  if (platformId === "darwin-aarch64" && Object.hasOwn(feed, "macDeltaManifest")) {
+    fields.push("macDeltaManifest");
+    const descriptor = feed.macDeltaManifest;
+    exactKeys(descriptor, ["url", "signature"], "macOS delta manifest");
+    requireValue(
+      descriptor.url === macOnlineDeltaManifestUrl(feed.version) &&
+      typeof descriptor.signature === "string" && descriptor.signature.length > 0,
+      "Online feed does not reference a signed macOS delta manifest",
+    );
+  }
+  exactKeys(feed, fields, "Online feed");
   requireValue(
     VERSION.test(feed.version) &&
       (!version || feed.version === version) &&
@@ -97,9 +115,14 @@ function assertFeed(feed, version, platformId = COMPONENT_PLATFORM) {
   exactKeys(feed.platforms, [platformId], "Online feed platforms");
   const platform = feed.platforms[platformId];
   exactKeys(platform, ["url", "signature"], "Online feed platform");
+  const names = [updaterName(feed.version, platformId)];
+  if (platformId === "windows-x86_64") {
+    names.push(windowsUpgradeName(feed.version));
+    if (allowLegacyWindowsDelta) names.push(windowsOnlineUpdateName(feed.version));
+  }
   requireValue(
-    platform.url ===
-      `${tosUpdatesPublicBaseUrl()}/${platformId}-online/${encodeURIComponent(updaterName(feed.version, platformId))}` &&
+    names.some((name) => platform.url ===
+      `${tosUpdatesPublicBaseUrl()}/${platformId}-online/${encodeURIComponent(name)}`) &&
       typeof platform.signature === "string" &&
       platform.signature.length > 0 &&
       !platform.resourceManifest &&
@@ -165,11 +188,12 @@ export async function prepareOnlinePublication({
           verification.macos?.codeSignatureVerified === true &&
           verification.macos.architectureVerified === true &&
           verification.macos.updateArchiveBytesVerified === true &&
-          verification.macos.dmg?.dmgVerified === true &&
-          verification.macos.dmg.applicationBytesVerified === true &&
-          verification.macos.dmg.codeSignatureVerified === true &&
-          verification.macos.dmg.installationHelpersVerified === true &&
-          SHA256.test(verification.macos.dmg.sha256) &&
+          (!verification.macos.dmg ||
+            (verification.macos.dmg.dmgVerified === true &&
+              verification.macos.dmg.applicationBytesVerified === true &&
+              verification.macos.dmg.codeSignatureVerified === true &&
+              verification.macos.dmg.installationHelpersVerified === true &&
+              SHA256.test(verification.macos.dmg.sha256))) &&
           verification.macos.pkg?.pkgVerified === true &&
           verification.macos.pkg.applicationBytesVerified === true &&
           verification.macos.pkg.codeSignatureVerified === true &&
@@ -208,21 +232,23 @@ export async function prepareOnlinePublication({
       manifest.feed.url === urlForKey(manifest.feed.objectKey),
     "Feed path escapes the dedicated online channel",
   );
-  requireValue(
-    Array.isArray(manifest.artifacts) && manifest.artifacts.length === (isMac ? 5 : 2),
-    "Publish exactly the native edition artifacts",
-  );
   const objects = [];
   const installerName = updaterName(version, platform);
   const artifactPaths = isMac
     ? [
         `macos/${installerName}`,
         `macos/${installerName}.sig`,
-        `dmg/无限画布_${version}_${platform === "darwin-aarch64" ? "aarch64" : "x64"}-online.dmg`,
+        ...(verification.macos.dmg
+          ? [`dmg/无限画布_${version}_${platform === "darwin-aarch64" ? "aarch64" : "x64"}-online.dmg`]
+          : []),
         `pkg/无限画布_${version}_${platform === "darwin-aarch64" ? "aarch64" : "x64"}-online.pkg`,
         "helper/install-macos.sh",
       ]
     : [`nsis/${installerName}`, `nsis/${installerName}.sig`];
+  requireValue(
+    Array.isArray(manifest.artifacts) && manifest.artifacts.length === artifactPaths.length,
+    "Publish exactly the native edition artifacts",
+  );
   for (const artifact of manifest.artifacts) {
     exactKeys(
       artifact,
@@ -300,7 +326,7 @@ function assertRemoteFeed(remote, platform) {
       remote.etag.length > 0,
     "Existing online feed lacks a bounded body or concurrency ETag",
   );
-  assertFeed(JSON.parse(remote.body), undefined, platform);
+  assertFeed(JSON.parse(remote.body), undefined, platform, true);
 }
 
 function sameRemoteFeed(a, b) {
@@ -355,7 +381,7 @@ async function publishImmutable(transport, entry, onProgress) {
   return "uploaded";
 }
 
-/** The factory is not invoked until all local artifacts pass; dry-run never reads credentials. */
+/** Publication credentials are only loaded after the release and delta have been verified. */
 export async function publishOnlineEdition({
   distributionDirectory,
   root = COMPONENT_REPO_ROOT,
@@ -364,6 +390,9 @@ export async function publishOnlineEdition({
   verifyRelease = verifyEditionRelease,
   dryRun = false,
   packageOnly = false,
+  updaterOnly = false,
+  windowsDeltaDirectory,
+  repairWindowsFeed = false,
   onProgress = () => {},
 }) {
   const plan = await prepareOnlinePublication({
@@ -372,11 +401,71 @@ export async function publishOnlineEdition({
     platform,
     verifyRelease,
   });
+  if (!windowsDeltaDirectory && plan.platform === "windows-x86_64") {
+    const candidate = path.join(plan.root, ".cache/release-validation", plan.applicationVersion, "windows-delta");
+    const receipt = await lstat(path.join(candidate, "prepared.json")).catch(error => {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    });
+    if (receipt) windowsDeltaDirectory = candidate;
+  }
+  const windowsUpgrade = windowsDeltaDirectory
+    ? await prepareWindowsOnlineUpgrade(plan, windowsDeltaDirectory, windowsOnlineUpdateName(plan.applicationVersion))
+    : null;
+  const macDelta = plan.platform === "darwin-aarch64" && !packageOnly
+    ? await prepareMacOnlineDelta(plan)
+    : null;
+  try {
+    return await publishVerifiedOnlinePlan({
+      plan: windowsUpgrade ?? macDelta?.plan ?? plan, transportFactory, verifyRelease,
+      dryRun, packageOnly, updaterOnly, repairWindowsFeed, onProgress,
+    });
+  } finally {
+    await macDelta?.dispose();
+  }
+}
+
+export async function publishVerifiedOnlinePlan({
+  plan,
+  transportFactory = defaultTransportFactory,
+  verifyRelease,
+  dryRun = false,
+  packageOnly = false,
+  updaterOnly = false,
+  repairWindowsFeed = false,
+  onProgress = () => {},
+}) {
+  const feed = JSON.parse(plan.feedBody);
+  assertFeed(feed, plan.applicationVersion, plan.platform);
+  requireValue(!repairWindowsFeed || (plan.platform === "windows-x86_64" && plan.windowsUpgrade),
+    "Windows feed repair requires a verified Windows differential with a full installer fallback");
+  if (plan.platform === "windows-x86_64") {
+    const selected = feed.platforms[plan.platform];
+    const full = plan.objects.find(({ path }) => path === plan.verification.installer.path);
+    const upgrade = plan.windowsUpgrade;
+    requireValue(full && (selected.url === full.url || (
+      upgrade?.url === selected.url && upgrade.fallbackUrl === full.url &&
+      plan.objects.some(({ url }) => url === upgrade.url) &&
+      plan.objects.some(({ url }) => url === upgrade.url + ".sig")
+    )), "Windows online updates require a verified full installer reachable from the feed");
+    requireValue(plan.objects.some(({ url }) => url === full.url + ".sig"),
+      "Windows online updates require the signed full installer");
+  }
   requireValue(!packageOnly || plan.platform.startsWith("darwin-"), "PKG-only publication requires macOS");
-  const objects = packageOnly
+  requireValue(!(packageOnly && updaterOnly), "PKG-only and updater-only publication are mutually exclusive");
+  requireValue(!updaterOnly || plan.platform.startsWith("darwin-"), "Updater-only publication requires macOS");
+  requireValue(packageOnly || !plan.platform.startsWith("darwin-") ||
+    (plan.macDelta && feed.macDeltaManifest &&
+      plan.deltaObjects?.some((entry) => entry.url === feed.macDeltaManifest.url)),
+    "macOS online feed publication requires a verified Apple Silicon delta");
+  const nativeObjects = packageOnly
     ? plan.objects.filter((entry) => entry.localPath?.endsWith(".pkg"))
-    : plan.objects;
-  requireValue(!packageOnly || objects.length === 1, "PKG-only publication requires exactly one verified installer");
+    : updaterOnly
+      ? plan.objects.filter((entry) => /\.app\.tar\.gz(?:\.sig)?$/.test(entry.localPath ?? ""))
+      : plan.objects;
+  requireValue(!updaterOnly || nativeObjects.length === 2, "Updater-only publication requires one archive and its signature");
+  requireValue(!packageOnly || nativeObjects.length === 1, "PKG-only publication requires exactly one verified installer");
+  const objects = [...nativeObjects, ...(plan.deltaObjects ?? [])];
   const report = {
     schemaVersion: 1,
     edition: plan.edition,
@@ -385,6 +474,9 @@ export async function publishOnlineEdition({
     channel: plan.channel,
     dryRun,
     packageOnly,
+    updaterOnly,
+    ...(plan.macDelta ? { macDelta: plan.macDelta } : {}),
+    ...(plan.windowsUpgrade ? { windowsDeltaBaseline: plan.windowsUpgrade.baseline } : {}),
     objects: objects.map(({ objectKey, url, size, sha256 }) => ({
       objectKey,
       url,
@@ -412,13 +504,35 @@ export async function publishOnlineEdition({
     maxBytes: JSON_BUDGET,
   });
   assertRemoteFeed(previous, plan.platform);
-  if (previous) {
-    const comparison = compareVersions(plan.applicationVersion, JSON.parse(previous.body).version);
-    requireValue(comparison >= 0, "Refusing to downgrade the online update channel");
+  if (plan.requiredPreviousFeedSha256) {
     requireValue(
-      comparison !== 0 || previous.body.equals(plan.feedBody),
+      previous && componentBytesSha256(previous.body) === plan.requiredPreviousFeedSha256,
+      "The macOS online feed changed after staging the delta",
+    );
+  }
+  if (plan.requiredPreviousVersion) {
+    requireValue(
+      previous && (JSON.parse(previous.body).version === plan.requiredPreviousVersion || previous.body.equals(plan.feedBody)),
+      "The online feed is no longer on the verified incremental-update baseline",
+    );
+  }
+  if (previous) {
+    const previousFeed = JSON.parse(previous.body);
+    const comparison = compareVersions(plan.applicationVersion, previousFeed.version);
+    requireValue(comparison >= 0, "Refusing to downgrade the online update channel");
+    const previousArtifact = previousFeed.platforms[plan.platform];
+    const repairsCurrentDelta = repairWindowsFeed && comparison === 0 &&
+      previousFeed.version === plan.applicationVersion &&
+      previousArtifact.url === plan.windowsUpgrade.legacyUrl &&
+      previousArtifact.signature === plan.windowsUpgrade.legacySignature;
+    requireValue(
+      comparison !== 0 || previous.body.equals(plan.feedBody) || repairsCurrentDelta,
       "Existing same-version online feed has different content; release a new version",
     );
+    requireValue(!repairWindowsFeed || comparison === 0,
+      "Windows feed repair only applies to the currently published version");
+  } else {
+    requireValue(!repairWindowsFeed, "Windows feed repair requires an existing feed");
   }
   const outcomes = [];
   for (const entry of objects) {
@@ -443,11 +557,12 @@ export async function publishOnlineEdition({
           finalVerification.macos?.codeSignatureVerified === true &&
           finalVerification.macos.architectureVerified === true &&
           finalVerification.macos.updateArchiveBytesVerified === true &&
-          finalVerification.macos.dmg?.dmgVerified === true &&
-          finalVerification.macos.dmg.applicationBytesVerified === true &&
-          finalVerification.macos.dmg.codeSignatureVerified === true &&
-          finalVerification.macos.dmg.installationHelpersVerified === true &&
-          finalVerification.macos.dmg.sha256 === plan.verification.macos.dmg.sha256 &&
+          finalVerification.macos.dmg?.sha256 === plan.verification.macos.dmg?.sha256 &&
+          (!plan.verification.macos.dmg ||
+            (finalVerification.macos.dmg.dmgVerified === true &&
+              finalVerification.macos.dmg.applicationBytesVerified === true &&
+              finalVerification.macos.dmg.codeSignatureVerified === true &&
+              finalVerification.macos.dmg.installationHelpersVerified === true)) &&
           finalVerification.macos.pkg?.pkgVerified === true &&
           finalVerification.macos.pkg.applicationBytesVerified === true &&
           finalVerification.macos.pkg.codeSignatureVerified === true &&
@@ -564,19 +679,34 @@ export async function publishOnlineEdition({
 
 export function parseOnlinePublishArgs(args) {
   const distributionAt = args.indexOf("--distribution-dir");
+  const windowsDeltaAt = args.indexOf("--windows-delta-dir");
+  const windowsDeltaDirectory = windowsDeltaAt === -1 ? undefined : args[windowsDeltaAt + 1];
+  const repairWindowsFeed = args.includes("--repair-windows-feed");
   const dryRun = args.includes("--dry-run");
   const packageOnly = args.includes("--package-only");
+  const updaterOnly = args.includes("--updater-only");
   requireValue(
     distributionAt >= 0 &&
       args[distributionAt + 1] &&
       !args[distributionAt + 1].startsWith("--") &&
-      args.length === 2 + (dryRun ? 1 : 0) + (packageOnly ? 1 : 0) &&
+      (windowsDeltaAt === -1 || (windowsDeltaDirectory && !windowsDeltaDirectory.startsWith("--"))) &&
+      (!repairWindowsFeed || !(packageOnly || updaterOnly)) &&
+      (!windowsDeltaDirectory || !(packageOnly || updaterOnly)) &&
+      args.length === 2 + (dryRun ? 1 : 0) + (packageOnly ? 1 : 0) + (updaterOnly ? 1 : 0) +
+        (windowsDeltaDirectory ? 2 : 0) + (repairWindowsFeed ? 1 : 0) &&
+      !(packageOnly && updaterOnly) &&
       args.filter((argument) => argument === "--distribution-dir").length === 1 &&
       args.filter((argument) => argument === "--package-only").length <= 1 &&
+      args.filter((argument) => argument === "--updater-only").length <= 1 &&
+      args.filter((argument) => argument === "--windows-delta-dir").length <= 1 &&
+      args.filter((argument) => argument === "--repair-windows-feed").length <= 1 &&
       args.filter((argument) => argument === "--dry-run").length <= 1,
-    "Usage: node scripts/publish-online-updates.mjs --distribution-dir .cache/tauri-editions/online/artifacts/{version} [--dry-run] [--package-only]",
+    "Usage: bun scripts/publish-online-updates.mjs --distribution-dir .cache/tauri-editions/online/artifacts/{version} [--dry-run] [--package-only | --updater-only | [--windows-delta-dir path] [--repair-windows-feed]]",
   );
-  return { distributionDirectory: args[distributionAt + 1], dryRun, packageOnly };
+  return {
+    distributionDirectory: args[distributionAt + 1], dryRun, packageOnly, updaterOnly,
+    windowsDeltaDirectory, repairWindowsFeed,
+  };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

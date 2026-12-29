@@ -514,6 +514,8 @@ pub fn prepare_generation_command(
     Ok(StartGenerationCommand {
         client_task_id: Some(command.client_task_id.clone()),
         camera_control_snapshot: None,
+        multi_angle_snapshot: None,
+        relight_snapshot: None,
         image_preset_snapshot: None,
         output_name: command.output_name.clone(),
         // 智能剪辑不是工作流编排任务：没有工作流运行号。
@@ -528,6 +530,7 @@ pub fn prepare_generation_command(
         parameters,
         // 智能剪辑不是 Seedance 草稿/编辑链路，任务意图不参与供应商参数方言。
         video_task_type: None,
+        use_original_cloud_media: None,
         model_operation_schema_snapshot: None,
         generation_count: 1,
     })

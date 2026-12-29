@@ -25,6 +25,7 @@ use super::{
         DOUBAO_TTS_PATH, GATEWAY_TTS_PATH, GATEWAY_TTS_REQUEST_PROFILE, is_gateway_tts_model,
     },
     provider::{ProviderRuntime, ResolvedProviderContext, request_path},
+    provider_http::ProviderHttp,
     provider_adapter::{DOUBAO_VOICE_ADAPTER_ID, ProviderAdapterKind},
     storage::Storage,
     types::GenerationOperation,
@@ -33,7 +34,8 @@ use super::{
 static SPEECH_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 const SYNTHESIS_ENGINE: &str = "doubao-voice-tts-v3-sse";
 const GATEWAY_SYNTHESIS_ENGINE: &str = "gateway-tts-create-v1";
-const DOUBAO_RESOURCE_ID: &str = "seed-tts-2.0";
+pub(crate) const DOUBAO_RESOURCE_ID: &str = "seed-tts-2.0";
+pub(crate) const DOUBAO_DEFAULT_VOICE: &str = "zh_female_vv_uranus_bigtts";
 const DUB_ENGINE: &str = "ffmpeg-dub-v1";
 /// 单句合成响应字节上限；两条协议共用，防止异常大包直写磁盘。
 pub(crate) const MAX_SPEECH_RESPONSE_BYTES: usize = 96 * 1024 * 1024;
@@ -419,7 +421,7 @@ pub fn list_voices(
         return Ok(Vec::new());
     }
     Ok(vec![SpeechVoice {
-        id: "zh_female_vv_uranus_bigtts".into(),
+        id: DOUBAO_DEFAULT_VOICE.into(),
         name: "Vivi 2.0（官方示例；其他音色请填控制台 ID）".into(),
         language: "zh-CN".into(),
         engine: SYNTHESIS_ENGINE.into(),
@@ -474,7 +476,7 @@ pub async fn get_request_status(
     })
 }
 
-fn decode_sse_audio(body: &[u8]) -> BackendResult<Vec<u8>> {
+pub(crate) fn decode_sse_audio(body: &[u8]) -> BackendResult<Vec<u8>> {
     let text =
         std::str::from_utf8(body).map_err(|_| invalid("豆包语音 SSE 响应不是有效 UTF-8。"))?;
     let mut audio = Vec::new();
@@ -781,17 +783,13 @@ pub(crate) async fn collect_capped(
 
 /// 网关合成：一次同步 POST，成功响应体直接是音频二进制。
 async fn fetch_gateway_audio(
-    client: &reqwest::Client,
+    client: &ProviderHttp,
     url: &str,
     api_key: &str,
     body: &Value,
 ) -> BackendResult<GatewayTtsReply> {
-    let response = client
-        .post(url)
-        .bearer_auth(api_key)
-        .json(body)
-        .send()
-        .await?;
+    let request = client.system.post(url).bearer_auth(api_key).json(body);
+    let response = client.send(request).await?;
     let status = response.status().as_u16();
     let content_type = response
         .headers()
@@ -833,41 +831,43 @@ enum SpeechExecution {
 /// 网关是非流式同步响应（文档 p50 约 12 秒，长文本更久，单次最长 120 秒音频），
 /// 总超时给到 10 分钟；豆包 SSE 是流式，180 秒足够。两条协议都禁止跟随重定向：
 /// Bearer 令牌和 `X-Api-Key` 都不能被 3xx 带到另一台主机。
-fn speech_client(wire: SpeechWire) -> BackendResult<reqwest::Client> {
+fn speech_client(wire: SpeechWire) -> BackendResult<ProviderHttp> {
     let total_seconds = match wire {
         SpeechWire::DoubaoSse => 180,
         SpeechWire::Gateway => 600,
     };
-    Ok(reqwest::Client::builder()
+    Ok(ProviderHttp::new(|| reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(total_seconds))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()?)
+        .redirect(reqwest::redirect::Policy::none()))?)
+}
+
+pub(crate) fn doubao_request_body(voice: &str, text: &str) -> Value {
+    json!({
+        "user": {"uid": "infinite-canvas"},
+        "req_params": {
+            "text": text,
+            "speaker": voice,
+            "audio_params": {"format": "mp3", "sample_rate": 24000, "speech_rate": 0, "loudness_rate": 0},
+        },
+    })
 }
 
 async fn fetch_doubao_audio(
-    client: &reqwest::Client,
+    client: &ProviderHttp,
     url: &str,
     api_key: &str,
     api_request_id: &str,
     voice: &str,
     text: &str,
 ) -> BackendResult<Vec<u8>> {
-    let response = client
+    let request = client.system
         .post(url)
         .header("X-Api-Key", api_key)
         .header("X-Api-Resource-Id", DOUBAO_RESOURCE_ID)
         .header("X-Api-Request-Id", api_request_id)
-        .json(&json!({
-            "user": {"uid": "infinite-canvas"},
-            "req_params": {
-                "text": text,
-                "speaker": voice,
-                "audio_params": {"format": "mp3", "sample_rate": 24000, "speech_rate": 0, "loudness_rate": 0},
-            },
-        }))
-        .send()
-        .await?;
+        .json(&doubao_request_body(voice, text));
+    let response = client.send(request).await?;
     if !response.status().is_success() {
         return Err(BackendError::protocol(
             "豆包语音接口拒绝配音请求，请检查独立语音 API Key、资源开通与音色权限。",
@@ -1143,9 +1143,7 @@ pub async fn compose_dubbed_video(
     let mut signed_segments = Vec::with_capacity(command.segments.len());
     for segment in &command.segments {
         media_source::local_file(&segment.audio_path)?;
-        if !is_wave(Path::new(&segment.audio_path)).await? {
-            return Err(invalid("配音合成只接受已生成的本地 WAV 音频。"));
-        }
+        // 有些生成通道返回 MP3 或 AAC。按实际音轨探测，合成阶段统一重采样。
         let duration = media_source::stream_duration(&ffmpeg, &segment.audio_path, true).await?;
         if !segment.start_seconds.is_finite()
             || segment.start_seconds < 0.0

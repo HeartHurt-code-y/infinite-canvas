@@ -250,6 +250,7 @@ struct EngineRuntime {
 }
 
 struct Inner {
+    app: tauri::AppHandle,
     jobs: std::sync::Mutex<HashMap<String, JobEntry>>,
     engine: std::sync::Mutex<EngineRuntime>,
     cookie_browser: std::sync::Mutex<Option<VideoCookieBrowser>>,
@@ -271,6 +272,7 @@ pub struct VideoDownloadService {
 
 impl VideoDownloadService {
     pub fn new(
+        app: tauri::AppHandle,
         downloads_dir: PathBuf,
         engine_dir: PathBuf,
         composer: VideoCompositionService,
@@ -283,6 +285,7 @@ impl VideoDownloadService {
         let cookie_browser = read_cookie_browser_setting(&engine_dir);
         Ok(Self {
             inner: Arc::new(Inner {
+                app,
                 jobs: std::sync::Mutex::new(HashMap::new()),
                 engine: std::sync::Mutex::new(EngineRuntime::default()),
                 cookie_browser: std::sync::Mutex::new(cookie_browser),
@@ -737,22 +740,33 @@ impl VideoDownloadService {
     }
 
     fn fail_job(&self, job_id: &str, message: String) {
-        let mut jobs = self.inner.jobs.lock().expect("download jobs poisoned");
-        let Some(entry) = jobs.get_mut(job_id) else {
-            return;
+        let should_notify = {
+            let mut jobs = self.inner.jobs.lock().expect("download jobs poisoned");
+            let Some(entry) = jobs.get_mut(job_id) else {
+                return;
+            };
+            if entry.cancelled.load(Ordering::Acquire)
+                || matches!(
+                    entry.record.status,
+                    VideoDownloadStatus::Cancelled | VideoDownloadStatus::Completed
+                )
+            {
+                return;
+            }
+            entry.record.status = VideoDownloadStatus::Failed;
+            entry.record.error = Some(message.clone());
+            entry.record.probe_status = None;
+            entry.record.updated_at = now_ms();
+            true
         };
-        if entry.cancelled.load(Ordering::Acquire)
-            || matches!(
-                entry.record.status,
-                VideoDownloadStatus::Cancelled | VideoDownloadStatus::Completed
-            )
-        {
-            return;
+        if should_notify {
+            super::general_settings::notify_if_enabled(
+                &self.inner.app,
+                super::general_settings::NotificationTaskKind::Download,
+                "下载失败",
+                message,
+            );
         }
-        entry.record.status = VideoDownloadStatus::Failed;
-        entry.record.error = Some(message);
-        entry.record.probe_status = None;
-        entry.record.updated_at = now_ms();
     }
 
     async fn run_download(&self, job_id: String, url: String, cookie_source: VideoCookieSource) {
@@ -1070,6 +1084,7 @@ impl VideoDownloadService {
                             if self.is_cancelled(&job_id) {
                                 return;
                             }
+                            let notify_name = file_name.clone();
                             self.update_record(&job_id, |record| {
                                 record.status = VideoDownloadStatus::Completed;
                                 record.progress = Some(100.0);
@@ -1078,6 +1093,12 @@ impl VideoDownloadService {
                                 record.watermark_removed = watermark_removed;
                                 record.probe_status = None;
                             });
+                            super::general_settings::notify_if_enabled(
+                                &self.inner.app,
+                                super::general_settings::NotificationTaskKind::Download,
+                                "下载完成",
+                                format!("已下载 {}", notify_name.as_deref().unwrap_or("视频")),
+                            );
                             return;
                         }
                         Some(path) => {

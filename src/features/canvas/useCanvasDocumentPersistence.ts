@@ -1,17 +1,33 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { backendErrorMessage, formatRawBackendError, frontendLog } from "../../lib/backend";
+import { backendErrorMessage, formatRawBackendError, frontendLog, isDesktopRuntime } from "../../lib/backend";
+import { subscribeBackendEvent } from "../../lib/ipc";
 import { CANVAS_DRAFT_DEBOUNCE_MS, CANVAS_SAVE_DEBOUNCE_MS } from "../workspace/workspaceModel";
+import { CANVAS_DOCUMENT_CHANGED_EVENT, canvasDocumentChangedEventSchema } from "./canvasDocumentEvents";
 import {
   isDraftNewerThan,
   readCanvasDraft,
   removeCanvasDraft,
   writeCanvasDraft,
+  type CanvasDraft,
 } from "./canvasDocumentDraft";
-import { canvasDocumentRepository, isCanvasDocumentNotFound } from "./canvasDocumentRepository";
+import {
+  canvasDocumentRepository,
+  isCanvasDocumentNotFound,
+  isCanvasDocumentRevisionConflict,
+} from "./canvasDocumentRepository";
 import type { CanvasDocumentV2 } from "./canvasStore";
 
+function sameCanvasContent(left: object, right: object): boolean {
+  return JSON.stringify({ ...left, view: undefined }) === JSON.stringify({ ...right, view: undefined });
+}
+
 export interface CanvasSessionHandle {
+  revision(): number;
+  hasPendingSave(): boolean;
   flush(title?: string): Promise<void>;
+  flushPending(): Promise<void>;
+  flushForClose(): Promise<string | null>;
+  checkpointDraft(): void;
   isReady(): boolean;
   prepareDelete(): Promise<void>;
   resumeAfterDeleteFailure(): void;
@@ -21,6 +37,7 @@ export interface CanvasSessionServices {
   readonly register: (id: string, handle: CanvasSessionHandle) => () => void;
   readonly getTitle: (id: string) => string;
   readonly titleLoaded: (id: string, title: string) => void;
+  readonly recoverySaved: (id: string, title: string) => void;
 }
 
 /** A session keeps its own collector, load guard and save timer even while its UI is hidden. */
@@ -45,6 +62,7 @@ export function useCanvasDocumentPersistence({
     "loading",
   );
   const [error, setError] = useState<string | null>(null);
+  const [hasRevisionConflict, setHasRevisionConflict] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   /*
    * 最近一次**成功落盘**的时刻（毫秒）。
@@ -77,10 +95,15 @@ export function useCanvasDocumentPersistence({
    * 时记一条，写成功一次就复位。
    */
   const draftFailureLoggedRef = useRef(false);
+  const ownedDraft = useRef<Pick<CanvasDraft, "writtenAt" | "writeId"> | null>(null);
   const collector = useRef(collect);
   const ready = useRef(false);
-  const skipInitialSave = useRef(true);
   const request = useRef(0);
+  const savedRevision = useRef(0);
+  const savedSnapshot = useRef<{ title: string; document: CanvasDocumentV2 } | null>(null);
+  const pendingSave = useRef<Promise<void> | null>(null);
+  const revisionConflict = useRef<{ error: unknown } | null>(null);
+  const closeRecovery = useRef<{ id: string; revision: number; request: number } | null>(null);
   const suspended = useRef(false);
   const deleteValidator = useRef(validateDelete);
   const activeRef = useRef(active);
@@ -110,7 +133,7 @@ export function useCanvasDocumentPersistence({
     activeRef.current = active;
     if (active && !wasActiveRef.current) {
       // 刚切回前台：若期间攒下了未落盘的改动，界面不能还说「已保存」。
-      if (dirtyRef.current) setStatus("pending");
+      if (dirtyRef.current && !revisionConflict.current) setStatus("pending");
     }
     wasActiveRef.current = active;
   }, [active]);
@@ -122,6 +145,60 @@ export function useCanvasDocumentPersistence({
   useEffect(() => {
     deleteValidator.current = validateDelete;
   }, [validateDelete]);
+
+  const writeDraft = useCallback(() => {
+    const identity = { writtenAt: Date.now(), writeId: crypto.randomUUID() };
+    const title = services.getTitle(canvasId);
+    const document = collector.current();
+    const saved = savedSnapshot.current;
+    const written = writeCanvasDraft(canvasId, {
+      ...identity,
+      baseRevision: savedRevision.current,
+      title,
+      document,
+      hasContentChanges: saved?.title !== title || !sameCanvasContent(saved.document, document),
+    });
+    if (written) ownedDraft.current = identity;
+    return written;
+  }, [canvasId, services]);
+
+  const clearSavedDraft = useCallback(() => {
+    // The last draft in localStorage may have been written by another window.
+    if (!ownedDraft.current) return;
+    removeCanvasDraft(canvasId, ownedDraft.current);
+    ownedDraft.current = null;
+  }, [canvasId]);
+
+  const checkpointDraft = useCallback(() => {
+    if (!dirtyRef.current || suspended.current || closeRecovery.current?.request === request.current) {
+      return;
+    }
+    try {
+      writeDraft();
+    } catch (failure) {
+      frontendLog("warn", `[canvas] ${canvasId} 草稿写入失败：${formatRawBackendError(failure)}`);
+    }
+  }, [canvasId, writeDraft]);
+
+  const preserveStaleDraft = useCallback(async (draft: CanvasDraft, cancelled: () => boolean) => {
+    // The same draft can be discovered by two windows during startup.
+    const id = `canvas-recovery-${draft.writeId ?? `${canvasId}-${draft.writtenAt}`}`;
+    try {
+      const record = await canvasDocumentRepository.save({
+        id,
+        title: `${draft.title}（恢复副本）`,
+        document: draft.document,
+        expectedRevision: 0,
+      }).catch((failure: unknown) => {
+        if (!isCanvasDocumentRevisionConflict(failure)) throw failure;
+        return canvasDocumentRepository.get(id);
+      });
+      removeCanvasDraft(canvasId, draft);
+      if (!cancelled()) services.recoverySaved(record.id, record.title);
+    } catch (failure) {
+      frontendLog("error", `[canvas] ${canvasId} 草稿恢复失败：${formatRawBackendError(failure)}`);
+    }
+  }, [canvasId, services]);
 
   useEffect(() => {
     let cancelled = false;
@@ -138,9 +215,11 @@ export function useCanvasDocumentPersistence({
            * 存档才算数（否则再崩一次，界面又要重新走一遍恢复流程）。
            */
           const draft = readCanvasDraft(canvasId);
-          const recovered = draft != null && isDraftNewerThan(draft, record.updatedAt);
+          const recovered = draft != null && isDraftNewerThan(draft, record.updatedAt, record.revision);
           restore(recovered ? draft.document : record.document);
           services.titleLoaded(canvasId, recovered ? draft.title : record.title);
+          savedRevision.current = record.revision;
+          savedSnapshot.current = recovered ? null : { title: record.title, document: collector.current() };
           ready.current = true;
           setHydrated(true);
           setStatus("saved");
@@ -148,11 +227,21 @@ export function useCanvasDocumentPersistence({
           // 用户一进来就能看到「这份画布是什么时候存的」。
           setSavedAt(record.updatedAt ?? null);
           setError(null);
+          if (draft?.baseRevision !== undefined && draft.baseRevision !== record.revision) {
+            const saved = savedSnapshot.current;
+            if (draft.hasContentChanges === false ||
+                (saved?.title === draft.title && sameCanvasContent(saved.document, draft.document))) {
+              removeCanvasDraft(canvasId, draft);
+            } else {
+              void preserveStaleDraft(draft, () => cancelled);
+            }
+          }
           if (recovered) {
             // 恢复出来的内容比存档新：状态是「待保存」，且要立刻排一次落盘。
             dirtyRef.current = true;
             updateStatus("pending");
             recoveredRef.current = true;
+            ownedDraft.current = draft;
             setRecoveredAt(Date.now());
             frontendLog(
               "info",
@@ -169,9 +258,26 @@ export function useCanvasDocumentPersistence({
       (failure: unknown) => {
         if (cancelled || suspended.current) return;
         if (isCanvasDocumentNotFound(failure)) {
+          const draft = readCanvasDraft(canvasId);
+          if (draft && isDraftNewerThan(draft, null)) {
+            try {
+              restore(draft.document);
+              services.titleLoaded(canvasId, draft.title);
+              dirtyRef.current = true;
+              recoveredRef.current = true;
+              ownedDraft.current = draft;
+              setRecoveredAt(draft.writtenAt);
+            } catch (error) {
+              setError(backendErrorMessage(error));
+              setStatus("error");
+              return;
+            }
+          } else if (draft && draft.hasContentChanges !== false) {
+            void preserveStaleDraft(draft, () => cancelled);
+          }
           ready.current = true;
           setHydrated(true);
-          setStatus("saved");
+          setStatus(recoveredRef.current ? "pending" : "saved");
           // 还没有过存档：没有「上次保存的时刻」可言，留空让界面只显示「已保存」。
           setSavedAt(null);
           setError(null);
@@ -185,10 +291,28 @@ export function useCanvasDocumentPersistence({
     return () => {
       cancelled = true;
     };
-  }, [canvasId, restore, services, loadAttempt]);
+  }, [canvasId, restore, services, loadAttempt, preserveStaleDraft]);
+
+  /*
+   * Codex 通过本地 MCP 改画布后，后台写入会广播这个事件。
+   * 只有本地没有未保存改动时才重新走加载流程；有改动时交给正常保存的版本冲突兜底，
+   * 不在这里静默覆盖用户正在编辑的内容。
+   */
+  useEffect(() => {
+    return subscribeBackendEvent(
+      CANVAS_DOCUMENT_CHANGED_EVENT,
+      canvasDocumentChangedEventSchema,
+      (event) => {
+        if (event.canvasId !== canvasId || !ready.current || suspended.current) return;
+        if (dirtyRef.current || pendingSave.current !== null || revisionConflict.current) return;
+        if (event.revision <= savedRevision.current) return;
+        setLoadAttempt((value) => value + 1);
+      },
+    );
+  }, [canvasId]);
 
   const flush = useCallback(
-    async (title?: string) => {
+    async (title?: string, mode: "explicit" | "pending" = "explicit") => {
       if (suspended.current) return;
       // An unhydrated canvas cannot be edited and must never overwrite its stored document.
       if (!ready.current) {
@@ -199,62 +323,150 @@ export function useCanvasDocumentPersistence({
         clearTimeout(timer.current);
         timer.current = null;
       }
+      // Explicit flushes also protect changes made immediately before a generation submission.
+      dirtyRef.current = true;
+      if (revisionConflict.current) {
+        if (title !== undefined) request.current += 1;
+        throw revisionConflict.current.error;
+      }
       const currentRequest = ++request.current;
-      const document = collector.current();
       updateStatus("saving");
-      try {
-        /*
-         * 版本号由 canvasDocumentRepository 统一持有（knownRevisions）：重命名走同一条
-         * saveDirect 路径、同样推进 revision，若这里各自记一份，重命名后的下一次保存
-         * 会带着过期版本号而被后端判成冲突。桌面端与浏览器路径都在 repository 里
-         * 带上 expectedRevision，桌面端后端的乐观并发检查因此才真正生效。
-         */
-        await canvasDocumentRepository.save({
-          id: canvasId,
-          title: title ?? services.getTitle(canvasId),
-          document,
-        });
-        if (!suspended.current && request.current === currentRequest) {
-          updateStatus("saved");
-          // 记下这一刻：界面上「已保存 · 14:32:05」的时间戳来自这里。
-          setSavedAt(Date.now());
-          // 落盘成功：没有待保存的改动了。
+
+      const previous = pendingSave.current;
+      const save = (async () => {
+        try {
+          const document = collector.current();
+          const snapshotTitle = title ?? services.getTitle(canvasId);
+          await previous?.catch(() => undefined);
+          if (suspended.current) return;
+          if (revisionConflict.current) throw revisionConflict.current.error;
+          const saved = savedSnapshot.current;
+          const unchangedContent =
+            mode === "pending" && saved !== null &&
+            saved.title === snapshotTitle && sameCanvasContent(document, saved.document);
+          const unchangedView =
+            unchangedContent &&
+            document.view.zoom === saved.document.view.zoom &&
+            document.view.pan.x === saved.document.view.pan.x &&
+            document.view.pan.y === saved.document.view.pan.y;
+          let persistedAt: number | undefined;
+          if (!unchangedView) {
+            try {
+              const record = await canvasDocumentRepository.save({
+                id: canvasId,
+                title: snapshotTitle,
+                document,
+                expectedRevision: savedRevision.current,
+              });
+              if (suspended.current) return;
+              savedRevision.current = record.revision;
+              savedSnapshot.current = { title: record.title, document };
+              persistedAt = record.updatedAt;
+            } catch (failure) {
+              // A stale viewport must yield to the newer document. Keep the base revision
+              // so a later content edit still gets the optimistic concurrency check.
+              if (!unchangedContent || !isCanvasDocumentRevisionConflict(failure)) throw failure;
+            }
+          }
+          if (suspended.current || request.current !== currentRequest) return;
           dirtyRef.current = false;
-          /*
-           * 草稿的作用到此为止（崩溃兜底已由存档接管），删掉免得下次启动误判。
-           * 同时**取消还没到期的草稿定时器** —— 否则它会在存档写完之后又写一份
-           * 同样内容的草稿，白占一份 localStorage 空间（而且下次启动会多一次
-           * 「恢复草稿」，内容虽然相同、结果幂等，但没必要）。
-           */
           if (draftTimer.current !== null) {
             clearTimeout(draftTimer.current);
             draftTimer.current = null;
           }
-          removeCanvasDraft(canvasId);
+          clearSavedDraft();
+          updateStatus("saved");
+          if (persistedAt !== undefined) setSavedAt(persistedAt);
           setError(null);
+        } catch (failure) {
+          const conflict = isCanvasDocumentRevisionConflict(failure);
+          const message = backendErrorMessage(failure);
+          if (!suspended.current && (conflict || request.current === currentRequest)) {
+            if (conflict) revisionConflict.current = { error: failure };
+            setHasRevisionConflict(conflict);
+            setStatus("error");
+            setError(
+              conflict && isDesktopRuntime() ? `${message} 关闭窗口时会保存恢复副本。` : message,
+            );
+          }
+          frontendLog(
+            "error",
+            `[canvas] ${canvasId} 保存失败: ${message}；原始报错：${formatRawBackendError(failure)}`,
+          );
+          throw failure;
         }
-      } catch (failure) {
-        // 状态栏给的是人话摘要，原始 payload 只进日志。
-        const message = backendErrorMessage(failure);
-        if (!suspended.current && request.current === currentRequest) {
-          setStatus("error");
-          setError(message);
-        }
-        frontendLog(
-          "error",
-          `[canvas] ${canvasId} 保存失败: ${message}；原始报错：${formatRawBackendError(failure)}`,
-        );
-        throw failure;
+      })();
+      pendingSave.current = save;
+      try {
+        await save;
+      } finally {
+        if (pendingSave.current === save) pendingSave.current = null;
       }
     },
-    [canvasId, services, updateStatus],
+    [canvasId, clearSavedDraft, services, updateStatus],
   );
+
+  const flushPending = useCallback(async () => {
+    while (ready.current && !suspended.current && (pendingSave.current || dirtyRef.current)) {
+      await (pendingSave.current ?? flush(undefined, "pending"));
+    }
+  }, [flush]);
+
+  const flushForClose = useCallback(async () => {
+    checkpointDraft();
+    try {
+      await flushPending();
+      return null;
+    } catch (failure) {
+      if (!isCanvasDocumentRevisionConflict(failure)) throw failure;
+    }
+
+    // Keep the exact local snapshot in a new document while leaving the newer original intact.
+    while (dirtyRef.current && !suspended.current) {
+      const currentRequest = request.current;
+      const previous = closeRecovery.current;
+      if (previous?.request === currentRequest) return previous.id;
+
+      try {
+        const title = services.getTitle(canvasId);
+        const document = collector.current();
+        const saved = savedSnapshot.current;
+        if (saved?.title === title && sameCanvasContent(document, saved.document)) return null;
+        const record = await canvasDocumentRepository.save({
+          id: previous?.id ?? `canvas-${crypto.randomUUID()}`,
+          title: `${title}（恢复副本）`,
+          document,
+          expectedRevision: previous?.revision ?? 0,
+        });
+        closeRecovery.current = { id: record.id, revision: record.revision, request: currentRequest };
+        frontendLog("info", `[canvas] ${canvasId} 的未保存改动已写入恢复副本 ${record.id}`);
+        if (request.current === currentRequest) {
+          if (draftTimer.current !== null) {
+            clearTimeout(draftTimer.current);
+            draftTimer.current = null;
+          }
+          clearSavedDraft();
+          return record.id;
+        }
+      } catch (failure) {
+        if (previous && isCanvasDocumentRevisionConflict(failure)) {
+          closeRecovery.current = null;
+          continue;
+        }
+        throw new Error(`画布恢复副本保存失败。${backendErrorMessage(failure)}`, { cause: failure });
+      }
+    }
+    return null;
+  }, [canvasId, checkpointDraft, clearSavedDraft, flushPending, services]);
 
   const schedule = useCallback(() => {
     if (!ready.current || suspended.current) return;
     // A previous save must not announce "saved" over a newer unsaved edit.
     request.current += 1;
-    if (timer.current !== null) clearTimeout(timer.current);
+    if (timer.current !== null) {
+      clearTimeout(timer.current);
+      timer.current = null;
+    }
     // 记下「有未落盘的改动」：切回前台时要靠它把陈旧的「已保存」纠正过来。
     dirtyRef.current = true;
     /*
@@ -289,7 +501,7 @@ export function useCanvasDocumentPersistence({
        */
       let written = false;
       try {
-        written = writeCanvasDraft(canvasId, services.getTitle(canvasId), collector.current());
+        written = writeDraft();
       } catch (failure) {
         frontendLog("warn", `[canvas] ${canvasId} 草稿写入失败：${formatRawBackendError(failure)}`);
       }
@@ -303,21 +515,14 @@ export function useCanvasDocumentPersistence({
         draftFailureLoggedRef.current = false;
       }
     }, CANVAS_DRAFT_DEBOUNCE_MS);
-    updateStatus("pending");
-    timer.current = setTimeout(() => {
-      timer.current = null;
-      void flush().catch(() => undefined);
-    }, CANVAS_SAVE_DEBOUNCE_MS);
-  }, [canvasId, collector, flush, services, updateStatus]);
-
-  const documentChanged = useCallback(() => {
-    if (!ready.current || suspended.current) return;
-    if (skipInitialSave.current) {
-      skipInitialSave.current = false;
-      return;
+    if (!revisionConflict.current) {
+      updateStatus("pending");
+      timer.current = setTimeout(() => {
+        timer.current = null;
+        void flush(undefined, "pending").catch(() => undefined);
+      }, CANVAS_SAVE_DEBOUNCE_MS);
     }
-    schedule();
-  }, [schedule]);
+  }, [canvasId, flush, updateStatus, writeDraft]);
 
   /*
    * 崩溃草稿恢复后**立刻**把它落进存档。
@@ -362,12 +567,17 @@ export function useCanvasDocumentPersistence({
   useEffect(() => {
     // Notify the workspace after the hydrated UI commits, when its controls can receive focus.
     return services.register(canvasId, {
+      revision: () => savedRevision.current,
+      hasPendingSave: () => dirtyRef.current || pendingSave.current !== null,
       flush,
+      flushPending,
+      flushForClose,
+      checkpointDraft,
       isReady: () => hydrated && ready.current && !suspended.current,
       prepareDelete,
       resumeAfterDeleteFailure,
     });
-  }, [canvasId, flush, hydrated, prepareDelete, resumeAfterDeleteFailure, services]);
+  }, [canvasId, checkpointDraft, flush, flushForClose, flushPending, hydrated, prepareDelete, resumeAfterDeleteFailure, services]);
 
   useEffect(
     () => () => {
@@ -399,19 +609,10 @@ export function useCanvasDocumentPersistence({
        * 而这次退出其实什么都没丢 —— 提示是假的。这条提示的全部价值就是
        * 「告诉你上次真的丢了东西」，假阳性会迅速消耗用户对它的信任。
        */
-      if (dirtyRef.current) {
-        try {
-          writeCanvasDraft(canvasId, services.getTitle(canvasId), collector.current());
-        } catch (failure) {
-          frontendLog(
-            "warn",
-            `[canvas] ${canvasId} 草稿写入失败：${formatRawBackendError(failure)}`,
-          );
-        }
-      }
-      if (timer.current !== null) void flush().catch(() => undefined);
+      checkpointDraft();
+      if (timer.current !== null) void flush(undefined, "pending").catch(() => undefined);
     },
-    [canvasId, collector, flush, services],
+    [checkpointDraft, flush],
   );
 
   const retry = () => {
@@ -424,5 +625,5 @@ export function useCanvasDocumentPersistence({
     }
   };
 
-  return { hydrated, status, error, savedAt, recoveredAt, schedule, documentChanged, retry, flush };
+  return { hydrated, status, error, hasRevisionConflict, savedAt, recoveredAt, schedule, retry, flush };
 }

@@ -133,6 +133,9 @@ mod unix_group {
             // 进程组（即整个应用），属于不可接受的误杀，宁可放弃回收。
             let pgid = unsafe { libc::getpgid(pid) };
             if pgid != pid {
+                tauri_plugin_log::log::warn!(
+                    "[process-tree] 拒绝绑定未独立成组的子进程: pid={pid}, pgid={pgid}"
+                );
                 return Err(io::Error::other("子进程未独立成组，已跳过进程组回收"));
             }
             live_groups()
@@ -149,6 +152,12 @@ mod unix_group {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .drain()
                 .collect();
+            if !groups.is_empty() {
+                tauri_plugin_log::log::info!(
+                    "[process-tree] 退出兜底回收活跃子进程组: count={}",
+                    groups.len()
+                );
+            }
             for pgid in groups {
                 // SAFETY: pgid 来自 attach 校验过的独立进程组；组不存在时
                 // killpg 只返回 ESRCH，无副作用。

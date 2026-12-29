@@ -14,38 +14,58 @@ use uuid::Uuid;
 
 mod fzy;
 mod pixverse;
+mod gemini_image;
+mod gpt_image25;
+mod moyu_kling_image;
+mod kling_v4;
+mod seedance;
+mod mediakit;
+mod topaz;
+pub(crate) mod canvas_audio;
+pub(crate) use seedance::normalize_task as normalize_seedance_task;
+pub(crate) use seedance::failure_message as video_failure_message;
 #[path = "provider/image_upscale.rs"]
 mod image_upscale;
+#[path = "provider/atlas_gpt26.rs"]
+mod atlas_gpt26;
 
 use self::pixverse::{build_pixverse_video_body, parse_pixverse_video_task_id};
 
 use super::{
+    canvas_license::CanvasLicense,
     credentials::CredentialStore,
     error::{BackendError, BackendResult},
     gateway_profile::GatewayProfile,
+    provider_http::ProviderHttp,
     model_schema::{
         ATLASCLOUD_FLUX3_IMAGE_MODEL, ATLASCLOUD_GROK_IMAGE_EDIT_MODEL, ATLASCLOUD_IMAGE_PROFILE,
         ATLASCLOUD_KLING_VIDEO_MAX_IMAGES, ATLASCLOUD_KLING_VIDEO_MAX_PROMPT_CHARS,
         ATLASCLOUD_KLING_VIDEO_MAX_PROMPT_CHARS_NON_ASCII, ATLASCLOUD_KLING_VIDEO_MAX_VIDEOS,
         ATLASCLOUD_KLING_VIDEO_MODEL, ATLASCLOUD_MIDJOURNEY_IMAGE_MODEL,
-        ATLASCLOUD_QWEN_IMAGE_MODEL, ATLASCLOUD_VIDU_VIDEO_MODEL, FZY_IMAGE_OBSERVE_TEMPLATE,
+        ATLASCLOUD_QWEN_IMAGE_MODEL, ATLASCLOUD_VIDU_VIDEO_MODEL, DOUBAO_TTS_PATH,
+        DOUBAO_TTS_REQUEST_PROFILE, FZY_IMAGE_OBSERVE_TEMPLATE,
         FZY_IMAGE_PROFILE, GATEWAY_TTS_PATH, GATEWAY_TTS_REQUEST_PROFILE, GRSAI_IMAGE_PROFILE,
+        MOYU_KLING_IMAGE_OBSERVE_PATH, MOYU_KLING_IMAGE_PROFILE,
         RequestDialect, apply_request_dialect, default_model_schema, grsai_pixel_dimensions,
         infer_catalog_schema, is_atlascloud_flux3_image_model, is_atlascloud_kling_video_model,
         is_atlascloud_midjourney_image_model, is_atlascloud_qwen_image_model,
         is_atlascloud_registered_image_model, is_atlascloud_vidu_video_model,
         is_gateway_tts_model, is_grsai_pixel_image_model, is_pixverse_video_model,
-        is_seedance_25_video_model, is_seedance_draft_video_model, operations_from_schema,
+        is_ark_seedance_draft_video_model, is_domestic_seedance_reference_model,
+        is_dreamina_seedance_video_model, is_seedance_20_video_model, is_seedance_25_video_model,
+        SEEDANCE_25_FLASH_DISPLAY_NAME, is_seedance_25_flash_video_model,
+        is_seedance_draft_video_model, operations_from_schema,
         provider_scoped_model_definition_id, schema_for_enabled_operations,
         seedance_reference_limits,
     },
     prompt_optimize::{TextModelFallbackRequest, TextModelStream},
     provider_adapter::{
-        self, ARK_ADAPTER_ID, ATLASCLOUD_ADAPTER_ID, FZY_ADAPTER_ID, ProviderAdapterKind,
+        self, ARK_ADAPTER_ID, ATLASCLOUD_ADAPTER_ID, FZY_ADAPTER_ID, MOYU_ADAPTER_ID, ProviderAdapterKind,
         catalog_path_for_adapter, extra_headers_for_adapter, finalize_video_body,
     },
     speech::{
-        GatewayTtsReply, MAX_GATEWAY_ERROR_BYTES, MAX_SPEECH_RESPONSE_BYTES, SpeechAudioConfig,
+        DOUBAO_DEFAULT_VOICE, DOUBAO_RESOURCE_ID, GatewayTtsReply, MAX_GATEWAY_ERROR_BYTES,
+        MAX_SPEECH_RESPONSE_BYTES, SpeechAudioConfig, decode_sse_audio, doubao_request_body,
         SpeechWire, collect_capped, encode_gateway_reference_audio, gateway_audio_plan,
         gateway_request_body, parse_gateway_tts_reply, resolve_speech_binding,
         response_holds_audio, validate_gateway_speaker,
@@ -54,7 +74,7 @@ use super::{
         GenerationLifecycleFact, GenerationTaskLifecycle, Storage, TaskExecutionRecord, now_ms,
     },
     types::{
-        ConnectivityTestResult, GenerationOperation, MediaType, RawProviderResponse,
+        AssetLibraryAccount, ConnectivityTestResult, GenerationOperation, MediaType, ProviderConnection, RawProviderResponse,
         RemoteModelOption, TokenUsage, VideoTaskType,
     },
     volcengine_ark::{self, ArkCredentials},
@@ -65,6 +85,27 @@ use super::{
 /// 新版本优先使用 `asset-library-token:{provider_connection_id}`，避免不同
 /// Base URL 共用凭据。未配置供应商专用令牌时才回退到本引用。
 pub const ASSET_LIBRARY_CREDENTIAL_REF: &str = "asset-library-token";
+
+// Existing asset references carry one owner ID through browsing, storage, preview and generation.
+// Scoped IDs select a particular credential slot. Bare connection IDs still read older assets.
+const ASSET_ACCOUNT_PREFIX: &str = "asset-account:";
+const ASSET_ACCOUNT_MAIN: &str = "main";
+const ASSET_ACCOUNT_LIBRARY: &str = "library";
+
+fn asset_account_parts(id: &str) -> Option<(&str, &str)> {
+    id.strip_prefix(ASSET_ACCOUNT_PREFIX)?.split_once(':')
+}
+
+pub(super) fn asset_account_provider_id(id: &str) -> &str {
+    asset_account_parts(id).map_or(id, |(_, provider_id)| provider_id)
+}
+
+fn asset_library_kind(provider: &ProviderConnection) -> Option<ProviderAdapterKind> {
+    ProviderAdapterKind::parse(&provider.adapter_id).filter(|kind| {
+        provider.enabled && kind.supports_asset_library()
+            && host_without_asset_library(&provider.base_url).is_none()
+    })
+}
 
 /// 模型目录路径：由适配器决定。连通性测试与「拉取模型」共用本函数，避免两处各写一份后漂移。
 fn model_catalog_path(adapter_id: &str) -> &'static str {
@@ -100,7 +141,7 @@ pub fn asset_library_credential_ref(provider_connection_id: &str) -> String {
     format!("{ASSET_LIBRARY_CREDENTIAL_REF}:{provider_connection_id}")
 }
 
-fn provider_connection_id_from_api_key_ref(credential_ref: &str) -> Option<&str> {
+pub(super) fn provider_connection_id_from_api_key_ref(credential_ref: &str) -> Option<&str> {
     let rest = credential_ref.strip_prefix("provider:")?;
     let id = rest.strip_suffix(":api-key")?;
     (!id.is_empty()).then_some(id)
@@ -132,13 +173,14 @@ pub(super) fn preserve_asset_library_token_when_replacing_provider_key(
 
 #[derive(Clone)]
 pub struct ProviderRuntime {
+    license: CanvasLicense,
     storage: Arc<Storage>,
     lifecycle: GenerationTaskLifecycle,
     credentials: CredentialStore,
-    client: reqwest::Client,
+    pub(super) http: ProviderHttp,
     /// 流式文本调用专用客户端：不带总时限，存活性由首字节与块间空闲两个看门狗
     /// 守护（见 `ProviderRuntime::new`）。
-    stream_client: reqwest::Client,
+    stream_http: ProviderHttp,
     /// 进程内记忆：上游以 4xx 明确点名「不认识这个字段」的请求字段，按
     /// 「模型定义 + 操作」分桶。命中后请求体不再携带该字段，避免同一模型每次生成都
     /// 先用一个注定失败的请求试一次。
@@ -181,9 +223,15 @@ pub struct ResultDownloadAuth {
     provider_host: Option<String>,
     provider_origin: Option<String>,
     bearer_token: Option<String>,
+    bare_audio: bool,
 }
 
 impl ResultDownloadAuth {
+    /// Atlas Cloud 的音频结果是独立下载链接，存储拒绝人为加上的 Referer。
+    pub(super) fn public_audio() -> Self {
+        Self { bare_audio: true, ..Self::default() }
+    }
+
     /// 从连接 base URL 与密钥构造。
     ///
     /// `from_context` 是生成链路的入口；单独暴露这一层，是为了让结果保存这类只有
@@ -201,6 +249,7 @@ impl ResultDownloadAuth {
             provider_host: Some(host),
             provider_origin: Some(parsed.origin().ascii_serialization()),
             bearer_token: Some(api_key.to_string()).filter(|key| !key.is_empty()),
+            bare_audio: false,
         }
     }
 
@@ -231,6 +280,9 @@ impl ResultDownloadAuth {
     ///   真正会校验防盗链的那个主机，用它的 origin 才能过检查，同时不把供应商地址
     ///   泄露给第三方。URL 无法解析时不构造该头。
     pub fn apply(&self, request: reqwest::RequestBuilder, url: &str) -> reqwest::RequestBuilder {
+        if self.bare_audio {
+            return request.header(reqwest::header::ACCEPT, "audio/*,application/octet-stream");
+        }
         let mut request = request.header(reqwest::header::ACCEPT, "image/*,video/*,*/*");
         if let Some(token) = self.bearer_token.as_deref() {
             request = request.bearer_auth(token);
@@ -387,13 +439,19 @@ pub enum GenerationSubmission {
     RemoteVideoTask {
         task_id: String,
     },
+    RemoteAudioTask {
+        task_id: String,
+    },
     /// 语音合成是同步返回：响应体直接是音频二进制，没有远程任务号，也没有
     /// 可轮询的第二跳。字节在提交阶段就拿到了，保存阶段只负责落盘。
-    Audio {
-        bytes: Vec<u8>,
-        mime_type: String,
-        extension: String,
-    },
+    Audio(InlineAudio),
+}
+
+#[derive(Debug, Clone)]
+pub struct InlineAudio {
+    pub bytes: Vec<u8>,
+    pub mime_type: String,
+    pub extension: String,
 }
 
 #[derive(Debug, Clone)]
@@ -401,6 +459,7 @@ pub struct GenerationObservation {
     pub remote_status: String,
     pub progress: Option<f64>,
     pub video_url: Option<String>,
+    pub audio_url: Option<String>,
     /// Context-IR（h3_context_ir）任务产出的是扩写文本，位于查询响应的
     /// `data.data.task.content.prompt`；视频任务此字段为 None。
     pub text_content: Option<String>,
@@ -409,12 +468,19 @@ pub struct GenerationObservation {
     pub failure: Option<Value>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 pub struct CapturedHttpResponse {
     pub call_id: String,
     pub status: u16,
     pub headers: Value,
     pub body: String,
+}
+
+pub(super) struct RecordedTextResponse {
+    pub response: CapturedHttpResponse,
+    pub payload: Value,
+    pub path: String,
+    pub stream: Option<TextModelStream>,
 }
 
 struct CapturedJsonRequest<'a> {
@@ -439,10 +505,12 @@ const FIRST_BYTE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1
 /// `finish_reason`）已经发完后仍不关闭连接、也不再推 `[DONE]` / usage，这时
 /// 已组装出可交付结果就回收，而不是把整轮生成判失败。
 const STREAM_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
+/// 正文已收到结束原因时，只为末尾的用量与结束帧再留一点时间。
+const STREAM_TAIL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 /// 非流式文本调用的总时限（响应头 + 完整响应体）。非流式响应没有块间空闲可观测，
 /// 只能用总时限兜底「收了响应头却迟迟不给正文」的网关；但不支持流式的网关要等
 /// 上游全部生成完才回传，长文本生成合法地超过 5 分钟，因此比 JSON 接口的
-/// 客户端默认值（300 秒）宽松。流式调用不走这条时限，见 `stream_client`。
+/// 客户端默认值（300 秒）宽松。流式调用不走这条时限，见 `stream_http`。
 const NON_STREAM_TEXT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 /// 单个 SSE 帧的缓冲上限。一帧承载一条增量，正常远小于此值；超过它说明上游没有
 /// 按 SSE 分帧回传，继续缓存没有意义。
@@ -465,6 +533,7 @@ struct SseFrameParser {
     frames: usize,
     parse_failures: usize,
     dropped_bytes: usize,
+    done: bool,
     provider_error: Option<Value>,
 }
 
@@ -496,6 +565,10 @@ impl SseFrameParser {
             let frame = String::from_utf8_lossy(&self.buffer[..boundary]).into_owned();
             self.buffer.drain(..boundary + width);
             self.accept_frame(&frame, dialect, sink);
+            if self.done {
+                self.buffer.clear();
+                return;
+            }
         }
     }
 
@@ -523,7 +596,11 @@ impl SseFrameParser {
             data.push_str(payload.trim_start());
         }
         let data = data.trim();
-        if data.is_empty() || data == "[DONE]" {
+        if data == "[DONE]" {
+            self.done = true;
+            return;
+        }
+        if data.is_empty() {
             return;
         }
         let Ok(value) = serde_json::from_str::<Value>(data) else {
@@ -583,6 +660,9 @@ impl SseFrameParser {
 trait DialectSink {
     fn accept_event(&mut self, event: &Value);
     fn text(&self) -> &str;
+    fn output_finished(&self) -> bool {
+        false
+    }
 }
 
 /// 方言出口：把累积到的增量还原成该接口的非流式响应形状。
@@ -681,34 +761,29 @@ where
     let mut transcript = String::new();
     let mut chunks = 0usize;
     let mut bytes = 0usize;
-    loop {
-        let next = tokio::time::timeout(idle_timeout, stream.next()).await;
-        let item = match next {
-            Ok(Some(item)) => item,
-            Ok(None) => {
-                return Ok(SseReadStats {
-                    transcript,
-                    chunks,
-                    bytes,
-                    stalled: false,
-                });
-            }
-            Err(_) => {
-                return Ok(SseReadStats {
-                    transcript,
-                    chunks,
-                    bytes,
-                    stalled: true,
-                });
-            }
+    let mut tail_deadline = None;
+    let stalled = loop {
+        let deadline = tail_deadline.unwrap_or_else(|| tokio::time::Instant::now() + idle_timeout);
+        let next = tokio::time::timeout_at(deadline, stream.next()).await;
+        let chunk = match next {
+            Ok(Some(Ok(chunk))) => chunk,
+            Ok(Some(Err(error))) if tail_deadline.is_none() => return Err(error),
+            Ok(Some(Err(_))) | Ok(None) => break false,
+            Err(_) => break tail_deadline.is_none(),
         };
-        let chunk = item?;
         let chunk = chunk.as_ref();
         chunks += 1;
         bytes += chunk.len();
         transcript.push_str(&String::from_utf8_lossy(chunk));
         parser.push(chunk, dialect, sink);
-    }
+        if parser.done || parser.provider_error.is_some() {
+            break false;
+        }
+        if dialect.output_finished() && tail_deadline.is_none() {
+            tail_deadline = Some(tokio::time::Instant::now() + STREAM_TAIL_TIMEOUT);
+        }
+    };
+    Ok(SseReadStats { transcript, chunks, bytes, stalled })
 }
 
 /// 返回不大于 `index` 的最大字符边界，`index` 越界时返回 `text.len()`。
@@ -774,6 +849,10 @@ impl DialectSink for OpenAiChatDialect {
 
     fn text(&self) -> &str {
         &self.content
+    }
+
+    fn output_finished(&self) -> bool {
+        self.finish_reason.is_some()
     }
 }
 
@@ -1043,7 +1122,7 @@ fn read_token(container: &Value, keys: &[&str]) -> Option<u64> {
 /// 这些都发生在连接建立之后 —— 请求可能已经到达供应商并开始计费，守卫必须继续
 /// 把它们算作「已发出」。宁可把「可能已送达」多算成一次已送达（挡住重复提交，
 /// 用户去查原任务即可），也不能少算（放过重复提交 = 双倍扣费）。
-fn is_dispatch_failure(error: &reqwest::Error) -> bool {
+pub(crate) fn is_dispatch_failure(error: &reqwest::Error) -> bool {
     error.is_connect() || error.is_builder()
 }
 
@@ -1083,36 +1162,24 @@ fn build_archive(
     })
 }
 
-/// 文本调用在什么情况下应改走非流式端点重发一次。
-///
-/// 三种情况都表示「上游没有真正接受这个流式请求」：
-/// - 5xx：上游侧故障（含反向代理以 524 代答）。
-/// - 4xx：端点或参数不被接受。moyu 的 Gemini 文档只公开 `:generateContent`，
-///   完全没有 `:streamGenerateContent` 与 `alt=sse`，被拒时只能退回非流式。
-/// - 2xx 但一个 SSE 帧都没有：网关把整轮生成缓冲后一次性回完整 JSON。
-///
-/// 但只有退避确实会改变请求时才值得重发——否则就是原样重发一次。改变可能来自
-/// 端点不同（Gemini 换成 `:generateContent`），也可能来自请求体不同（去掉
-/// `stream` / `stream_options`）。
-///
-/// 判定用帧数而不是正文长度：上游确实流式回了一个空正文时不应被误判成退化响应。
-fn should_retry_without_streaming(
-    status: u16,
-    payload: &Value,
-    endpoint_changes: bool,
-    retry_body: &Value,
-    body: &Value,
-) -> bool {
-    let request_changes = endpoint_changes || retry_body != body;
-    if (500..600).contains(&status) {
-        return request_changes;
+/// Only replay when the provider explicitly rejected streaming before accepting the request.
+fn provider_rejects_streaming(status: u16, payload: &Value) -> bool {
+    if !matches!(status, 400 | 415 | 422 | 501) {
+        return false;
     }
-    if (400..500).contains(&status) {
-        return request_changes;
+    let error = payload.get("error").unwrap_or(payload);
+    let param = error.get("param").and_then(Value::as_str);
+    if matches!(param, Some("stream" | "stream_options")) {
+        return true;
     }
-    // 2xx 但没有帧：网关忽略了流式，改走非流式重发一次就能拿到完整响应。
-    (200..300).contains(&status)
-        && payload.pointer("/x_stream/frames").and_then(Value::as_u64) == Some(0)
+    let message = error.get("message").and_then(Value::as_str)
+        .or_else(|| error.as_str()).unwrap_or_default().to_ascii_lowercase();
+    let names_streaming = message.contains("流式") || message
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .any(|word| matches!(word, "stream" | "streaming" | "stream_options" | "streamgeneratecontent" | "sse"));
+    names_streaming &&
+        ["not supported", "does not support", "unsupported", "unknown parameter", "not allowed", "不支持"]
+            .iter().any(|phrase| message.contains(phrase))
 }
 
 /// 把「上游没按 SSE 回传、直接给了完整 JSON」的响应体解析成响应对象。
@@ -1313,38 +1380,39 @@ impl ProviderRuntime {
         storage: Arc<Storage>,
         lifecycle: GenerationTaskLifecycle,
         credentials: CredentialStore,
+        license: CanvasLicense,
     ) -> BackendResult<Self> {
-        let client = reqwest::Client::builder()
+        let builder = || reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(30))
-            .timeout(std::time::Duration::from_secs(300))
             .user_agent("InfiniteCanvas/0.1")
             // 禁止自动跟随重定向：307/308 会**保留方法与请求体**重发，而请求体里
             // 带着提示词与内联 base64 素材。reqwest 只剥离跨域的 Authorization，
             // 不剥离请求体——被劫持或恶意的上游就能把用户内容整份投递到第三方主机。
             // 本仓库的其它客户端（speech / staging / video_edit_source /
             // resource_update / mac_delta_update）都已显式禁用，这里保持一致。
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+            .redirect(reqwest::redirect::Policy::none());
+        let http = ProviderHttp::new(|| builder().timeout(std::time::Duration::from_secs(300)))?;
         // 流式响应不能套总时限：reqwest 的 `.timeout()` 覆盖「发请求到响应体读完」
         // 全程，健康的生成（长上下文规划、长正文输出）合法地超过任何固定上限，会被
         // 硬杀成 `Decode(Body(TimedOut))`。流式的存活性由调用方的两个看门狗守护：
         // FIRST_BYTE_TIMEOUT 限响应头，STREAM_IDLE_TIMEOUT 限块间空闲，正常增量
         // 之间不该有秒级以上的间隙，不需要总时限兜底。
-        let stream_client = reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(30))
-            .user_agent("InfiniteCanvas/0.1")
-            // 与主客户端同样禁用自动跟随重定向：流式请求的请求体里带着完整提示词
-            // 与内联 base64 素材，307/308 会保留方法与请求体重发到跳转目标。
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+        // 与主客户端同样禁用自动跟随重定向：流式请求的请求体里带着完整提示词
+        // 与内联 base64 素材，307/308 会保留方法与请求体重发到跳转目标。
+        let stream_http = ProviderHttp::new(builder)?;
         Ok(Self {
+            license,
             storage,
             lifecycle,
             credentials,
-            client,
-            stream_client,
+            http,
+            stream_http,
             rejected_request_fields: Arc::new(Mutex::new(BTreeMap::new())),
         })
+    }
+
+    pub(super) fn require_creation(&self) -> BackendResult<()> {
+        self.license.require_creation()
     }
 
     /// 按模型定义 ID 回读其远程模型 ID（仅读本机定义表，不发网络请求）。
@@ -1356,27 +1424,6 @@ impl ProviderRuntime {
             .into_iter()
             .find(|definition| definition.id == model_definition_id)
             .and_then(|definition| definition.remote_model_id)
-    }
-
-    pub fn resolve_current(
-        &self,
-        provider_connection_id: &str,
-    ) -> BackendResult<ResolvedProviderContext> {
-        let provider = self
-            .storage
-            .get_provider_connection(provider_connection_id)?;
-        if !provider.enabled {
-            return Err(BackendError::validation(
-                "provider connection is disabled",
-                json!({ "providerConnectionId": provider_connection_id }),
-            ));
-        }
-        self.resolve(
-            provider.id,
-            provider.adapter_id,
-            provider.base_url,
-            provider.api_key_ref,
-        )
     }
 
     pub fn resolve_frozen(
@@ -1392,7 +1439,7 @@ impl ProviderRuntime {
     }
 
     /// 按模型的令牌分组解析凭据上下文：`token_group = None` 使用供应商主 API Key
-    /// （等价 `resolve_current`），`Some(name)` 使用该分组自己的密钥。
+    /// `Some(name)` 使用该分组自己的密钥。
     pub fn resolve_token_group(
         &self,
         provider_connection_id: &str,
@@ -1445,35 +1492,70 @@ impl ProviderRuntime {
         })
     }
 
-    pub(super) fn resolve_asset_library(
-        &self,
-        provider_connection_id: &str,
-    ) -> BackendResult<ResolvedProviderContext> {
-        let mut context = self.resolve_current(provider_connection_id)?;
-        if ProviderAdapterKind::parse(&context.adapter_id)
-            .is_some_and(|kind| !kind.supports_asset_library())
-        {
-            return Err(BackendError::Conflict(format!(
-                "供应商连接 {} 未接入云端素材库；素材请使用本地素材库或本地生成结果。",
-                context.provider_connection_id
-            )));
-        }
-        if let Some(host) = host_without_asset_library(&context.base_url) {
-            return Err(BackendError::Conflict(format!(
-                "供应商连接 {}（{host}）没有云端素材库：该网关未开放素材库浏览接口\
-                 （RD 网关仅有生成输入用的素材上传）；素材请使用本地素材库或本地生成结果。",
-                context.provider_connection_id
-            )));
-        }
-        let scoped_credential_ref = asset_library_credential_ref(provider_connection_id);
-        for credential_ref in [scoped_credential_ref.as_str(), ASSET_LIBRARY_CREDENTIAL_REF] {
-            if self.credentials.status(credential_ref)?.configured {
-                context.api_key_ref = credential_ref.to_string();
-                context.api_key = self.credentials.get(credential_ref)?;
-                break;
+    /// The library UI reads the available credential slots and their names without reading secrets into the WebView.
+    pub(super) fn asset_library_accounts(&self) -> BackendResult<Vec<AssetLibraryAccount>> {
+        let mut accounts = Vec::new();
+        for provider in self.storage.list_provider_connections()? {
+            let Some(kind) = asset_library_kind(&provider) else { continue };
+            let mut push = |slot: &str, label: &str| {
+                accounts.push(AssetLibraryAccount {
+                    id: format!("{ASSET_ACCOUNT_PREFIX}{slot}:{}", provider.id),
+                    provider_connection_id: provider.id.clone(),
+                    provider_display_name: provider.display_name.clone(),
+                    provider_updated_at: provider.updated_at,
+                    provider_paused: provider.paused,
+                    label: label.to_string(),
+                });
+            };
+            let has_library_key = self.credentials.status(&asset_library_credential_ref(&provider.id))?.configured;
+            if kind == ProviderAdapterKind::VolcengineArk {
+                push(ASSET_ACCOUNT_LIBRARY, "素材库 AK/SK");
+                continue;
+            }
+            if has_library_key {
+                push(ASSET_ACCOUNT_LIBRARY, "专用素材库令牌");
+            }
+            if self.credentials.status(&provider.api_key_ref)?.configured || !has_library_key {
+                push(ASSET_ACCOUNT_MAIN, "主 API Key");
+            }
+            for group in self.storage.list_provider_token_groups(&provider.id)? {
+                if group.enabled {
+                    push(&group.id, &group.group_name);
+                }
             }
         }
-        Ok(context)
+        Ok(accounts)
+    }
+
+    pub(super) fn resolve_asset_library(&self, account_id: &str) -> BackendResult<ResolvedProviderContext> {
+        let provider_id = asset_account_provider_id(account_id);
+        let provider = self.storage.get_provider_connection(provider_id)?;
+        let kind = asset_library_kind(&provider).ok_or_else(|| BackendError::Conflict(format!(
+            "「{}」连接已停用或未提供云端素材库。", provider.display_name
+        )))?;
+        let dedicated = asset_library_credential_ref(provider_id);
+        let credential_ref = match asset_account_parts(account_id) {
+            Some((ASSET_ACCOUNT_MAIN, _)) if kind != ProviderAdapterKind::VolcengineArk => provider.api_key_ref,
+            Some((ASSET_ACCOUNT_LIBRARY, _)) => dedicated,
+            Some((group_id, _)) if kind != ProviderAdapterKind::VolcengineArk => {
+                self.storage.list_provider_token_groups(provider_id)?.into_iter()
+                    .find(|group| group.id == group_id && group.enabled)
+                    .map(|group| group.credential_ref)
+                    .ok_or_else(|| BackendError::Conflict("所选素材库令牌组已停用或移除，请切换 Key。".into()))?
+            }
+            Some(_) => return Err(BackendError::Conflict("火山引擎素材库需要专用 AK/SK。".into())),
+            // 老画布、导入记录等仍可能只有供应商连接 ID。新选择始终带上明确的凭据身份。
+            None if self.credentials.status(&dedicated)?.configured => dedicated,
+            None if self.credentials.status(ASSET_LIBRARY_CREDENTIAL_REF)?.configured => ASSET_LIBRARY_CREDENTIAL_REF.into(),
+            None => provider.api_key_ref,
+        };
+        let resolved = self.resolve(provider.id, provider.adapter_id, provider.base_url, credential_ref);
+        match resolved {
+            Err(BackendError::NotFound(_)) => Err(BackendError::Conflict(
+                "所选素材库 Key 尚未配置，请在全局设置中配置，或切换已配置的 Key。".into(),
+            )),
+            other => other,
+        }
     }
 
     /// 两个凭据引用背后是不是同一把密钥。
@@ -1507,10 +1589,34 @@ impl ProviderRuntime {
         attempt_id: &str,
         resolved: &ResolvedGeneration,
     ) -> BackendResult<(GenerationSubmission, CapturedHttpResponse)> {
+        self.require_creation()?;
+        if topaz::is_image_task(task) {
+            return self.submit_topaz_image(task, attempt_id, resolved).await;
+        }
+        if topaz::is_task(task) {
+            return self.submit_topaz_video(task, attempt_id, resolved).await;
+        }
+        if mediakit::is_task(task) {
+            return self.submit_mediakit_video_tool(task, attempt_id, resolved).await;
+        }
         let context = self.resolve_frozen(task)?;
+        if moyu_kling_image::is_task(task) {
+            let body = moyu_kling_image::build_body(task, resolved)?;
+            let path = request_path(&resolved.operation_schema, "/v1/video/generations")?;
+            let response = self
+                .send_submission_json(task, attempt_id, &context, "submit", &path, body)
+                .await
+                .map_err(|error| ambiguous_paid_submission(&task.id, error))?;
+            let task_id = parse_gateway_task_id(&response)
+                .map_err(|error| moyu_kling_image::submission_error(&response, error))
+                .map_err(|error| ambiguous_paid_submission(&task.id, error))?;
+            return Ok((GenerationSubmission::RemoteImageTask { task_id }, response));
+        }
         match task.operation {
             GenerationOperation::TextToImage => {
-                let body = if resolved.operation_schema["requestProfileId"] == FZY_IMAGE_PROFILE {
+                let body = if resolved.operation_schema["requestProfileId"] == super::model_schema::NANO_BANANA_21_PROFILE {
+                    gemini_image::build_body(resolved)?
+                } else if resolved.operation_schema["requestProfileId"] == FZY_IMAGE_PROFILE {
                     build_fzy_image_body(task, resolved)?
                 } else if resolved.operation_schema["requestProfileId"] == GRSAI_IMAGE_PROFILE {
                     build_grsai_image_body(task, resolved)?
@@ -1553,6 +1659,7 @@ impl ProviderRuntime {
                         .and_then(Value::as_str)
                         .unwrap_or("seedream_image_urls");
                     let body = match media_encoding {
+                        "gemini_native_parts" => gemini_image::build_body(resolved)?,
                         "gemini_image_data_uri" => {
                             build_gemini_image_to_image_body(task, resolved)?
                         }
@@ -1562,6 +1669,8 @@ impl ProviderRuntime {
                         "atlascloud_masked_image" => self.build_atlascloud_region_edit_body(task, attempt_id, &context, resolved).await?,
                         "atlascloud_canvas_media_tool" => self.build_atlascloud_canvas_media_tool(task, attempt_id, &context, resolved).await?,
                         "atlascloud_image_inputs" => build_atlascloud_image_body(task, resolved)?,
+                        "atlascloud_seedream55" => build_atlascloud_image_body(task, resolved)?,
+                        "atlascloud_gpt26_image" => atlas_gpt26::body(task, resolved)?,
                         "atlascloud_midjourney_image_inputs" => {
                             build_atlascloud_midjourney_image_body(task, resolved)?
                         }
@@ -1588,30 +1697,8 @@ impl ProviderRuntime {
             GenerationOperation::VideoGeneration => {
                 // 提交分派以冻结档案为权威；草稿样片由任务快照识别（转正片
                 // 请求沿用草稿任务身份，冻结档案同样是草稿合同）。
-                let seedance_draft_task =
-                    GatewayProfile::from_task(task) == Some(GatewayProfile::SeedanceDraft);
-                let family = match GatewayProfile::from_operation_schema(&resolved.operation_schema)
-                {
-                    _ if GatewayProfile::from_task(task) == Some(GatewayProfile::FzyVideo) => {
-                        Some(GatewayProfile::FzyVideo)
-                    }
-                    Some(
-                        family @ (GatewayProfile::Sp25PerUse
-                        | GatewayProfile::RdVideo
-                        | GatewayProfile::PixVerse
-                        | GatewayProfile::AtlasCloudVideo),
-                    ) => Some(family),
-                    _ if seedance_draft_task => Some(GatewayProfile::SeedanceDraft),
-                    _ => {
-                        // 兜底：Atlas 视频家族的冻结档案可能仍是旧版本按模型名推导出的
-                        // 魔芋 Vidu 契约（`/v1/video/generations` + 顶层 `images`），
-                        // 而那个端点在 Atlas 上并不存在。按任务快照（远端模型 id +
-                        // 连接适配器）裁决家族，避免把付费请求发到不存在的路径。
-                        (GatewayProfile::from_task(task)
-                            == Some(GatewayProfile::AtlasCloudVideo))
-                        .then_some(GatewayProfile::AtlasCloudVideo)
-                    }
-                };
+                let family = video_gateway_profile(task, &resolved.operation_schema);
+
                 let body = match family {
                     Some(GatewayProfile::FzyVideo) => {
                         self.prepare_fzy_video_body(task, attempt_id, &context, resolved)
@@ -1638,12 +1725,23 @@ impl ProviderRuntime {
                         } else if is_atlascloud_kling_video_model(
                             task.remote_model_id_snapshot.as_deref().unwrap_or_default(),
                         ) {
-                            build_atlascloud_kling_video_body(task, resolved)?
+                            let mut body = build_atlascloud_kling_video_body(task, resolved)?;
+                            if !resolved.videos.is_empty() {
+                                // Atlas prices reference video by probing its URL before generation.
+                                let field = request_field(&resolved.operation_schema, "videoField", "reference_videos")?;
+                                let mut urls = Vec::with_capacity(resolved.videos.len());
+                                for video in &resolved.videos {
+                                    urls.push(self.upload_atlascloud_media(task, attempt_id, &context, video).await?);
+                                }
+                                body[field] = json!(urls);
+                            }
+                            body
                         } else {
                             build_atlascloud_vidu_video_body(task, resolved)?
                         }
                     }
-                    Some(GatewayProfile::SeedanceDraft) | None => finalize_video_body(
+                    Some(GatewayProfile::Magi2) => build_magi2_video_body(task, resolved)?,
+                    Some(GatewayProfile::SeedanceDraft | GatewayProfile::HappyWan) | None => finalize_video_body(
                         &context.adapter_id,
                         &resolved.operation_schema,
                         build_video_body(task, resolved)?,
@@ -1651,7 +1749,7 @@ impl ProviderRuntime {
                 };
                 let path = request_path(&resolved.operation_schema, "/v1/video/generations")?;
                 let response = if family.is_some() {
-                    // 按次、RD 与 Seedance 草稿样片都是独立计费的提交；通用网关的
+                    // 专用档案都是独立计费的提交；通用网关的
                     // 「不认识字段就剥离重发」不得改变一次付费提交的请求体，尤其
                     // 不能因剥离 draft 而意外创建正片。
                     self.captured_json(
@@ -1677,6 +1775,9 @@ impl ProviderRuntime {
                         Some(GatewayProfile::AtlasCloudVideo) => {
                             atlascloud_ambiguous_submission_error(error)
                         }
+                        Some(GatewayProfile::HappyWan | GatewayProfile::Magi2) => {
+                            ambiguous_paid_submission(&task.id, error)
+                        }
                         _ => sp25_ambiguous_submission_error(error),
                     })?
                 } else {
@@ -1686,37 +1787,56 @@ impl ProviderRuntime {
                         .await
                         .map_err(|error| ambiguous_paid_submission(&task.id, error))?
                 };
-                let task_id = match family {
-                    Some(GatewayProfile::FzyVideo) => fzy::parse_task_id(&response)?,
-                    Some(GatewayProfile::Sp25PerUse) => parse_sp25_video_task_id(&response)?,
-                    Some(GatewayProfile::PixVerse) => parse_pixverse_video_task_id(&response)?,
-                    Some(GatewayProfile::SeedanceDraft) => parse_seedance_draft_task_id(&response)?,
-                    /*
-                     * Atlas Cloud 视频的回执是平台自有信封（`data.id` 即 prediction
-                     * id），没有通用网关那种「任务号 + 进行中状态」的组合，通用解析
-                     * 要求 HTTP 202 或明确的进行中状态，因此单独解析。
-                     */
-                    Some(GatewayProfile::AtlasCloudVideo) => {
-                        parse_atlascloud_video_task_id(&response)?
+                if super::model_schema::seedance_reference_limits(
+                    task.remote_model_id_snapshot.as_deref().unwrap_or_default(),
+                ).is_some() {
+                    let asset_ids: Vec<_> = resolved.images.iter()
+                        .chain(&resolved.videos).chain(&resolved.audios)
+                        .filter_map(|media| media.remote_reference.as_deref())
+                        .filter_map(|reference| reference.strip_prefix("asset://"))
+                        .collect();
+                    if !response.is_success() && !asset_ids.is_empty() {
+                        let payload = serde_json::from_str::<Value>(&response.body).unwrap_or(Value::Null);
+                        if let Some((channel_id, asset_id)) = seedance::rejected_channel_asset(&payload)
+                            && asset_ids.contains(&asset_id)
+                        {
+                            return Err(BackendError::protocol(
+                                format!("Seedance 渠道 {channel_id} 在组装请求时找不到素材 {asset_id}，平台已拒绝本次提交。普通素材可在高级设置中关闭「自动校验素材」并启用「云素材使用原文件」。需要保留审核身份的素材，请由供应商补齐该渠道的映射。"),
+                                json!({
+                                    "materialRoutingMismatch": true,
+                                    "channelId": channel_id,
+                                    "assetId": asset_id,
+                                    "providerConnectionId": task.provider_connection_id,
+                                    "model": task.remote_model_id_snapshot,
+                                    "providerRequestId": response.headers.get("moyuai-request-id")
+                                        .or_else(|| response.headers.get("x-request-id")),
+                                    "httpStatus": response.status,
+                                    "rawResponse": response.body,
+                                    "retryable": false,
+                                }),
+                            ));
+                        }
+                        // These references were read using the frozen generation credentials.
+                        // A missing asset here indicates a separate lookup in the generation route.
+                        if super::asset_library::asset_lookup_missing(&payload) {
+                            return Err(BackendError::protocol(
+                                "平台素材接口刚返回已就绪，但生成接口却报告素材不存在。请向平台核对素材与生成服务的归属和路由。",
+                                json!({
+                                    "materialRoutingMismatch": true,
+                                    "assetIds": asset_ids,
+                                    "providerConnectionId": task.provider_connection_id,
+                                    "model": task.remote_model_id_snapshot,
+                                    "httpStatus": response.status,
+                                    "rawResponse": response.body,
+                                    "retryable": false,
+                                }),
+                            ));
+                        }
                     }
-                    /*
-                     * RD 视频与通用网关共用同一个回执解析，而两者的付费提交都可能
-                     * 在上游 5xx 时已经建过任务并计费——回执解析阶段必须同样按提交
-                     * 阶段判定，否则 5xx 会被任务层判成可重试，再 POST 一遍付费请求。
-                     * （发送阶段本来就由 family.is_some() 分支的 ambiguous 包装护住，
-                     *  这里补的是解析阶段——5xx 恰恰是在解析阶段才变成 Protocol 的。）
-                     */
-                    Some(GatewayProfile::RdVideo) | None => parse_video_task_id(&response)
-                        .map_err(|error| ambiguous_paid_submission(&task.id, error))?,
-                };
-                if family == Some(GatewayProfile::SeedanceDraft)
-                    && resolved.parameters["draft_task_id"].as_str() == Some(task_id.as_str())
-                {
-                    return Err(seedance_ambiguous_submission_error(BackendError::protocol(
-                        "草稿转正片响应沿用了草稿任务 ID，无法确认正片任务身份",
-                        json!({ "draftTaskId": task_id }),
-                    )));
                 }
+                let task_id = parse_video_submission_id(
+                    &task.id, family, resolved.parameters["draft_task_id"].as_str(), &response,
+                )?;
                 Ok((GenerationSubmission::RemoteVideoTask { task_id }, response))
             }
             // 文本模型不通过生成任务管线提交：提示词优化等功能按各自流程直接调用
@@ -1732,11 +1852,13 @@ impl ProviderRuntime {
                 // 网关 TTS 是一次同步 POST，成功响应体就是音频二进制：同样要按
                 // 「提交阶段」判定回执是否不明确，否则 5xx 会被任务层当成可重试，
                 // 再 POST 一遍同一份付费请求体。
-                let (submission, response) = self
-                    .submit_speech(task, attempt_id, &context, resolved)
-                    .await
-                    .map_err(|error| ambiguous_paid_submission(&task.id, error))?;
-                Ok((submission, response))
+                let model = task.remote_model_id_snapshot.as_deref().unwrap_or_default();
+                let outcome = if let Some(contract) = canvas_audio::contract(model) {
+                    self.submit_canvas_audio(task, attempt_id, &context, resolved, contract, model).await
+                } else {
+                    self.submit_speech(task, attempt_id, &context, resolved).await
+                };
+                outcome.map_err(|error| ambiguous_paid_submission(&task.id, error))
             }
         }
     }
@@ -1754,6 +1876,12 @@ impl ProviderRuntime {
         context: &ResolvedProviderContext,
         resolved: &ResolvedGeneration,
     ) -> BackendResult<(GenerationSubmission, CapturedHttpResponse)> {
+        if resolved.parameters["audio_tool"].as_str().is_some_and(|tool| tool != "speech") {
+            return Err(BackendError::validation("此语音模型只能用于配音旁白。", json!({ "taskId": task.id })));
+        }
+        if context.adapter_id == provider_adapter::DOUBAO_VOICE_ADAPTER_ID {
+            return self.submit_doubao_speech(task, attempt_id, context, resolved).await;
+        }
         // 绑定与协议归属：模型绑定必须启用语音生成，连接类型决定走哪条合成协议。
         let binding = resolve_speech_binding(
             self.storage.as_ref(),
@@ -1763,7 +1891,7 @@ impl ProviderRuntime {
         )?;
         if binding.wire != SpeechWire::Gateway {
             return Err(BackendError::validation(
-                "豆包语音模型不支持画布音频节点，请改用网关 TTS 模型（seed-audio 系）。",
+                "当前连接与网关语音合成协议不匹配。",
                 json!({
                     "taskId": task.id,
                     "adapterId": context.adapter_id,
@@ -1816,9 +1944,8 @@ impl ProviderRuntime {
                 json!({ "taskId": task.id }),
             ));
         }
-        // 音色复刻：画布音频节点最多带一段参考音频，作为 `audio_data` 内联进请求体。
-        let audio_data = match resolved.audios.first() {
-            Some(reference) => {
+        let voices = canvas_audio::style_words(&resolved.parameters, "audio_voice_ids");
+        let audio_data = resolved.audios.iter().map(|reference| {
                 let bytes = reference.bytes.as_ref().ok_or_else(|| {
                     BackendError::validation(
                         "音色复刻的参考音频必须以本地字节形式提供，请重新选择素材。",
@@ -1829,64 +1956,95 @@ impl ProviderRuntime {
                         }),
                     )
                 })?;
-                Some(encode_gateway_reference_audio(
+                encode_gateway_reference_audio(
                     bytes,
                     Some(reference.file_name.as_str()),
-                )?)
-            }
-            None => None,
-        };
+                )
+        }).collect::<BackendResult<Vec<_>>>()?;
         let (audio_config, speaker) = speech_audio_config(&resolved.parameters)?;
         let plan = gateway_audio_plan(Some(&audio_config))?;
-        let body = gateway_request_body(
+        let voiced_prompt = canvas_audio::seed_prompt(text, &resolved.parameters);
+        let use_references = audio_data.len() + voices.len() > 1;
+        let mut body = gateway_request_body(
             remote_model_id,
-            text,
-            speaker.as_deref(),
-            audio_data.as_deref(),
+            &voiced_prompt,
+            (!use_references).then(|| voices.first().map(String::as_str).or(speaker.as_deref())).flatten(),
+            (!use_references).then(|| audio_data.first().map(String::as_str)).flatten(),
             &plan,
         );
-        let (response, bytes) = self
-            .send_submission_bytes(task, attempt_id, context, "submit", &path, &body)
-            .await?;
-        let content_type = content_type_header(&response.headers);
-        let reply = parse_gateway_tts_reply(
-            response.status,
-            &content_type,
-            header_value(&response.headers, "x-subtitle").as_deref(),
-            &bytes,
-        )
-        .map_err(|error| {
-            // 2xx 但响应体不是音频：上游已受理（成功状态），可能已经计费，只是
-            // 回执不可用。按「失败」呈现会让用户再点一次生成——那是第二次付费
-            // 请求，因此按图片路径的同一口径落成「已受理但拿不到结果」。
-            if (200..300).contains(&response.status) {
-                return accepted_without_remote_id_error(
-                    "语音网关已返回成功状态，但响应不是音频数据。平台可能已受理并计费，本机也没有可查询的任务号；请先到供应商后台确认这次请求是否扣费，再决定是否重新生成。",
-                    json!({
-                        "httpStatus": response.status,
-                        "contentType": content_type,
-                        "source": error.runtime_record(),
-                    }),
-                );
-            }
-            error
-        })?;
-        let (mime_type, extension) = audio_content_type(&reply, plan.container_extension);
-        info!(
-            "[provider] 语音合成完成: taskId={}, MIME={}, 扩展名={}, 字节 {}",
-            task.id,
-            mime_type,
-            extension,
-            reply.audio.len()
-        );
-        Ok((
-            GenerationSubmission::Audio {
-                bytes: reply.audio,
-                mime_type,
-                extension,
-            },
-            response,
-        ))
+        if use_references {
+            let references = voices.iter().map(|voice| json!({ "speaker": voice }))
+                .chain(audio_data.iter().map(|audio| json!({ "audio_data": audio }))).collect::<Vec<_>>();
+            body["references"] = json!(references);
+        }
+        self.submit_gateway_audio(task, attempt_id, context, &path, &body, plan.container_extension).await
+    }
+
+    async fn submit_doubao_speech(
+        &self,
+        task: &TaskExecutionRecord,
+        attempt_id: &str,
+        context: &ResolvedProviderContext,
+        resolved: &ResolvedGeneration,
+    ) -> BackendResult<(GenerationSubmission, CapturedHttpResponse)> {
+        if resolved.operation_schema["requestProfileId"].as_str() != Some(DOUBAO_TTS_REQUEST_PROFILE)
+            || task.remote_model_id_snapshot.as_deref() != Some(DOUBAO_RESOURCE_ID)
+        {
+            return Err(BackendError::validation("所选模型与豆包语音 Seed-TTS 2.0 接口不匹配。", json!({ "taskId": task.id })));
+        }
+        if !resolved.images.is_empty() || !resolved.videos.is_empty() || !resolved.audios.is_empty() {
+            return Err(BackendError::validation("豆包语音 Seed-TTS 2.0 请使用音色 ID 和待朗读的文本。", json!({ "taskId": task.id })));
+        }
+        let text = resolved.content.iter().filter_map(|item| match item {
+            CompiledContentItem::Text(text) => Some(text.as_str()),
+            _ => None,
+        }).collect::<String>();
+        if text.trim().is_empty() {
+            return Err(BackendError::validation("请填写要朗读的文本。", json!({ "taskId": task.id })));
+        }
+        let voices = canvas_audio::style_words(&resolved.parameters, "audio_voice_ids");
+        let voice = match voices.as_slice() {
+            [voice] => voice.as_str(),
+            [] => resolved.parameters["speaker"].as_str().map(str::trim)
+                .filter(|speaker| !speaker.is_empty()).unwrap_or(DOUBAO_DEFAULT_VOICE),
+            _ => return Err(BackendError::validation("豆包语音单次朗读需要选择一个音色。", json!({ "taskId": task.id }))),
+        };
+        let body = doubao_request_body(voice, text.trim());
+        self.send_audio_reply(task, attempt_id, context, DOUBAO_TTS_PATH, &body, true, |response, bytes| {
+            require_success(response)?;
+            Ok(InlineAudio {
+                bytes: decode_sse_audio(&bytes)?, mime_type: "audio/mpeg".into(), extension: "mp3".into(),
+            })
+        }).await
+    }
+
+    async fn submit_gateway_audio(
+        &self,
+        task: &TaskExecutionRecord,
+        attempt_id: &str,
+        context: &ResolvedProviderContext,
+        path: &str,
+        body: &Value,
+        extension: &str,
+    ) -> BackendResult<(GenerationSubmission, CapturedHttpResponse)> {
+        self.send_audio_reply(task, attempt_id, context, path, body, false, |response, bytes| {
+            let content_type = content_type_header(&response.headers);
+            let reply = parse_gateway_tts_reply(
+                response.status, &content_type, header_value(&response.headers, "x-subtitle").as_deref(), &bytes,
+            ).map_err(|error| {
+                // A 2xx reply without usable audio can still represent a paid request.
+                if (200..300).contains(&response.status) {
+                    return accepted_without_remote_id_error(
+                        "语音网关已返回成功状态，但响应不是音频数据。平台可能已受理并计费，本机也没有可查询的任务号；请先到供应商后台确认这次请求是否扣费，再决定是否重新生成。",
+                        json!({ "httpStatus": response.status, "contentType": content_type, "source": error.runtime_record() }),
+                    );
+                }
+                error
+            })?;
+            let (mime_type, extension) = audio_content_type(&reply, extension);
+            info!("[provider] 语音合成完成: taskId={}, MIME={mime_type}, 扩展名={extension}, 字节 {}", task.id, reply.audio.len());
+            Ok(InlineAudio { bytes: reply.audio, mime_type, extension })
+        }).await
     }
 
     /// 按次系列的本地参考素材直接上传到生成平台。上传沿用任务冻结的连接和令牌；
@@ -1982,7 +2140,7 @@ impl ProviderRuntime {
             let path = "/v1/assets/uploads";
             let url = endpoint(&context.base_url, path)?;
             let call_id = Uuid::new_v4().to_string();
-            self.lifecycle.commit(
+            self.lifecycle.commit_waiting_for_database(
                 &task.id,
                 GenerationLifecycleFact::ProviderCallPrepared {
                     call_id: call_id.clone(),
@@ -2005,22 +2163,23 @@ impl ProviderRuntime {
                         }
                     }),
                 },
-            )?;
+            ).await?;
             let part = multipart::Part::bytes(bytes.clone())
                 .file_name(media.file_name.clone())
                 .mime_str(&media.mime_type)
                 .map_err(BackendError::Transport)?;
             let request = self
-                .client
+                .client()
                 .post(url)
                 .bearer_auth(&context.api_key)
                 .multipart(multipart::Form::new().part("file", part));
             let response = self
                 .send_captured(
-                    &task.id,
+                    task,
                     &call_id,
                     &format!("POST / phase=upload / taskId={}", task.id),
                     request,
+                    "upload",
                 )
                 .await?;
             return parse_gateway_upload_url(&response, label);
@@ -2036,8 +2195,7 @@ impl ProviderRuntime {
     }
 
     /// 已成功任务的签名下载 URL 可过期；只重查冻结任务，不重新提交收费请求。
-    /// 按次系列、RD、PixVerse 与 Seedance 草稿样片共用同一续签路径；后两者的
-    /// 任务身份、SUCCESS 状态与签名结果地址有各自的信封形状。
+    /// 按次系列、RD、PixVerse、HappyWan 与 Seedance 草稿样片共用同一续签路径。
     pub(crate) async fn refresh_sp25_video_url(
         &self,
         task: &TaskExecutionRecord,
@@ -2058,10 +2216,10 @@ impl ProviderRuntime {
             ));
         }
         let context = self.resolve_frozen(task)?;
-        let path = if family == GatewayProfile::FzyVideo {
-            fzy::observe_path(remote_task_id)?
-        } else {
-            checked_observe_path(format!("/v1/video/generations/{remote_task_id}"))?
+        let path = match family {
+            GatewayProfile::FzyVideo => fzy::observe_path(remote_task_id)?,
+            GatewayProfile::Magi2 => checked_observe_path(format!("/v2/generations/{remote_task_id}"))?,
+            _ => checked_observe_path(format!("/v1/video/generations/{remote_task_id}"))?,
         };
         let response = self
             .send_raw_json_request(&context, Method::GET, &path, &[], None, &[])
@@ -2075,9 +2233,8 @@ impl ProviderRuntime {
         }
         let payload: Value = serde_json::from_str(&response.body)?;
         let observed_id = match family {
-            GatewayProfile::FzyVideo => payload.get("id"),
-            // 草稿样片的任务身份与状态在网关的 data 信封里。
-            GatewayProfile::SeedanceDraft => payload
+            GatewayProfile::FzyVideo | GatewayProfile::Magi2 => payload.get("id"),
+            GatewayProfile::SeedanceDraft | GatewayProfile::HappyWan => payload
                 .pointer("/data/task_id")
                 .or_else(|| payload.get("task_id")),
             _ => payload.get("task_id"),
@@ -2087,7 +2244,7 @@ impl ProviderRuntime {
             GatewayProfile::FzyVideo => {
                 payload.get("status").and_then(Value::as_str) == Some("success")
             }
-            GatewayProfile::SeedanceDraft => payload
+            GatewayProfile::SeedanceDraft | GatewayProfile::HappyWan => payload
                 .pointer("/data/status")
                 .or_else(|| payload.get("status"))
                 .and_then(Value::as_str)
@@ -2125,12 +2282,103 @@ impl ProviderRuntime {
         Ok(fresh_url)
     }
 
+    /// Resolve the existing gateway task before trying its alternate result downloads.
+    pub(super) async fn gateway_result_download_urls(
+        &self,
+        task: &TaskExecutionRecord,
+    ) -> BackendResult<Vec<Url>> {
+        let remote_id = task.remote_task_id.as_deref().filter(|id| valid_sp25_task_id(id))
+            .ok_or_else(|| BackendError::validation("缺少可查询的原视频任务编号", json!({ "taskId": task.id })))?;
+        let context = self.resolve_frozen(task)?;
+        let path = video_observe_path(&self.storage, task)?;
+        let payload = self.completed_gateway_video(&context, remote_id, &path).await?;
+        let mut urls = Vec::new();
+        let content = endpoint(&context.base_url, &format!("/v1/videos/{remote_id}/content"))?;
+        let mirror = payload.pointer("/data/oss_url").and_then(Value::as_str);
+        for url in [extract_video_url(&payload).as_deref(), mirror].into_iter().flatten()
+            .filter_map(|value| Url::parse(value).ok()).chain([content])
+        {
+            if matches!(url.scheme(), "http" | "https") && url.username().is_empty()
+                && url.password().is_none() && !urls.contains(&url)
+            {
+                urls.push(url);
+            }
+        }
+        Ok(urls)
+    }
+
+    pub(super) async fn completed_gateway_video(
+        &self,
+        context: &ResolvedProviderContext,
+        remote_id: &str,
+        path: &str,
+    ) -> BackendResult<Value> {
+        if !valid_sp25_task_id(remote_id) {
+            return Err(BackendError::validation("远程视频任务编号无效", Value::Null));
+        }
+        let response = self.send_raw_json_request(context, Method::GET, path, &[], None, &[]).await?;
+        if !(200..300).contains(&response.status) {
+            return Err(sp25_response_error(response.status, &response.body, "查询原视频任务失败"));
+        }
+        let payload: Value = serde_json::from_str(&response.body)?;
+        let observed_id = payload.pointer("/data/task_id").or_else(|| payload.pointer("/data/id"))
+            .or_else(|| payload.get("task_id")).or_else(|| payload.get("id")).and_then(Value::as_str);
+        let status = payload.pointer("/data/status").or_else(|| payload.get("status"))
+            .and_then(Value::as_str).map(str::to_ascii_uppercase);
+        if observed_id != Some(remote_id)
+            || !matches!(status.as_deref(), Some("SUCCESS" | "SUCCEEDED" | "COMPLETED"))
+        {
+            return Err(BackendError::protocol(
+                "供应商没有返回与原任务编号一致的成功记录",
+                json!({ "remoteTaskId": remote_id, "status": status }),
+            ));
+        }
+        Ok(payload)
+    }
+
+    pub(super) async fn cancel_ark_video(
+        &self,
+        task: &TaskExecutionRecord,
+        attempt_id: &str,
+        remote_id: &str,
+    ) -> BackendResult<()> {
+        let context = self.resolve_frozen(task)?;
+        let path = format!("/contents/generations/tasks/{remote_id}");
+        let status = async |phase| {
+            let response = self.captured_json(task, attempt_id, &context, CapturedJsonRequest {
+                phase, method: Method::GET, path: &path, body: &Value::Null,
+            }).await?;
+            require_success(&response)?;
+            let payload: Value = serde_json::from_str(&response.body)?;
+            if payload.get("id").and_then(Value::as_str) != Some(remote_id) {
+                return Err(BackendError::protocol("方舟查询回执的任务身份不匹配。", json!({ "remoteTaskId": remote_id })));
+            }
+            payload.get("status").and_then(Value::as_str).map(str::to_ascii_lowercase)
+                .ok_or_else(|| BackendError::protocol("方舟查询回执缺少任务状态。", json!({ "remoteTaskId": remote_id })))
+        };
+        let before = status("cancel_check").await?;
+        if before == "cancelled" { return Ok(()); }
+        // 方舟同一个 DELETE 也会删除已结束任务的记录。只对刚查到的排队任务发送。
+        if before != "queued" {
+            return Err(BackendError::Conflict(format!("方舟任务当前状态为 {before}，只支持取消排队中的任务。")));
+        }
+        let cancellation = self.captured_json(task, attempt_id, &context, CapturedJsonRequest {
+            phase: "cancel", method: Method::DELETE, path: &path, body: &Value::Null,
+        }).await.and_then(|response| require_success(&response));
+        // HTTP 成功与传输超时都只能通过同一远端任务的状态确认，不再重复发送 DELETE。
+        let after = status("cancel_verify").await;
+        if after.as_ref().is_ok_and(|state| state == "cancelled") { return Ok(()); }
+        cancellation?;
+        let after = after?;
+        Err(BackendError::Conflict(format!("方舟尚未确认取消，远端状态为 {after}。")))
+    }
+
     pub async fn observe(
         &self,
         task: &TaskExecutionRecord,
         attempt_id: &str,
     ) -> BackendResult<(GenerationObservation, CapturedHttpResponse)> {
-        let _ = task.remote_task_id.as_deref().ok_or_else(|| {
+        let remote_id = task.remote_task_id.as_deref().ok_or_else(|| {
             BackendError::validation(
                 "remote generation task has no remote task id",
                 json!({ "taskId": task.id }),
@@ -2141,7 +2389,10 @@ impl ProviderRuntime {
             task.operation,
             GenerationOperation::TextToImage | GenerationOperation::ImageToImage
         );
-        let path = if image_task {
+        let audio_task = canvas_audio::is_remote_audio_task(task);
+        let path = if audio_task {
+            canvas_audio::audio_observe_path(task, remote_id)?
+        } else if image_task {
             image_observe_path(&self.storage, task)?
         } else {
             video_observe_path(&self.storage, task)?
@@ -2160,22 +2411,52 @@ impl ProviderRuntime {
                 },
             )
             .await?;
-        let observation = if image_task {
-            parse_image_observation(&response)?
-        } else if GatewayProfile::from_task(task) == Some(GatewayProfile::FzyVideo) {
+        let observation = self.decode_observation(task, attempt_id, &response).await?;
+        Ok((observation, response))
+    }
+
+    pub(super) async fn decode_observation(
+        &self,
+        task: &TaskExecutionRecord,
+        attempt_id: &str,
+        response: &CapturedHttpResponse,
+    ) -> BackendResult<GenerationObservation> {
+        let family = GatewayProfile::from_task(task);
+        let mut observation = if canvas_audio::is_remote_audio_task(task) {
+            canvas_audio::audio_observation(task, response)?
+        } else if topaz::is_image_task(task) {
+            let context = self.resolve_frozen(task)?;
+            self.observe_topaz_image(task, attempt_id, &context, response).await?
+        } else if topaz::is_task(task) {
+            topaz::observe(response)?
+        } else if mediakit::is_task(task) {
+            mediakit::observe(response, task.remote_task_id.as_deref().unwrap_or_default())?
+        } else if matches!(task.operation, GenerationOperation::TextToImage | GenerationOperation::ImageToImage) {
+            parse_task_image_observation(task, response)?
+        } else if family == Some(GatewayProfile::FzyVideo) {
             fzy::parse_observation(
-                &response,
+                response,
                 task.remote_task_id.as_deref().unwrap_or_default(),
             )?
-        } else if GatewayProfile::from_task(task) == Some(GatewayProfile::PixVerse) {
+        } else if family == Some(GatewayProfile::PixVerse) {
             pixverse::parse_observation(
-                &response,
+                response,
                 task.remote_task_id.as_deref().unwrap_or_default(),
             )?
         } else {
-            parse_video_observation(&response)?
+            parse_video_observation(response, family)?
         };
-        Ok((observation, response))
+        // Kling's documented `unknown` is a transient post-submission state.
+        // Keep observing the accepted task; this must never cause a new POST.
+        if task.remote_model_id_snapshot.as_deref().is_some_and(super::model_schema::is_moyu_kling_v4_model)
+            && observation.remote_status.eq_ignore_ascii_case("unknown") {
+            let value: Value = serde_json::from_str(&response.body)?;
+            if value.get("id").or_else(|| value.pointer("/data/task_id")).and_then(Value::as_str) == task.remote_task_id.as_deref()
+                && value.get("error").is_none_or(Value::is_null) {
+                observation.remote_status = "QUEUED".to_string();
+            }
+        }
+        Ok(observation)
     }
 
     /// 记忆读写共用的入口：锁中毒时沿用已有数据，不把一次上游退化升级成 panic。
@@ -2256,8 +2537,10 @@ impl ProviderRuntime {
                 .await
                 .map_err(fzy_ambiguous_submission_error);
         }
-        if is_atlascloud_image_task(task) {
-            // Atlas Cloud 出图按张计费，同样不做「剥离字段后重发」：
+        let explicit_image_size = super::model_schema::explicit_gpt_image_size(&task.logical_request).is_some()
+            && body.get("size").is_some();
+        if is_atlascloud_image_task(task) || explicit_image_size {
+            // 保留 Atlas Cloud 的出图参数和 GPT Image 选定的尺寸，直接呈现上游错误：
             // ① 重发可能变成第二次计费（响应丢失时上游可能已建好 prediction）；
             // ② 静默丢掉用户选中的画幅/分辨率/质量，比直接报错更糟——
             //    用户以为拿到了 2K 的图，实际拿到的是上游默认值。
@@ -2331,21 +2614,36 @@ impl ProviderRuntime {
     ///
     /// 读取上限与语音模块共用一套（音频 96 MiB、错误信封 1 MiB），避免两条入口
     /// 对同一个响应体给出不同的分类。
-    async fn send_submission_bytes(
+    async fn send_audio_reply(
         &self,
         task: &TaskExecutionRecord,
         attempt_id: &str,
         context: &ResolvedProviderContext,
-        phase: &str,
         path: &str,
         body: &Value,
-    ) -> BackendResult<(CapturedHttpResponse, Vec<u8>)> {
+        json_audio: bool,
+        decode: impl FnOnce(&CapturedHttpResponse, Vec<u8>) -> BackendResult<InlineAudio> + Send,
+    ) -> BackendResult<(GenerationSubmission, CapturedHttpResponse)> {
+        let phase = "submit";
         let url = endpoint(&context.base_url, path)?;
+        let eleven = context.adapter_id == provider_adapter::ELEVENLABS_ADAPTER_ID;
+        let doubao = context.adapter_id == provider_adapter::DOUBAO_VOICE_ADAPTER_ID;
+        let call_id = Uuid::new_v4().to_string();
         let extra_headers = extra_headers_for_adapter(&context.adapter_id, &Method::POST);
         let mut archived_headers = json!({
             "authorization": "已排除敏感凭据",
             "content-type": "application/json"
         });
+        if eleven {
+            archived_headers.as_object_mut().unwrap().remove("authorization");
+            archived_headers["xi-api-key"] = json!("已排除敏感凭据");
+        }
+        if doubao {
+            archived_headers.as_object_mut().unwrap().remove("authorization");
+            archived_headers["x-api-key"] = json!("已排除敏感凭据");
+            archived_headers["x-api-resource-id"] = json!(DOUBAO_RESOURCE_ID);
+            archived_headers["x-api-request-id"] = json!(&call_id);
+        }
         if let Some(headers) = archived_headers.as_object_mut() {
             for (name, value) in extra_headers {
                 headers.insert((*name).to_ascii_lowercase(), json!(*value));
@@ -2361,8 +2659,7 @@ impl ProviderRuntime {
             "bodyType": "json",
             "body": redact_request_value(body),
         });
-        let call_id = Uuid::new_v4().to_string();
-        self.lifecycle.commit(
+        self.lifecycle.commit_waiting_for_database(
             &task.id,
             GenerationLifecycleFact::ProviderCallPrepared {
                 call_id: call_id.clone(),
@@ -2370,15 +2667,21 @@ impl ProviderRuntime {
                 phase: phase.to_string(),
                 request: archive,
             },
-        )?;
+        ).await?;
         let sanitized_url = sanitize_url(&url);
-        let mut request = self
-            .client
-            .request(Method::POST, url)
-            .bearer_auth(&context.api_key)
+        let request = self.client().request(Method::POST, url);
+        let mut request = (if eleven {
+            request.header("xi-api-key", &context.api_key)
+        } else if doubao {
+            request.header("X-Api-Key", &context.api_key)
+                .header("X-Api-Resource-Id", DOUBAO_RESOURCE_ID)
+                .header("X-Api-Request-Id", &call_id)
+        } else {
+            request.bearer_auth(&context.api_key)
+        })
             // 网关 TTS 是同步长请求：文档 p50 约 12 秒，长文本更久。客户端默认的
             // 300 秒总时限对长台词偏紧，这里按语音模块的口径放宽到 10 分钟。
-            .timeout(std::time::Duration::from_secs(600));
+            .timeout(std::time::Duration::from_secs(if doubao { 180 } else { 600 }));
         for (name, value) in extra_headers {
             request = request.header(*name, *value);
         }
@@ -2391,19 +2694,19 @@ impl ProviderRuntime {
         );
         // sent_at 在发送之前写库：请求构造失败也要留下「有没有发出去」的痕迹。
         let sent_at = now_ms();
-        self.lifecycle.commit(
+        self.lifecycle.commit_waiting_for_database(
             &task.id,
             GenerationLifecycleFact::ProviderCallSent {
                 call_id: call_id.clone(),
                 sent_at,
             },
-        )?;
-        let response = match request.send().await {
+        ).await?;
+        let response = match self.http.send(request).await {
             Ok(response) => response,
             Err(error) => {
                 let dispatch_failed = is_dispatch_failure(&error);
                 let backend_error = BackendError::Transport(error);
-                self.lifecycle.commit(
+                self.lifecycle.commit_waiting_for_database(
                     &task.id,
                     GenerationLifecycleFact::ProviderCallFailed {
                         call_id: call_id.clone(),
@@ -2411,14 +2714,14 @@ impl ProviderRuntime {
                         error: backend_error.runtime_record(),
                         dispatch_failed,
                     },
-                )?;
+                ).await?;
                 return Err(backend_error);
             }
         };
         let status = response.status().as_u16();
         let headers = response_headers(response.headers());
         let content_type = content_type_header(&headers);
-        let expects_audio = response_holds_audio(status, &content_type);
+        let expects_audio = response_holds_audio(status, &content_type) || (json_audio && (200..300).contains(&status));
         let bytes = match collect_capped(
             response,
             if expects_audio {
@@ -2433,7 +2736,7 @@ impl ProviderRuntime {
             Ok(bytes) => bytes,
             Err(error) => {
                 // 响应体读不下来：上游已经回包并可能计费，不算「未发出」。
-                self.lifecycle.commit(
+                self.lifecycle.commit_waiting_for_database(
                     &task.id,
                     GenerationLifecycleFact::ProviderCallFailed {
                         call_id: call_id.clone(),
@@ -2441,30 +2744,26 @@ impl ProviderRuntime {
                         error: error.runtime_record(),
                         dispatch_failed: false,
                     },
-                )?;
+                ).await?;
                 return Err(error);
             }
         };
-        let placeholder = format!("<binary audio: {} bytes>", bytes.len());
-        self.lifecycle.commit(
-            &task.id,
-            GenerationLifecycleFact::ProviderCallResponded {
-                call_id: call_id.clone(),
-                sent_at,
-                status,
-                headers: headers.clone(),
-                raw_response: placeholder.clone(),
-            },
-        )?;
-        Ok((
-            CapturedHttpResponse {
-                call_id,
-                status,
-                headers,
-                body: placeholder,
-            },
-            bytes,
-        ))
+        let placeholder = if (200..300).contains(&status) {
+            format!("<audio response: {} bytes>", bytes.len())
+        } else {
+            String::from_utf8_lossy(&bytes).chars().take(4096).collect()
+        };
+        let response = CapturedHttpResponse { call_id, status, headers, body: placeholder };
+        let audio = match decode(&response, bytes) {
+            Ok(audio) => audio,
+            Err(error) => {
+                self.lifecycle.record_provider_response(task, phase, sent_at, &response, None).await?;
+                return Err(error);
+            }
+        };
+        let audio = self.lifecycle.record_provider_response(task, phase, sent_at, &response, Some(audio)).await?
+            .ok_or_else(|| BackendError::Conflict("audio response was not staged".into()))?;
+        Ok((GenerationSubmission::Audio(audio), response))
     }
 
     /// 通过 `GET {base_url}/v1/videos/{remote_task_id}/content` 获取海外平台视频
@@ -2488,7 +2787,7 @@ impl ProviderRuntime {
         let url = endpoint(&context.base_url, &path)?;
         let sanitized_url = sanitize_url(&url);
         let call_id = Uuid::new_v4().to_string();
-        self.lifecycle.commit(
+        self.lifecycle.commit_waiting_for_database(
             &task.id,
             GenerationLifecycleFact::ProviderCallPrepared {
                 call_id: call_id.clone(),
@@ -2505,30 +2804,28 @@ impl ProviderRuntime {
                     "body": Value::Null,
                 }),
             },
-        )?;
+        ).await?;
         let sent_at = now_ms();
-        self.lifecycle.commit(
+        self.lifecycle.commit_waiting_for_database(
             &task.id,
             GenerationLifecycleFact::ProviderCallSent {
                 call_id: call_id.clone(),
                 sent_at,
             },
-        )?;
-        let response = match self
-            .client
+        ).await?;
+        let request = self
+            .client()
             .get(url)
             .bearer_auth(&context.api_key)
-            .timeout(std::time::Duration::from_secs(30 * 60))
-            .send()
-            .await
-        {
+            .timeout(std::time::Duration::from_secs(30 * 60));
+        let response = match self.http.send(request).await {
             Ok(response) => response,
             Err(error) => {
                 // 连接层失败：请求根本没送达上游，标记 dispatch_failed，
                 // 「已发出」的守卫据此放行（草稿可以重新提升为正片）。
                 let dispatch_failed = is_dispatch_failure(&error);
                 let backend_error = BackendError::Transport(error);
-                self.lifecycle.commit(
+                self.lifecycle.commit_waiting_for_database(
                     &task.id,
                     GenerationLifecycleFact::ProviderCallFailed {
                         call_id: call_id.clone(),
@@ -2536,7 +2833,7 @@ impl ProviderRuntime {
                         error: backend_error.runtime_record(),
                         dispatch_failed,
                     },
-                )?;
+                ).await?;
                 return Err(backend_error);
             }
         };
@@ -2544,16 +2841,8 @@ impl ProviderRuntime {
         let headers = response_headers(response.headers());
         if !(200..300).contains(&status) {
             let raw_response = String::from_utf8_lossy(&response.bytes().await?).into_owned();
-            self.lifecycle.commit(
-                &task.id,
-                GenerationLifecycleFact::ProviderCallResponded {
-                    call_id: call_id.clone(),
-                    sent_at,
-                    status,
-                    headers: headers.clone(),
-                    raw_response: raw_response.clone(),
-                },
-            )?;
+            let response = CapturedHttpResponse { call_id, status, headers: headers.clone(), body: raw_response.clone() };
+            self.lifecycle.record_provider_response(task, "video-content", sent_at, &response, None).await?;
             return Err(BackendError::protocol(
                 format!("video content download returned HTTP {status}"),
                 json!({ "httpStatus": status, "headers": headers, "rawResponse": raw_response }),
@@ -2577,16 +2866,8 @@ impl ProviderRuntime {
             call_id,
             bytes.len()
         );
-        self.lifecycle.commit(
-            &task.id,
-            GenerationLifecycleFact::ProviderCallResponded {
-                call_id: call_id.clone(),
-                sent_at,
-                status,
-                headers,
-                raw_response: format!("<binary video content: {} bytes>", bytes.len()),
-            },
-        )?;
+        let response = CapturedHttpResponse { call_id, status, headers, body: format!("<binary video content: {} bytes>", bytes.len()) };
+        self.lifecycle.record_provider_response(task, "video-content", sent_at, &response, None).await?;
         Ok(bytes)
     }
 
@@ -2625,7 +2906,7 @@ impl ProviderRuntime {
             "body": redact_request_value(body),
         });
         let call_id = Uuid::new_v4().to_string();
-        self.lifecycle.commit(
+        self.lifecycle.commit_waiting_for_database(
             &task.id,
             GenerationLifecycleFact::ProviderCallPrepared {
                 call_id: call_id.clone(),
@@ -2633,13 +2914,13 @@ impl ProviderRuntime {
                 phase: phase.to_string(),
                 request: archive,
             },
-        )?;
+        ).await?;
 
         let sanitized_url = sanitize_url(&url);
-        let mut request = self
-            .client
-            .request(method.clone(), url)
-            .bearer_auth(&context.api_key);
+        let mut request = self.client().request(method.clone(), url);
+        request = if context.adapter_id == super::provider_adapter::TOPAZ_ADAPTER_ID {
+            request.header("X-API-Key", &context.api_key)
+        } else { request.bearer_auth(&context.api_key) };
         for (name, value) in extra_headers {
             request = request.header(*name, *value);
         }
@@ -2656,10 +2937,11 @@ impl ProviderRuntime {
         let started_at = std::time::Instant::now();
         let response = self
             .send_captured(
-                &task.id,
+                task,
                 &call_id,
                 &format!("{} / phase={} / taskId={}", method.as_str(), phase, task.id),
                 request,
+                phase,
             )
             .await?;
         info!(
@@ -2684,16 +2966,10 @@ impl ProviderRuntime {
     /// 该判定条件不再成立。增量会按方言重新组装成与非流式等价的完整响应对象返回。
     ///
     /// `delta_sink` 非空时，正文增量边收边按时间节流转发出去，供上层实时展示。
-    /// 两条退避路径都不转发增量：重试会让正文从头再来一遍，转发出去只会覆盖或
-    /// 重复已展示的内容。
-    ///
-    /// 两条退避路径，各自只重发一次：
-    /// 1. `fallback`：上游拒绝某个可选字段（OpenAI 档案的用量选项）时去掉它重发。
-    /// 2. `fallback_path`：上游不真正支持流式（路径不存在、参数被拒、或把整轮生成
-    ///    缓冲后一次性回完整 JSON）时改走非流式端点重发。Gemini 尤其需要：moyu 文档
-    ///    只公开 `:generateContent`，没有 `:streamGenerateContent` 与 `alt=sse`。
+    /// 退避时一次切换路径、请求体和解析器。Gemini 的非流式路径使用同一份 contents，
+    /// 需要换成 `:generateContent` 并去掉 `alt=sse`。
     #[allow(clippy::too_many_arguments)]
-    pub async fn captured_text_json(
+    pub(super) async fn captured_text_json(
         &self,
         task: &TaskExecutionRecord,
         attempt_id: &str,
@@ -2706,7 +2982,7 @@ impl ProviderRuntime {
         fallback: Option<TextModelFallbackRequest>,
         fallback_path: Option<&str>,
         delta_sink: Option<&mut TextDeltaSink<'_>>,
-    ) -> BackendResult<(CapturedHttpResponse, Value)> {
+    ) -> BackendResult<RecordedTextResponse> {
         let context = self.resolve_frozen(task)?;
         let mut url = endpoint(&context.base_url, path)?;
         // Gemini 的流式端点靠查询参数选择 SSE 返回；`endpoint()` 会清空 query，
@@ -2715,22 +2991,7 @@ impl ProviderRuntime {
             url.query_pairs_mut()
                 .extend_pairs(query.iter().map(|(name, value)| (*name, value.as_str())));
         }
-        // 非流式退避端点：不带任何查询参数（Gemini 的 alt=sse 只对流式端点有意义）。
         let sanitized_url = sanitize_url(&url);
-        let retry_plan = match (stream, fallback_path) {
-            (Some(_), Some(fallback_path)) => {
-                let retry_url = endpoint(&context.base_url, fallback_path)?;
-                let retry_archive = build_archive(
-                    &context,
-                    &sanitize_url(&retry_url),
-                    extra_headers,
-                    body,
-                    fallback.as_ref().map(|fallback| &fallback.body),
-                );
-                Some((retry_url, retry_archive))
-            }
-            _ => None,
-        };
         let archive = build_archive(&context, &sanitized_url, extra_headers, archive_body, None);
         let request = TextCallRequest {
             phase: "text_generation",
@@ -2738,7 +2999,7 @@ impl ProviderRuntime {
             fallback_reason: None,
         };
 
-        let (response, payload) = match self
+        let initial = self
             .send_text_call(
                 task,
                 attempt_id,
@@ -2750,93 +3011,40 @@ impl ProviderRuntime {
                 &request,
                 delta_sink,
             )
-            .await
-        {
-            Ok(value) => value,
-            Err(error) => return Err(error),
+            .await?;
+        let (Some(dialect), Some(retry_path)) = (stream, fallback_path) else {
+            return Ok(initial);
         };
-        // 退避 1：上游拒绝某个可选字段。4xx 通常表示请求体不被接受，而唯一的可选
-        // 字段就是 OpenAI 档案的用量选项；可见的 4xx 大概率仍会失败，故只重试一次。
-        if let Some(fallback) = &fallback
-            && (400..500).contains(&response.status)
-        {
-            let fallback_reason = fallback.reason;
-            info!(
-                "[provider] 文本模型请求被拒，按退避请求体重试一次: taskId={}, HTTP {}, 原因={fallback_reason}",
-                task.id, response.status
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            let retry_archive = build_archive(
-                &context,
-                &sanitized_url,
-                extra_headers,
-                &fallback.body,
-                None,
-            );
-            let retry_request = TextCallRequest {
-                phase: "text_generation",
-                dialect: stream,
-                fallback_reason: Some(fallback_reason),
-            };
-            return self
-                .send_text_call(
-                    task,
-                    attempt_id,
-                    &context,
-                    &url,
-                    &retry_archive,
-                    &fallback.body,
-                    extra_headers,
-                    &retry_request,
-                    // 重试不转发增量：正文会从头再来一遍，转发只会重复已展示的内容。
-                    None,
-                )
-                .await;
+        let retry_url = endpoint(&context.base_url, retry_path)?;
+        let retry_body = fallback.as_ref().map_or(body, |fallback| &fallback.body);
+        let status = initial.response.status;
+        let missing_gemini_route = dialect == TextModelStream::GeminiContent && url != retry_url
+            && matches!(status, 404 | 405 | 501)
+            && initial.payload.pointer("/error/code").and_then(Value::as_str) != Some("model_not_found");
+        let streaming_rejected = (url != retry_url || retry_body != body) &&
+            provider_rejects_streaming(status, &initial.payload);
+        if !missing_gemini_route && !streaming_rejected {
+            return Ok(initial);
         }
-        // 退避 2：上游没有真正接受流式请求 → 改走非流式端点，并按非流式解析。
-        if let Some((retry_url, retry_archive)) = retry_plan {
-            let retry_body = fallback
-                .as_ref()
-                .map(|fallback| &fallback.body)
-                .unwrap_or(body);
-            let endpoint_changes = sanitize_url(&retry_url) != sanitized_url;
-            if !should_retry_without_streaming(
-                response.status,
-                &payload,
-                endpoint_changes,
-                retry_body,
-                body,
-            ) {
-                return Ok((response, payload));
-            }
-            info!(
-                "[provider] 上游未接受流式请求，改走非流式端点重试一次: taskId={}, HTTP {}, 目标={}",
-                task.id,
-                response.status,
-                sanitize_url(&retry_url)
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            let retry_request = TextCallRequest {
-                phase: "text_generation",
-                dialect: None,
-                fallback_reason: Some("provider does not honour streaming for this endpoint"),
-            };
-            return self
-                .send_text_call(
-                    task,
-                    attempt_id,
-                    &context,
-                    &retry_url,
-                    &retry_archive,
-                    retry_body,
-                    extra_headers,
-                    &retry_request,
-                    // 非流式退避没有增量可转发。
-                    None,
-                )
-                .await;
-        }
-        Ok((response, payload))
+        let retry_archive_body = fallback.as_ref().map(|fallback| {
+            super::prompt_optimize::redacted_request_value(&fallback.body)
+        });
+        let retry_archive = build_archive(
+            &context,
+            &sanitize_url(&retry_url),
+            extra_headers,
+            archive_body,
+            retry_archive_body.as_ref(),
+        );
+        let retry_request = TextCallRequest {
+            phase: "text_generation",
+            dialect: None,
+            fallback_reason: Some(fallback.as_ref().map_or("streaming endpoint rejected", |fallback| fallback.reason)),
+        };
+        self.send_text_call(
+            task, attempt_id, &context, &retry_url, &retry_archive, retry_body, extra_headers,
+            &retry_request, None,
+        ).await
     }
 
     /// 单次文本模型调用：冻结 provider_calls 记录、发送请求、读取响应。
@@ -2855,9 +3063,10 @@ impl ProviderRuntime {
         extra_headers: &[(&str, &str)],
         call: &TextCallRequest<'_>,
         delta_sink: Option<&mut TextDeltaSink<'_>>,
-    ) -> BackendResult<(CapturedHttpResponse, Value)> {
+    ) -> BackendResult<RecordedTextResponse> {
+        self.require_creation()?;
         let call_id = Uuid::new_v4().to_string();
-        self.lifecycle.commit(
+        self.lifecycle.commit_waiting_for_database(
             &task.id,
             GenerationLifecycleFact::ProviderCallPrepared {
                 call_id: call_id.clone(),
@@ -2865,17 +3074,12 @@ impl ProviderRuntime {
                 phase: call.phase.to_string(),
                 request: archive.clone(),
             },
-        )?;
+        ).await?;
 
         let sanitized_url = sanitize_url(url);
-        // 流式必须走无总时限的 stream_client；非流式看不到块间粒度，用显式总时限
+        // 流式由 read_streamed_text_response 使用无总时限的 stream_http；非流式看不到块间粒度，用显式总时限
         // 兜底挂死的网关。
-        let client = if call.dialect.is_some() {
-            &self.stream_client
-        } else {
-            &self.client
-        };
-        let mut request = client
+        let mut request = self.client()
             .post(url.clone())
             .bearer_auth(&context.api_key)
             .json(body);
@@ -2895,16 +3099,16 @@ impl ProviderRuntime {
             Some(dialect) => {
                 // Non-stream calls record this inside send_captured; record it only once.
                 let sent_at = now_ms();
-                self.lifecycle.commit(
+                self.lifecycle.commit_waiting_for_database(
                     &task.id,
                     GenerationLifecycleFact::ProviderCallSent {
                         call_id: call_id.clone(),
                         sent_at,
                     },
-                )?;
+                ).await?;
                 match self
                     .read_streamed_text_response(
-                        &task.id, &call_id, sent_at, &label, request, dialect, delta_sink,
+                        task, &call_id, sent_at, &label, request, dialect, delta_sink,
                     )
                     .await
                 {
@@ -2914,7 +3118,7 @@ impl ProviderRuntime {
             }
             None => {
                 let response = match self
-                    .send_captured(&task.id, &call_id, &label, request)
+                    .send_captured(task, &call_id, &label, request, call.phase)
                     .await
                 {
                     Ok(response) => response,
@@ -2936,15 +3140,17 @@ impl ProviderRuntime {
                 .map(|reason| format!(", 退避原因: {reason}"))
                 .unwrap_or_default()
         );
-        Ok((
-            CapturedHttpResponse {
+        Ok(RecordedTextResponse {
+            response: CapturedHttpResponse {
                 call_id,
                 status,
                 headers,
                 body: body_text,
             },
             payload,
-        ))
+            path: url.path().to_string(),
+            stream: call.dialect,
+        })
     }
 
     /// 读取文本接口的 SSE 流，按方言把增量重新组装成与非流式等价的完整响应对象。
@@ -2960,7 +3166,7 @@ impl ProviderRuntime {
     #[allow(clippy::too_many_arguments)]
     async fn read_streamed_text_response(
         &self,
-        task_id: &str,
+        task: &TaskExecutionRecord,
         call_id: &str,
         sent_at: i64,
         label: &str,
@@ -2968,7 +3174,8 @@ impl ProviderRuntime {
         dialect: TextModelStream,
         mut delta_sink: Option<&mut TextDeltaSink<'_>>,
     ) -> BackendResult<(u16, Value, String, Value)> {
-        let response = match tokio::time::timeout(FIRST_BYTE_TIMEOUT, request.send()).await {
+        let task_id = task.id.as_str();
+        let response = match tokio::time::timeout(FIRST_BYTE_TIMEOUT, self.stream_http.send(request)).await {
             Ok(Ok(response)) => response,
             Ok(Err(error)) => {
                 // 连接层失败：请求根本没送达上游，标记 dispatch_failed。
@@ -2978,7 +3185,7 @@ impl ProviderRuntime {
                     "[provider] 请求发送失败（网络层）: label={label}, 错误: {}",
                     backend_error.payload().message
                 );
-                self.lifecycle.commit(
+                self.lifecycle.commit_waiting_for_database(
                     task_id,
                     GenerationLifecycleFact::ProviderCallFailed {
                         call_id: call_id.to_string(),
@@ -2986,7 +3193,7 @@ impl ProviderRuntime {
                         error: backend_error.runtime_record(),
                         dispatch_failed,
                     },
-                )?;
+                ).await?;
                 return Err(backend_error);
             }
             Err(_) => {
@@ -2998,7 +3205,7 @@ impl ProviderRuntime {
                     json!({ "callId": call_id, "timeoutSeconds": FIRST_BYTE_TIMEOUT.as_secs() }),
                 );
                 error!("[provider] 等待响应头超时: label={label}");
-                self.lifecycle.commit(
+                self.lifecycle.commit_waiting_for_database(
                     task_id,
                     GenerationLifecycleFact::ProviderCallFailed {
                         call_id: call_id.to_string(),
@@ -3008,7 +3215,7 @@ impl ProviderRuntime {
                         // 不能当成未发出（否则可能重复提交、双倍扣费）。
                         dispatch_failed: false,
                     },
-                )?;
+                ).await?;
                 return Err(backend_error);
             }
         };
@@ -3028,7 +3235,7 @@ impl ProviderRuntime {
                 ),
                 json!({ "callId": call_id, "httpStatus": status, "redirect": true }),
             );
-            self.lifecycle.commit(
+            self.lifecycle.commit_waiting_for_database(
                 task_id,
                 GenerationLifecycleFact::ProviderCallFailed {
                     call_id: call_id.to_string(),
@@ -3037,7 +3244,7 @@ impl ProviderRuntime {
                     // 3xx：上游已经回包了，请求确实送达过，不算未发出。
                     dispatch_failed: false,
                 },
-            )?;
+            ).await?;
             return Err(backend_error);
         }
         let mut stream = response.bytes_stream();
@@ -3063,7 +3270,7 @@ impl ProviderRuntime {
                     "[provider] 读取流式响应失败（网络层）: label={label}, HTTP {status}, 错误: {}",
                     backend_error.payload().message
                 );
-                self.lifecycle.commit(
+                self.lifecycle.commit_waiting_for_database(
                     task_id,
                     GenerationLifecycleFact::ProviderCallFailed {
                         call_id: call_id.to_string(),
@@ -3072,26 +3279,18 @@ impl ProviderRuntime {
                         // 响应体读取失败：上游已经回包并可能计费，不算未发出。
                         dispatch_failed: false,
                     },
-                )?;
+                ).await?;
                 return Err(backend_error);
             }
         };
         if let Err(error) =
             reject_html_api_response(status, &headers, &stats.transcript, &response_url)
         {
-            self.lifecycle.commit(
-                task_id,
-                GenerationLifecycleFact::ProviderCallResponded {
-                    call_id: call_id.to_string(),
-                    sent_at,
-                    status,
-                    headers,
-                    raw_response: stats.transcript,
-                },
-            )?;
+            let response = CapturedHttpResponse { call_id: call_id.to_owned(), status, headers, body: stats.transcript };
+            self.lifecycle.record_provider_response(task, "text_generation", sent_at, &response, None).await?;
             return Err(error);
         }
-        let payload = match finalize_streamed_text_payload(
+        let mut payload = match finalize_streamed_text_payload(
             parser,
             dialect.as_mut(),
             &mut delta_sink,
@@ -3118,7 +3317,7 @@ impl ProviderRuntime {
                     "[provider] 流式响应中断: label={label}, 已接收 {} 块",
                     stats.chunks
                 );
-                self.lifecycle.commit(
+                self.lifecycle.commit_waiting_for_database(
                     task_id,
                     GenerationLifecycleFact::ProviderCallFailed {
                         call_id: call_id.to_string(),
@@ -3127,10 +3326,15 @@ impl ProviderRuntime {
                         // 流中途断：请求早已送达上游，不算未发出。
                         dispatch_failed: false,
                     },
-                )?;
+                ).await?;
                 return Err(backend_error);
             }
         };
+        if !(200..300).contains(&status)
+            && let Some(json) = parse_complete_json_payload(&stats.transcript)
+        {
+            payload = json;
+        }
         if stats.stalled {
             warn!(
                 "[provider] 流式空闲超时，改用已接收内容: label={label}, 已接收 {} 块 / {} 字节",
@@ -3148,17 +3352,9 @@ impl ProviderRuntime {
         } else {
             stats.transcript
         };
-        self.lifecycle.commit(
-            task_id,
-            GenerationLifecycleFact::ProviderCallResponded {
-                call_id: call_id.to_string(),
-                sent_at,
-                status,
-                headers: headers.clone(),
-                raw_response: body_text.clone(),
-            },
-        )?;
-        Ok((status, headers, body_text, payload))
+        let response = CapturedHttpResponse { call_id: call_id.to_owned(), status, headers, body: body_text };
+        self.lifecycle.record_provider_response(task, "text_generation", sent_at, &response, None).await?;
+        Ok((status, response.headers, response.body, payload))
     }
 
     async fn captured_image_edit(
@@ -3228,7 +3424,7 @@ impl ProviderRuntime {
             })).collect::<Vec<_>>()
         });
         let call_id = Uuid::new_v4().to_string();
-        self.lifecycle.commit(
+        self.lifecycle.commit_waiting_for_database(
             &task.id,
             GenerationLifecycleFact::ProviderCallPrepared {
                 call_id: call_id.clone(),
@@ -3236,7 +3432,7 @@ impl ProviderRuntime {
                 phase: "submit".to_string(),
                 request: archive,
             },
-        )?;
+        ).await?;
 
         let mut form = multipart::Form::new()
             .text(model_field.clone(), remote_model_id.to_string())
@@ -3269,7 +3465,7 @@ impl ProviderRuntime {
             form = form.part(image_field.clone(), part);
         }
         let request = self
-            .client
+            .client()
             .post(url)
             .bearer_auth(&context.api_key)
             .multipart(form);
@@ -3283,10 +3479,11 @@ impl ProviderRuntime {
         let started_at = std::time::Instant::now();
         let response = self
             .send_captured(
-                &task.id,
+                task,
                 &call_id,
                 &format!("POST / phase=submit / taskId={}", task.id),
                 request,
+                "submit",
             )
             .await?;
         info!(
@@ -3312,20 +3509,22 @@ impl ProviderRuntime {
     /// 必须继续算作已发出，否则会放过重复提交。
     async fn send_captured(
         &self,
-        task_id: &str,
+        task: &TaskExecutionRecord,
         call_id: &str,
         label: &str,
         request: reqwest::RequestBuilder,
+        phase: &str,
     ) -> BackendResult<CapturedHttpResponse> {
+        let task_id = task.id.as_str();
         let sent_at = now_ms();
-        self.lifecycle.commit(
+        self.lifecycle.commit_waiting_for_database(
             task_id,
             GenerationLifecycleFact::ProviderCallSent {
                 call_id: call_id.to_string(),
                 sent_at,
             },
-        )?;
-        let response = match request.send().await {
+        ).await?;
+        let response = match self.http.send(request).await {
             Ok(response) => response,
             Err(error) => {
                 // 连接层失败：请求根本没送达上游（DNS 失败 / 连接被拒 / TLS 握手失败），
@@ -3337,7 +3536,7 @@ impl ProviderRuntime {
                     "[provider] 请求发送失败（网络层）: label={label}, 错误: {}",
                     backend_error.payload().message
                 );
-                self.lifecycle.commit(
+                self.lifecycle.commit_waiting_for_database(
                     task_id,
                     GenerationLifecycleFact::ProviderCallFailed {
                         call_id: call_id.to_string(),
@@ -3345,7 +3544,7 @@ impl ProviderRuntime {
                         error: backend_error.runtime_record(),
                         dispatch_failed,
                     },
-                )?;
+                ).await?;
                 return Err(backend_error);
             }
         };
@@ -3360,7 +3559,7 @@ impl ProviderRuntime {
                     "[provider] 读取响应体失败（网络层）: label={label}, HTTP {status}, 错误: {}",
                     backend_error.payload().message
                 );
-                self.lifecycle.commit(
+                self.lifecycle.commit_waiting_for_database(
                     task_id,
                     GenerationLifecycleFact::ProviderCallFailed {
                         call_id: call_id.to_string(),
@@ -3369,28 +3568,19 @@ impl ProviderRuntime {
                         // 响应体读取失败：上游已经回包并可能计费，不算未发出。
                         dispatch_failed: false,
                     },
-                )?;
+                ).await?;
                 return Err(backend_error);
             }
         };
-        let body = String::from_utf8_lossy(&bytes).into_owned();
-        self.lifecycle.commit(
-            task_id,
-            GenerationLifecycleFact::ProviderCallResponded {
-                call_id: call_id.to_string(),
-                sent_at,
-                status,
-                headers: headers.clone(),
-                raw_response: body.clone(),
-            },
-        )?;
-        reject_html_api_response(status, &headers, &body, &response_url)?;
-        Ok(CapturedHttpResponse {
+        let response = CapturedHttpResponse {
             call_id: call_id.to_string(),
             status,
             headers,
-            body,
-        })
+            body: String::from_utf8_lossy(&bytes).into_owned(),
+        };
+        self.lifecycle.record_provider_response(task, phase, sent_at, &response, None).await?;
+        reject_html_api_response(status, &response.headers, &response.body, &response_url)?;
+        Ok(response)
     }
 
     /// 可指定模型令牌分组：`token_group = Some(name)` 时使用该分组的密钥发起
@@ -3458,7 +3648,7 @@ impl ProviderRuntime {
                 .map_err(BackendError::Transport)?;
         form = form.part(file_field.to_string(), part);
         let request = self
-            .client
+            .client()
             .post(url)
             .bearer_auth(&context.api_key)
             .multipart(form);
@@ -3467,7 +3657,7 @@ impl ProviderRuntime {
             context.provider_connection_id, context.api_key_ref, sanitized_url
         );
         let started_at = std::time::Instant::now();
-        let response = request.send().await?;
+        let response = self.http.send(request).await?;
         let status = response.status().as_u16();
         let headers = response_headers(response.headers());
         let response_url = sanitize_url(response.url());
@@ -3500,10 +3690,10 @@ impl ProviderRuntime {
         let url = endpoint(&context.base_url, path)?;
         let sanitized_url = sanitize_url(&url);
         let method_str = method.as_str().to_string();
-        let mut request = self
-            .client
-            .request(method.clone(), url)
-            .bearer_auth(&context.api_key);
+        let request = self.client().request(method.clone(), url);
+        let mut request = if context.adapter_id == provider_adapter::ELEVENLABS_ADAPTER_ID {
+            request.header("xi-api-key", &context.api_key)
+        } else { request.bearer_auth(&context.api_key) };
         for (name, value) in extra_headers_for_adapter(&context.adapter_id, &method)
             .iter()
             .chain(extra_headers.iter())
@@ -3521,7 +3711,7 @@ impl ProviderRuntime {
             context.provider_connection_id, context.api_key_ref
         );
         let started_at = std::time::Instant::now();
-        let response = request.send().await?;
+        let response = self.http.send(request).await?;
         let status = response.status().as_u16();
         let headers = response_headers(response.headers());
         let response_url = sanitize_url(response.url());
@@ -3563,7 +3753,11 @@ impl ProviderRuntime {
                 }),
             ));
         }
-        if context.api_key.trim().is_empty() {
+        let uses_library_credential = context.api_key_ref == asset_library_credential_ref(&context.provider_connection_id)
+            || context.api_key_ref == ASSET_LIBRARY_CREDENTIAL_REF;
+        if context.api_key.trim().is_empty()
+            || (!uses_library_credential && !context.api_key.trim_start().starts_with('{'))
+        {
             // 未配置素材库凭据时，`resolve_asset_library` 会保留主 API Key（模型密钥），
             // 空值继续往下走只会得到「凭据必须为 JSON 形态」这种指向错误的报错。
             return Err(BackendError::validation(
@@ -3620,7 +3814,7 @@ impl ProviderRuntime {
         );
         let sanitized_url = sanitize_url(&url);
         let request = self
-            .client
+            .client()
             .post(url)
             .header("content-type", "application/json")
             .header("x-date", signature.x_date)
@@ -3632,7 +3826,7 @@ impl ProviderRuntime {
             context.provider_connection_id, context.api_key_ref
         );
         let started_at = std::time::Instant::now();
-        let response = request.send().await?;
+        let response = self.http.send(request).await?;
         let status = response.status().as_u16();
         let headers = response_headers(response.headers());
         let response_url = sanitize_url(response.url());
@@ -3713,6 +3907,13 @@ impl ProviderRuntime {
                 }),
             });
         }
+        if matches!(kind, Some(ProviderAdapterKind::Topaz | ProviderAdapterKind::MediaKit)) {
+            let credential = self.resolve_token_group(provider_connection_id, token_group);
+            return Ok(ConnectivityTestResult {
+                ok:false,http_status:None,elapsed_ms:elapsed_ms(),reason:Some("generation-only-api".into()),
+                detail:Some(match credential { Ok(_) => "凭据已配置；首次真实媒体处理时验证，不会为连接测试提交付费任务。".into(), Err(e) => e.to_string() }),
+            });
+        }
         if kind == Some(ProviderAdapterKind::AtlasCloud) {
             // Atlas Cloud 只开放出图与轮询（外加一次性素材上传），没有目录或探测
             // 端点；不能为了测连接发一次计费请求，凭据留待首次真实生成验证。
@@ -3771,14 +3972,15 @@ impl ProviderRuntime {
         provider_connection_id: &str,
         token_group: Option<&str>,
     ) -> BackendResult<Vec<RemoteModelOption>> {
-        let adapter_id = self
-            .storage
-            .get_provider_connection(provider_connection_id)
-            .map(|provider| provider.adapter_id)
-            .unwrap_or_default();
+        let provider = self.storage.get_provider_connection(provider_connection_id)?;
+        let adapter_id = provider.adapter_id;
+        let base_url = &provider.base_url;
         let dialect = RequestDialect::for_adapter(&adapter_id);
         let kind = ProviderAdapterKind::parse(&adapter_id);
-        let mut models = if kind == Some(ProviderAdapterKind::DoubaoVoice) {
+        let mut models = if kind == Some(ProviderAdapterKind::ElevenLabs) {
+            self.resolve_token_group(provider_connection_id, token_group)?;
+            canvas_audio::configured_models(provider_connection_id, &adapter_id, base_url, token_group)
+        } else if kind == Some(ProviderAdapterKind::DoubaoVoice) {
             // Resource ID is the official service identity, not an invented /models reply.
             self.resolve_token_group(provider_connection_id, token_group)?;
             vec![RemoteModelOption {
@@ -3789,9 +3991,8 @@ impl ProviderRuntime {
                 ),
                 display_name: "豆包语音 Seed-TTS 2.0".into(),
                 owned_by: Some("火山引擎豆包语音".into()),
-                has_configured_binding: false,
-                configured_operations: vec![],
-                suggested_operations: vec![GenerationOperation::SpeechGeneration],
+                enabled: false,
+                available_operations: vec![GenerationOperation::SpeechGeneration],
                 operation_schema: default_model_schema(
                     "seed-tts-2.0",
                     &[GenerationOperation::SpeechGeneration],
@@ -3824,9 +4025,8 @@ impl ProviderRuntime {
                         ),
                         display_name: format!("Grsai {display_name}"),
                         owned_by: Some("Grsai".into()),
-                        has_configured_binding: false,
-                        configured_operations: vec![],
-                        suggested_operations: operations.to_vec(),
+                        enabled: false,
+                        available_operations: operations.to_vec(),
                         operation_schema: schema_for_enabled_operations(
                             &Value::Null,
                             model,
@@ -3837,13 +4037,64 @@ impl ProviderRuntime {
                     }
                 })
                 .collect()
+        } else if kind == Some(ProviderAdapterKind::Topaz) {
+            use super::canvas_image::{TOPAZ_IMAGE_MODEL, topaz_image_upscaler_schema};
+            self.resolve_token_group(provider_connection_id, token_group)?;
+            vec![RemoteModelOption {
+                id:super::video_upscale::TOPAZ_MODEL.into(),
+                model_definition_id:provider_scoped_model_definition_id(provider_connection_id, super::video_upscale::TOPAZ_MODEL),
+                display_name:"Topazlabs 视频高清".into(),owned_by:Some("Topaz Labs".into()),
+                enabled: false,
+                available_operations: vec![GenerationOperation::VideoGeneration],
+                operation_schema:json!({"video_generation":super::video_upscale::schema(true)}),
+                token_group:token_group.map(ToOwned::to_owned),
+            }, RemoteModelOption {
+                id: TOPAZ_IMAGE_MODEL.into(),
+                model_definition_id: provider_scoped_model_definition_id(provider_connection_id, TOPAZ_IMAGE_MODEL),
+                display_name: "Topazlabs 图片高清".into(), owned_by: Some("Topaz Labs".into()),
+                enabled: false,
+                available_operations: vec![GenerationOperation::ImageToImage],
+                operation_schema: json!({"image_to_image": topaz_image_upscaler_schema()}),
+                token_group: token_group.map(ToOwned::to_owned),
+            }]
+        } else if kind == Some(ProviderAdapterKind::MediaKit) {
+            self.resolve_token_group(provider_connection_id, token_group)?;
+            vec![RemoteModelOption {
+                id:super::video_upscale::MODEL.into(),
+                model_definition_id:provider_scoped_model_definition_id(provider_connection_id, super::video_upscale::MODEL),
+                display_name:"HuoShan-画质增强".into(),owned_by:Some("火山引擎".into()),
+                enabled: false,
+                available_operations: vec![GenerationOperation::VideoGeneration],
+                operation_schema:json!({"video_generation":super::video_upscale::schema(false)}),
+                token_group:token_group.map(ToOwned::to_owned),
+            }, RemoteModelOption {
+                id:super::subtitle_erase::MODEL.into(),
+                model_definition_id:provider_scoped_model_definition_id(provider_connection_id, super::subtitle_erase::MODEL),
+                display_name:"去字幕（AI MediaKit）".into(),owned_by:Some("火山引擎".into()),
+                enabled: false,
+                available_operations: vec![GenerationOperation::VideoGeneration],
+                operation_schema:json!({"video_generation":super::subtitle_erase::schema()}),
+                token_group:token_group.map(ToOwned::to_owned),
+            }, RemoteModelOption {
+                id:super::video_matting::MODEL.into(),
+                model_definition_id:provider_scoped_model_definition_id(provider_connection_id, super::video_matting::MODEL),
+                display_name:"智能抠像（AI MediaKit）".into(),owned_by:Some("火山引擎".into()),
+                enabled: false,
+                available_operations: vec![GenerationOperation::VideoGeneration],
+                operation_schema:json!({"video_generation":super::video_matting::schema()}),
+                token_group:token_group.map(ToOwned::to_owned),
+            }]
         } else if kind == Some(ProviderAdapterKind::AtlasCloud) {
             // Atlas Cloud 没有公开的模型目录接口（平台只开放生成与查询），这里按
             // 平台目录里已登记的成员返回固定清单；契约由 Atlas 方言改写生成
             // （端点、轮询、参数、成员能力各不相同）。
             self.resolve_token_group(provider_connection_id, token_group)?;
-            const ATLASCLOUD_MODELS: [(&str, &str, &str, &[GenerationOperation]); 8] = [
+            const ATLASCLOUD_MODELS: [(&str, &str, &str, &[GenerationOperation]); 12] = [
                 (super::model_schema::ATLASCLOUD_UPSCALER_MODEL, "图片高清（2× / 4×）", "Atlas Cloud", &[GenerationOperation::ImageToImage]),
+                ("openai/gpt-image-2.6-flare/text-to-image", "GPT Image 2.6 Flare（文生图）", "OpenAI", &[GenerationOperation::TextToImage]),
+                ("openai/gpt-image-2.6-flare/edit", "GPT Image 2.6 Flare（元素编辑）", "OpenAI", &[GenerationOperation::ImageToImage]),
+                ("openai/gpt-image-2.6-sunburst/text-to-image", "GPT Image 2.6 Sunburst（文生图）", "OpenAI", &[GenerationOperation::TextToImage]),
+                ("openai/gpt-image-2.6-sunburst/edit", "GPT Image 2.6 Sunburst（元素编辑）", "OpenAI", &[GenerationOperation::ImageToImage]),
                 (
                     "xai/grok-imagine-image-2.0/text-to-image",
                     "Grok Imagine Image 2.0（文生图）",
@@ -3898,9 +4149,8 @@ impl ProviderRuntime {
                         ),
                         display_name: display_name.into(),
                         owned_by: Some(owner.into()),
-                        has_configured_binding: false,
-                        configured_operations: vec![],
-                        suggested_operations: operations.to_vec(),
+                        enabled: false,
+                        available_operations: operations.to_vec(),
                         operation_schema: schema_for_enabled_operations(
                             &Value::Null,
                             model,
@@ -3927,6 +4177,18 @@ impl ProviderRuntime {
                 .await?;
             parse_model_catalog(&response, dialect)?
         };
+        if matches!(kind, Some(ProviderAdapterKind::AtlasCloud | ProviderAdapterKind::Moyu)) {
+            let seed_audio_available = models.iter().any(|model| model.id == canvas_audio::SEED_AUDIO_MODEL);
+            for option in canvas_audio::configured_models(provider_connection_id, &adapter_id, base_url, token_group) {
+                // For a remote catalog, only add the sound-effect profile when
+                // the token's list contains the upstream model that it calls.
+                let accessible = kind == Some(ProviderAdapterKind::AtlasCloud)
+                    || (option.id == canvas_audio::MOYU_SEED_SFX_MODEL && seed_audio_available);
+                if accessible && !models.iter().any(|model| model.id == option.id) {
+                    models.push(option);
+                }
+            }
+        }
         let definitions = self.storage.list_model_definitions()?;
         let bindings = self.storage.list_bindings(Some(provider_connection_id))?;
 
@@ -3960,8 +4222,10 @@ impl ProviderRuntime {
                                 || definition.id == model.id)
                     })
                 });
-            model.model_definition_id = scoped_definition_id;
-            if let Some(definition) = definition {
+            model.model_definition_id = binding.map_or(scoped_definition_id, |binding| binding.model_definition_id.clone());
+            // Prefer the current catalog contract. A stored definition can identify an
+            // opaque model ID when the provider omits capability metadata.
+            if model.available_operations.is_empty() && let Some(definition) = definition {
                 model.operation_schema = definition.operations.clone();
                 if (is_seedance_draft_video_model(&model.id) || is_pixverse_video_model(&model.id))
                     && model.operation_schema.get("video_generation").is_none()
@@ -3972,18 +4236,12 @@ impl ProviderRuntime {
                 // 已保存或预置的定义可能带着另一套方言的端点（例如按模型名推导出的
                 // 方舟原生路径），展示与保存前统一改写成本连接的方言。
                 apply_request_dialect(&mut model.operation_schema, &model.id, dialect);
-                model.suggested_operations = operations_from_schema(&model.operation_schema);
+                model.available_operations = operations_from_schema(&model.operation_schema);
             }
-            model.has_configured_binding = binding.is_some();
-            model.configured_operations = binding
-                .filter(|binding| binding.enabled)
-                .map(|binding| binding.enabled_operations.clone())
-                .unwrap_or_default();
-            // 令牌分组：优先取已保存绑定上的分组（回显用户配置），
-            // 否则标记本次拉取所用的分组，方便前端预选同一个分组令牌。
+            model.enabled = binding.is_some_and(|binding| binding.enabled);
+            // A stored default key (None) is also a deliberate route.
             model.token_group = binding
-                .and_then(|binding| binding.token_group.clone())
-                .or_else(|| token_group.map(ToOwned::to_owned));
+                .map_or_else(|| token_group.map(ToOwned::to_owned), |binding| binding.token_group.clone());
         }
 
         Ok(models)
@@ -4040,8 +4298,13 @@ impl ProviderRuntime {
         attempt_id: &str,
         provider_connection_id: &str,
         asset_id: &str,
+        generation_credentials: bool,
     ) -> BackendResult<(CapturedHttpResponse, Value)> {
-        let context = self.resolve_asset_library(provider_connection_id)?;
+        let context = if generation_credentials {
+            self.resolve_frozen(task)?
+        } else {
+            self.resolve_asset_library(provider_connection_id)?
+        };
         let body = json!({ "id": asset_id });
         let response = self
             .captured_json(
@@ -4056,13 +4319,25 @@ impl ProviderRuntime {
                 },
             )
             .await?;
-        require_success(&response)?;
-        let value = serde_json::from_str(&response.body)?;
+        // 素材服务负责区分缺失（含 HTTP 404/410 与 200 exists=false）、
+        // 权限错误和未就绪；这里保留真实回执，不能先吞掉缺失分支。
+        let value = serde_json::from_str(&response.body).unwrap_or(Value::Null);
         Ok((response, value))
     }
 
+    pub(super) async fn generation_asset_get(
+        &self,
+        provider_connection_id: &str,
+        model_definition_id: &str,
+        asset_id: &str,
+    ) -> BackendResult<RawProviderResponse> {
+        let binding = self.storage.get_binding(provider_connection_id, model_definition_id)?;
+        let context = self.resolve_token_group(provider_connection_id, binding.token_group.as_deref())?;
+        self.send_raw_json_request(&context, Method::POST, "/v1/assets/get", &[], Some(&json!({ "id": asset_id })), &[]).await
+    }
+
     pub fn client(&self) -> &reqwest::Client {
-        &self.client
+        &self.http.system
     }
 }
 
@@ -4135,12 +4410,16 @@ fn mapped_parameters(
     resolved: &ResolvedGeneration,
     fallback_container: &str,
 ) -> BackendResult<Vec<MappedParameter>> {
-    let values = resolved.parameters.as_object().ok_or_else(|| {
+    let native_values;
+    let values = if resolved.operation_schema.get("requestProfileId").and_then(Value::as_str) == Some(super::model_schema::GPT_IMAGE_25_PROFILE) {
+        native_values = gpt_image25::parameters(resolved)?;
+        &native_values
+    } else { resolved.parameters.as_object().ok_or_else(|| {
         BackendError::validation(
             "normalized generation parameters must be a JSON object",
             json!({ "parameters": resolved.parameters }),
         )
-    })?;
+    })? };
     let definitions = resolved
         .operation_schema
         .get("parameters")
@@ -4154,11 +4433,21 @@ fn mapped_parameters(
         .unwrap_or(fallback_container);
     let mut mapped = Vec::new();
     for (key, value) in values {
+        if matches!(key.as_str(), "layer_max_images" | "layer_text_recognition")
+            && definitions.contains_key("layer_text_recognition")
+        {
+            continue;
+        }
         let empty_definition = Map::new();
         let definition = definitions
             .get(key)
             .and_then(Value::as_object)
             .unwrap_or(&empty_definition);
+        if key == "web_search" && definition.get("requiresNoMedia").and_then(Value::as_bool) == Some(true)
+            && (!resolved.images.is_empty() || !resolved.videos.is_empty() || !resolved.audios.is_empty())
+        {
+            continue;
+        }
         let field = definition
             .get("requestField")
             .and_then(Value::as_str)
@@ -4207,6 +4496,18 @@ fn mapped_parameters(
             field: field.to_string(),
             value,
         });
+    }
+    if values.get("layer_decomposition").and_then(Value::as_bool) == Some(true)
+        && definitions.contains_key("layer_text_recognition")
+    {
+        let mut options = values.get("layer_decomposition_options").and_then(Value::as_object).cloned().unwrap_or_default();
+        for (parameter, field) in [("layer_max_images", "max_images"), ("layer_text_recognition", "text_recognition")] {
+            if let Some(value) = values.get(parameter) { options.insert(field.into(), value.clone()); }
+        }
+        mapped.retain(|parameter| parameter.field != "layer_decomposition_options" && parameter.field != "background");
+        if !options.is_empty() { mapped.push(MappedParameter {
+            container: operation_container.into(), field: "layer_decomposition_options".into(), value: Value::Object(options),
+        }); }
     }
     Ok(mapped)
 }
@@ -4259,6 +4560,7 @@ fn build_text_to_image_body(
     task: &TaskExecutionRecord,
     resolved: &ResolvedGeneration,
 ) -> BackendResult<Value> {
+    super::model_schema::validate_seedream_pro_references(task.remote_model_id_snapshot.as_deref(), &resolved.parameters, resolved.images.len())?;
     if !resolved.images.is_empty() || !resolved.videos.is_empty() || !resolved.audios.is_empty() {
         return Err(BackendError::validation(
             "text-to-image cannot encode media references",
@@ -4289,14 +4591,17 @@ fn build_text_to_image_body(
     Ok(Value::Object(body))
 }
 
-/// Seedream 图生图 JSON 请求体（moyu 聚合平台）：`POST /v1/images/generations`，
-/// `model`/`prompt` 与参数放顶层，参考图通过顶层 `image` 字段传 URL
-/// （文档示例 `"image":"https://…"`：单张为字符串，多张为保持输入顺序的 URL 数组），
-/// 不走 multipart edits 接口。
+pub(crate) fn ark_seedream_accepts_inline_images(task: &TaskExecutionRecord) -> bool {
+    task.operation == GenerationOperation::ImageToImage && task.adapter_id_snapshot == ARK_ADAPTER_ID
+        && task.remote_model_id_snapshot.as_deref().is_some_and(super::model_schema::is_seedream_image_model)
+}
+
+/// Seedream 图生图使用顶层 `image`。聚合网关使用公网 URL，原生方舟允许本地图片用 data URI。
 fn build_seedream_image_to_image_body(
     task: &TaskExecutionRecord,
     resolved: &ResolvedGeneration,
 ) -> BackendResult<Value> {
+    super::model_schema::validate_seedream_pro_references(task.remote_model_id_snapshot.as_deref(), &resolved.parameters, resolved.images.len())?;
     if !resolved.videos.is_empty() || !resolved.audios.is_empty() {
         return Err(BackendError::validation(
             "seedream image-to-image only accepts image reference inputs",
@@ -4316,23 +4621,21 @@ fn build_seedream_image_to_image_body(
         .images
         .iter()
         .map(|image| {
-            image.remote_reference.as_ref().ok_or_else(|| {
-                BackendError::validation(
-                    "seedream image input has no remote-readable reference",
-                    image.archive(),
-                )
-            })
+            if let Some(reference) = image.remote_reference.as_deref().filter(|value| !value.is_empty()) {
+                return Ok(Value::String(reference.to_owned()));
+            }
+            if ark_seedream_accepts_inline_images(task) && let Some(bytes) = image.bytes.as_deref() {
+                return Ok(Value::String(format!("data:{};base64,{}", image.mime_type,
+                    base64::engine::general_purpose::STANDARD.encode(bytes))));
+            }
+            Err(BackendError::validation("seedream image input has no remote-readable reference", image.archive()))
         })
         .collect::<BackendResult<Vec<_>>>()?;
-    // 文档示例使用单字符串；多张参考图时保持输入顺序为 URL 数组。
-    let image_value = match references.as_slice() {
-        [single] => Value::String((*single).clone()),
-        _ => Value::Array(
-            references
-                .into_iter()
-                .map(|reference| Value::String(reference.clone()))
-                .collect(),
-        ),
+    // 单图使用字符串，多图按引用顺序组成数组。
+    let image_value = if references.len() == 1 {
+        references.into_iter().next().expect("one Seedream image reference")
+    } else {
+        Value::Array(references)
     };
 
     let mut body = Map::new();
@@ -4661,6 +4964,9 @@ fn build_atlascloud_image_body(
         })?;
     // Midjourney V8.2 家族的契约与 Grok 家族**不同**（单值 `image` 字段、提示词
     // 上限 1024、没有 `num_images`、参数表也换了），走自己那条组包路径。
+    if let Some(operation) = super::model_schema::atlascloud_seedream55_operation(model) {
+        return build_atlascloud_seedream55_body(task, resolved, model, operation);
+    }
     if is_atlascloud_midjourney_image_model(model) {
         return build_atlascloud_midjourney_image_body(task, resolved);
     }
@@ -4781,6 +5087,45 @@ fn build_atlascloud_image_body(
     // 过滤：本模型声明的参数一个不丢，别的模型的残留参数不带过去（那些参数
     // 本来就不属于这个模型，不是丢弃用户对当前模型的选择）。
     insert_atlascloud_declared_parameters(&mut body, resolved, false)?;
+    Ok(Value::Object(body))
+}
+
+fn build_atlascloud_seedream55_body(
+    task: &TaskExecutionRecord,
+    resolved: &ResolvedGeneration,
+    model: &str,
+    operation: GenerationOperation,
+) -> BackendResult<Value> {
+    let edit = operation == GenerationOperation::ImageToImage;
+    if task.operation != operation || (edit && !(1..=10).contains(&resolved.images.len()))
+        || (!edit && !resolved.images.is_empty()) {
+        return Err(BackendError::validation(
+            "Atlas Cloud Seedream 5.5 文生图不带参考图，图生图需要 1～10 张参考图。",
+            json!({"model": model, "references": resolved.images.len()}),
+        ));
+    }
+    validate_atlascloud_parameters(task, resolved, &[])?;
+    let mut body = Map::new();
+    body.insert("model".into(), json!(model));
+    body.insert("prompt".into(), json!(resolved.rendered_prompt));
+    insert_atlascloud_declared_parameters(&mut body, resolved, false)?;
+    if body.get("background").and_then(Value::as_str) == Some("transparent")
+        && body.get("output_format").and_then(Value::as_str) == Some("jpeg") {
+        return Err(BackendError::validation("透明背景需要 PNG 输出。", json!({"model": model})));
+    }
+    if edit {
+        let images = resolved.images.iter().map(|image| {
+            if let Some(url) = image.remote_reference.as_deref().filter(|url| url.starts_with("https://")) {
+                return Ok(json!(url));
+            }
+            let bytes = image.bytes.as_deref().ok_or_else(|| {
+                BackendError::validation("无法读取参考图。", image.archive())
+            })?;
+            Ok(json!(format!("data:{};base64,{}", image.mime_type,
+                base64::engine::general_purpose::STANDARD.encode(bytes))))
+        }).collect::<BackendResult<Vec<_>>>()?;
+        body.insert("reference_images".into(), Value::Array(images));
+    }
     Ok(Value::Object(body))
 }
 
@@ -5310,8 +5655,7 @@ fn build_atlascloud_vidu_video_body(
 /// 3. 提示词里的素材指代是 `@image_N` / `@video_N`（Vidu 用「图 N」这类自然
 ///    语言指代）。
 ///
-/// 参考图与参考视频：公网 URL 原样透传，本地文件编码为 data URI（文档声明
-/// base64 与 URL 均可）。
+/// 参考图支持 data URI。参考视频在提交前转换成供应商可探测时长的 HTTPS URL。
 ///
 /// 提交换 prediction id，再轮询 `GET /api/v1/model/prediction/{id}` 取结果。
 fn build_atlascloud_kling_video_body(
@@ -5367,7 +5711,7 @@ fn build_atlascloud_kling_video_body(
         ));
     }
     // 文档：参考视频最多 5 条。
-    if slots.videos.len() > ATLASCLOUD_KLING_VIDEO_MAX_VIDEOS {
+    if resolved.videos.len() > ATLASCLOUD_KLING_VIDEO_MAX_VIDEOS {
         return Err(BackendError::validation(
             format!(
                 "Kling 4.0 参考生视频最多接受 {ATLASCLOUD_KLING_VIDEO_MAX_VIDEOS} 条参考视频，请先解绑多余的素材。"
@@ -5375,7 +5719,7 @@ fn build_atlascloud_kling_video_body(
             json!({
                 "taskId": task.id,
                 "model": model,
-                "videos": slots.videos.len(),
+                "videos": resolved.videos.len(),
                 "limit": ATLASCLOUD_KLING_VIDEO_MAX_VIDEOS,
             }),
         ));
@@ -5412,11 +5756,6 @@ fn build_atlascloud_kling_video_body(
     if !slots.reference_images.is_empty() {
         body.insert(image_field, Value::Array(slots.reference_images));
     }
-    // 参考视频：顶层 `reference_videos` 数组（文档标注为可选）。
-    let video_field = request_field(&resolved.operation_schema, "videoField", "reference_videos")?;
-    if !slots.videos.is_empty() {
-        body.insert(video_field, Value::Array(slots.videos));
-    }
     // duration / aspect_ratio / resolution 由参数表声明在顶层（root）。
     //
     // 只发送**本契约声明的参数**：画布节点上可能残留着上一个模型的参数（例如
@@ -5439,8 +5778,6 @@ struct KlingMediaSlots {
     last_frame: Option<Value>,
     /// 参考图（顶层 `reference_images` 数组）。
     reference_images: Vec<Value>,
-    /// 参考视频（顶层 `reference_videos` 数组）。
-    videos: Vec<Value>,
     /// 素材身份 → 提示词里的指代记号（`@image_N` / `@video_N`）。
     tokens: HashMap<(MediaType, u32), String>,
     /// 图片素材总张数（首帧 + 尾帧 + 参考图），用于对照文档的上限。
@@ -5502,22 +5839,16 @@ fn kling_media_slots(resolved: &ResolvedGeneration) -> BackendResult<KlingMediaS
             "参考图片无法读取，请重新选择本地图片或有效的图片链接。",
         )?);
     }
-    let mut videos = Vec::with_capacity(resolved.videos.len());
     for (index, media) in resolved.videos.iter().enumerate() {
         tokens.insert(
             (MediaType::Video, media.type_position),
             format!("@video_{}", index + 1),
         );
-        videos.push(atlascloud_video_reference(
-            media,
-            "参考视频无法读取，请重新选择本地视频或有效的视频链接。",
-        )?);
     }
     Ok(KlingMediaSlots {
         first_frame: first_frame_value,
         last_frame: last_frame_value,
         reference_images,
-        videos,
         tokens,
         image_count: image_index,
     })
@@ -5854,12 +6185,21 @@ fn validate_atlascloud_parameters(
 /// 使用 `GET /v1/videos/{task_id}`。路径会经过与提交路径相同的合法性校验。
 fn video_observe_path(storage: &Storage, task: &TaskExecutionRecord) -> BackendResult<String> {
     let remote_task_id = task.remote_task_id.as_deref().unwrap_or_default();
+    if topaz::is_task(task) {
+        return checked_observe_path(format!("/video/{remote_task_id}/status"));
+    }
+    if mediakit::is_task(task) {
+        return checked_observe_path(format!("/api/v1/tasks/{remote_task_id}"));
+    }
     if GatewayProfile::from_task(task) == Some(GatewayProfile::FzyVideo) {
         return fzy::observe_path(remote_task_id);
     }
-    // 草稿及其正片的查询端点属于已提交任务的冻结网关合同。之后修改或
+    if GatewayProfile::from_task(task) == Some(GatewayProfile::Magi2) {
+        return checked_observe_path(format!("/v2/generations/{remote_task_id}"));
+    }
+    // 草稿及其正片、HappyWan 的查询端点属于已提交任务的冻结网关合同。之后修改或
     // 替换模型绑定不能让原任务转向另一个接口；签名结果续查使用同一路径。
-    if GatewayProfile::from_task(task) == Some(GatewayProfile::SeedanceDraft) {
+    if matches!(GatewayProfile::from_task(task), Some(GatewayProfile::SeedanceDraft | GatewayProfile::HappyWan)) {
         return checked_observe_path(format!("/v1/video/generations/{remote_task_id}"));
     }
     let operation_schema = storage
@@ -5933,6 +6273,12 @@ const IMAGE_TASK_OBSERVE_TEMPLATE: &str = "/v1/images/tasks/{task_id}";
 /// 的接口声明 `/v1/api/result?id={task_id}`。
 fn image_observe_path(storage: &Storage, task: &TaskExecutionRecord) -> BackendResult<String> {
     let remote_task_id = task.remote_task_id.as_deref().unwrap_or_default();
+    if moyu_kling_image::is_task(task) {
+        return checked_observe_path(render_observe_template(MOYU_KLING_IMAGE_OBSERVE_PATH, remote_task_id));
+    }
+    if topaz::is_image_task(task) {
+        return checked_observe_path(render_observe_template(super::canvas_image::TOPAZ_IMAGE_OBSERVE_TEMPLATE, remote_task_id));
+    }
     if is_fzy_image_task(task) {
         // 只使用提交时冻结的连接与原任务 ID；修改/删除当前模型配置不改变查询协议。
         return checked_observe_path(render_observe_template(
@@ -6281,15 +6627,18 @@ fn build_rd_video_body(
 }
 
 fn build_seedance_draft_promotion_body(
+    adapter_id: &str,
     model: &str,
     resolved: &ResolvedGeneration,
 ) -> BackendResult<Value> {
-    if !is_seedance_draft_video_model(model)
-        || GatewayProfile::from_operation_schema(&resolved.operation_schema)
-            != Some(GatewayProfile::SeedanceDraft)
-    {
+    let ark = adapter_id == ARK_ADAPTER_ID && is_ark_seedance_draft_video_model(model);
+    let gateway = adapter_id == MOYU_ADAPTER_ID
+        && is_seedance_draft_video_model(model)
+        && GatewayProfile::from_operation_schema(&resolved.operation_schema)
+            == Some(GatewayProfile::SeedanceDraft);
+    if !(ark || gateway) {
         return Err(BackendError::validation(
-            "草稿转正片仅支持已接入的 Seedance 草稿样片网关协议",
+            "草稿转正片需要支持样片的 Seedance 2.5 线路",
             json!({ "model": model }),
         ));
     }
@@ -6302,7 +6651,8 @@ fn build_seedance_draft_promotion_body(
         .and_then(Value::as_str)
         .filter(|id| valid_sp25_task_id(id))
         .ok_or_else(|| BackendError::validation("草稿远程任务 ID 无效", json!({})))?;
-    if parameters.len() != 1
+    let expected_parameter_count = if ark { 2 } else { 1 };
+    if parameters.len() != expected_parameter_count
         || !resolved.images.is_empty()
         || !resolved.videos.is_empty()
         || !resolved.audios.is_empty()
@@ -6310,16 +6660,23 @@ fn build_seedance_draft_promotion_body(
         || !resolved.content.is_empty()
     {
         return Err(BackendError::validation(
-            "草稿转正片必须只引用草稿任务，不能重复传入提示词、素材、时长、画幅或其他参数",
+            "草稿转正片应引用草稿任务，提示词、素材、时长和画幅由供应商自动复用",
             json!({ "draftTaskId": draft_task_id }),
         ));
+    }
+    let content = json!([{ "type": "draft_task", "draft_task": { "id": draft_task_id } }]);
+    if ark {
+        let resolution = parameters
+            .get("resolution")
+            .and_then(Value::as_str)
+            .filter(|value| matches!(*value, "1080p" | "4k"))
+            .ok_or_else(|| BackendError::validation("正片分辨率需要选择 1080P 或 4K", json!({})))?;
+        return Ok(json!({ "model": model, "content": content, "resolution": resolution }));
     }
     Ok(json!({
         "model": model,
         "prompt": "占位",
-        "metadata": {
-            "content": [{ "type": "draft_task", "draft_task": { "id": draft_task_id } }]
-        }
+        "metadata": { "content": content }
     }))
 }
 
@@ -6339,7 +6696,7 @@ fn build_video_body(
         })?;
     if resolved.parameters.get("draft_task_id").is_some() {
         ensure_request_encoding(&resolved.operation_schema, "json")?;
-        return build_seedance_draft_promotion_body(model, resolved);
+        return build_seedance_draft_promotion_body(&task.adapter_id_snapshot, model, resolved);
     }
     let seedance_draft = GatewayProfile::from_operation_schema(&resolved.operation_schema)
         == Some(GatewayProfile::SeedanceDraft);
@@ -6352,6 +6709,14 @@ fn build_video_body(
     let has_media =
         !resolved.images.is_empty() || !resolved.videos.is_empty() || !resolved.audios.is_empty();
     ensure_request_encoding(&resolved.operation_schema, "json")?;
+    if super::model_schema::is_moyu_kling_45_model(model)
+        && resolved.operation_schema.get("requestProfileId").and_then(Value::as_str) == Some("moyu_video_metadata_v1")
+    {
+        return kling_v4::build_preview_body(model, resolved);
+    }
+    if resolved.operation_schema.pointer("/request/mediaEncoding").and_then(Value::as_str) == Some("kling_v4_inputs") {
+        return kling_v4::build_body(model, resolved);
+    }
     if matches!(model, "kling-v3" | "kling-v3-omni")
         && resolved.operation_schema.get("requestProfileId").and_then(Value::as_str)
             == Some("moyu_video_metadata_v1")
@@ -6359,7 +6724,10 @@ fn build_video_body(
         return build_kling_v3_gateway_body(model, resolved);
     }
     validate_seedance_25_video_task(model, resolved)?;
-    validate_seedance_reference_media(model, resolved)?;
+    // Flash 的素材额度用于界面说明，参数是否可用由实际生成渠道判断。
+    if !is_seedance_25_flash_video_model(model) {
+        validate_seedance_reference_media(model, resolved)?;
+    }
     match resolved
         .operation_schema
         .pointer("/request/mediaEncoding")
@@ -6412,6 +6780,9 @@ fn build_video_body(
     let metadata_field = request_field(&resolved.operation_schema, "metadataField", "metadata")?;
     let content_container =
         request_field(&resolved.operation_schema, "contentContainer", "metadata")?;
+    let moyu_seedance_flash = task.adapter_id_snapshot == MOYU_ADAPTER_ID
+        && is_seedance_25_flash_video_model(model)
+        && content_container == "metadata";
 
     let mut content = Vec::new();
     // 收集所有进入 content 的媒体项（提示词引用 + 未提及的显式媒体），
@@ -6480,24 +6851,19 @@ fn build_video_body(
 
     let mut body = Map::new();
     body.insert(model_field, Value::String(model.to_string()));
-    // Seedance 文档：顶层 prompt 仅要求非空（平台校验用），真正发送给上游模型的
-    // 提示词来自 metadata.content 中的 text 条目；只有未传 content 时才回退到顶层
-    // prompt。因此带媒体（参考图/视频/音频、编辑、延长等）的请求必须在 content
-    // 中显式携带文本，否则平台会以「prompt is required」拒绝任务创建。
-    // 这里把渲染后的提示词作为 content 首个 text 条目写入（媒体项随后），并保持
-    // 顶层 prompt 非空以满足平台校验；纯文生视频（无媒体）维持 content 为空，
-    // 由平台按既有行为回退到顶层 prompt。
-    let prompt = seedance_task_prompt(model, resolved, video_prompt(resolved));
-    if seedance_draft {
-        body.insert(prompt_field.clone(), json!("占位"));
-    }
+    // 方舟原生接口只从顶层 content 读取文本。网关要求顶层 prompt，
+    // 带媒体或草稿参数时还会从 metadata.content 读取完整指令。
+    let prompt = seedance_task_prompt(model, resolved, seedance::prompt(model, resolved)?);
     if !prompt.trim().is_empty() {
-        if !seedance_draft {
+        if content_container != "root" {
             body.insert(prompt_field, Value::String(prompt.clone()));
         }
-        if has_media || seedance_draft {
+        if content_container == "root" || has_media || seedance_draft || moyu_seedance_flash {
             content.insert(0, json!({ "type": "text", "text": prompt }));
         }
+    } else if moyu_seedance_flash && has_media {
+        // 网关要求顶层 prompt 非空，纯素材生成仍只向模型传递实际素材。
+        body.insert(prompt_field, json!("占位"));
     }
     match content_container.as_str() {
         "root" => {
@@ -6589,7 +6955,7 @@ pub(crate) fn seedance_video_task_type(
 }
 
 fn seedance_task_prompt(model: &str, resolved: &ResolvedGeneration, prompt: String) -> String {
-    if !is_seedance_25_video_model(model) {
+    if !is_seedance_25_video_model(model) && !is_seedance_20_video_model(model) {
         return prompt;
     }
     match seedance_video_task_type(resolved.video_task_type, &resolved.parameters) {
@@ -6630,7 +6996,7 @@ fn validate_seedance_25_video_task(
     }
     if let Some(local_type) = resolved.video_task_type
         && let Some(remote_type) = resolved.parameters["omni_reference_task_type"].as_str()
-        && remote_type != local_type.omni_reference_task_type()
+        && remote_type != seedance::wire_task_type(resolved)
     {
         return Err(BackendError::validation(
             "视频任务类型与模型参数不一致，请重新选择任务类型",
@@ -6735,12 +7101,15 @@ fn validate_seedance_reference_media(model: &str, resolved: &ResolvedGeneration)
             }),
         ));
     }
+    let max_single = limits.max_single_seconds + limits.max_duration_tolerance_seconds;
+    let max_audio_total = limits.max_audio_total_seconds + limits.max_duration_tolerance_seconds;
+    let max_video_total = limits.max_video_total_seconds + limits.max_duration_tolerance_seconds;
     // 单段时长：量不到时跳过（未知时长不等于违规，不在这里误伤用户）。
     let single_media = reference_videos
         .iter()
-        .map(|media| (*media, "参考视频"))
-        .chain(reference_audios.iter().map(|media| (*media, "参考音频")));
-    for (media, kind) in single_media {
+        .map(|media| (*media, "参考视频", true))
+        .chain(reference_audios.iter().map(|media| (*media, "参考音频", false)));
+    for (media, kind, is_video) in single_media {
         let Some(duration) = media.duration_seconds else {
             continue;
         };
@@ -6750,12 +7119,20 @@ fn validate_seedance_reference_media(model: &str, resolved: &ResolvedGeneration)
         } else {
             format!("{kind}《{name}》")
         };
-        if duration > limits.max_single_seconds {
-            return Err(BackendError::validation(
+        if duration > max_single {
+            let remedy = if is_video {
                 format!(
-                    "{subject}时长 {duration:.1} 秒，超过 {family} 单段 {} 秒上限，请裁剪后再生成。",
+                    "{subject}时长 {duration:.2} 秒，超过 {family} 单段参考视频 {} 秒上限（供应商容差 {max_single:.1} 秒；指输入参考视频本身时长，非生成参数里的「视频时长」）。请用「片段截取」缩短该参考视频后再生成。",
                     limits.max_single_seconds
-                ),
+                )
+            } else {
+                format!(
+                    "{subject}时长 {duration:.2} 秒，超过 {family} 单段参考音频 {} 秒上限（供应商容差 {max_single:.1} 秒），请裁剪后再生成。",
+                    limits.max_single_seconds
+                )
+            };
+            return Err(BackendError::validation(
+                remedy,
                 json!({
                     "model": model,
                     "kind": "reference_media_single_duration",
@@ -6763,13 +7140,14 @@ fn validate_seedance_reference_media(model: &str, resolved: &ResolvedGeneration)
                     "displayName": name,
                     "durationSeconds": duration,
                     "limit": limits.max_single_seconds,
+                    "effectiveLimit": max_single,
                 }),
             ));
         }
         if duration < limits.min_media_seconds {
             return Err(BackendError::validation(
                 format!(
-                    "{subject}时长 {duration:.1} 秒，短于 {family} 单段 {} 秒下限。",
+                    "{subject}时长 {duration:.2} 秒，短于 {family} 单段 {} 秒下限。",
                     limits.min_media_seconds
                 ),
                 json!({
@@ -6783,17 +7161,22 @@ fn validate_seedance_reference_media(model: &str, resolved: &ResolvedGeneration)
             ));
         }
     }
-    // 合计时长：供应商算的是「所有参考音频的总时长」，逐段合法不代表合计合法。
+    // 合计时长：供应商算的是「所有参考音频/参考视频的总时长」，逐段合法不代表合计合法。
     let audio_total = reference_audios
         .iter()
         .filter_map(|media| media.duration_seconds)
         .sum::<f64>();
-    if audio_total > limits.max_audio_total_seconds {
+    if audio_total > max_audio_total {
+        let measured = reference_audios.iter().filter_map(|media| {
+            media.duration_seconds.map(|duration| {
+                format!("音频{}《{}》 {duration:.2} 秒", media.type_position, media.display_name)
+            })
+        }).collect::<Vec<_>>().join("、");
         return Err(BackendError::validation(
             format!(
-                "参考音频总时长 {audio_total:.1} 秒（{} 段），超过 {family} 的 {} 秒上限，请裁剪音频或减少参考素材。",
+                "参考音频已测合计 {audio_total:.2} 秒（{} 段），超过 {family} 的 {} 秒上限（供应商容差 {max_audio_total:.1} 秒；指所有输入参考音频的总时长）。{measured}。请裁剪音频或减少参考素材。",
                 reference_audios.len(),
-                limits.max_audio_total_seconds
+                limits.max_audio_total_seconds,
             ),
             json!({
                 "model": model,
@@ -6801,6 +7184,12 @@ fn validate_seedance_reference_media(model: &str, resolved: &ResolvedGeneration)
                 "count": reference_audios.len(),
                 "totalSeconds": audio_total,
                 "limit": limits.max_audio_total_seconds,
+                "effectiveLimit": max_audio_total,
+                "audios": reference_audios.iter().map(|media| json!({
+                    "position": media.type_position,
+                    "displayName": media.display_name,
+                    "durationSeconds": media.duration_seconds,
+                })).collect::<Vec<_>>(),
             }),
         ));
     }
@@ -6808,12 +7197,16 @@ fn validate_seedance_reference_media(model: &str, resolved: &ResolvedGeneration)
         .iter()
         .filter_map(|media| media.duration_seconds)
         .sum::<f64>();
-    if video_total > limits.max_video_total_seconds {
+    if video_total > max_video_total {
+        let measured = reference_videos.iter().filter_map(|media| {
+            media.duration_seconds.map(|duration| {
+                format!("视频{}《{}》 {duration:.2} 秒", media.type_position, media.display_name)
+            })
+        }).collect::<Vec<_>>().join("、");
         return Err(BackendError::validation(
             format!(
-                "参考视频总时长 {video_total:.1} 秒（{} 个），超过 {family} 的 {} 秒上限，请裁剪视频或减少参考素材。",
-                reference_videos.len(),
-                limits.max_video_total_seconds
+                "参考视频已测合计 {video_total:.2} 秒，超过 {family} 的 {} 秒上限（供应商容差 {max_video_total:.1} 秒；指所有输入参考视频的总时长，非生成参数里的「视频时长」）。{measured}。请用「片段截取」缩短参考视频，或减少参考片段。",
+                limits.max_video_total_seconds,
             ),
             json!({
                 "model": model,
@@ -6821,6 +7214,12 @@ fn validate_seedance_reference_media(model: &str, resolved: &ResolvedGeneration)
                 "count": reference_videos.len(),
                 "totalSeconds": video_total,
                 "limit": limits.max_video_total_seconds,
+                "effectiveLimit": max_video_total,
+                "videos": reference_videos.iter().map(|media| json!({
+                    "position": media.type_position,
+                    "displayName": media.display_name,
+                    "durationSeconds": media.duration_seconds,
+                })).collect::<Vec<_>>(),
             }),
         ));
     }
@@ -6829,8 +7228,16 @@ fn validate_seedance_reference_media(model: &str, resolved: &ResolvedGeneration)
 
 /// 面向用户的模型家族名（错误文案里用家族名比用模型 ID 好读）。
 fn seedance_family_label(model: &str) -> &'static str {
+    let dreamina = is_dreamina_seedance_video_model(model);
     if is_seedance_25_video_model(model) {
-        "Seedance 2.5"
+        match (dreamina, super::model_schema::is_seedance_26_video_model(model)) {
+            (true, true) => "Dreamina Seedance 2.6",
+            (false, true) => "Seedance 2.6",
+            (true, false) => "Dreamina Seedance 2.5",
+            (false, false) => "Seedance 2.5",
+        }
+    } else if dreamina {
+        "Dreamina Seedance 2.0"
     } else {
         "Seedance 2.0"
     }
@@ -6863,7 +7270,11 @@ fn video_prompt(resolved: &ResolvedGeneration) -> String {
 }
 
 fn build_wan_video_body(model: &str, resolved: &ResolvedGeneration) -> BackendResult<Value> {
-    validate_wan_media(resolved)?;
+    let happywan = GatewayProfile::from_operation_schema(&resolved.operation_schema)
+        == Some(GatewayProfile::HappyWan);
+    if !happywan {
+        validate_wan_media(resolved)?;
+    }
     let model_field = request_field(&resolved.operation_schema, "modelField", "model")?;
     let prompt_field = request_field(&resolved.operation_schema, "promptField", "prompt")?;
     let media_field = request_field(&resolved.operation_schema, "mediaField", "media")?;
@@ -6872,7 +7283,13 @@ fn build_wan_video_body(model: &str, resolved: &ResolvedGeneration) -> BackendRe
     let mut body = Map::new();
     body.insert(model_field, Value::String(model.to_string()));
     let prompt = wan_prompt(resolved);
-    if !prompt.trim().is_empty() {
+    let prompt = match resolved.video_task_type {
+        _ if happywan && prompt.trim().is_empty() => prompt,
+        Some(VideoTaskType::Edit) => format!("编辑参考视频：\n{prompt}"),
+        Some(VideoTaskType::Extend) => format!("延长参考视频：\n{prompt}"),
+        _ => prompt,
+    };
+    if happywan || !prompt.trim().is_empty() {
         body.insert(prompt_field, Value::String(prompt));
     }
 
@@ -6882,13 +7299,28 @@ fn build_wan_video_body(model: &str, resolved: &ResolvedGeneration) -> BackendRe
         .chain(&resolved.videos)
         .chain(&resolved.audios)
         .map(|item| {
-            let reference = item.remote_reference.as_ref().ok_or_else(|| {
-                BackendError::validation(
+            let role = if item.media_type == MediaType::Video && item.role == "base_video" {
+                "reference_video"
+            } else {
+                &item.role
+            };
+            let mut entry = if let Some(reference) = item.remote_reference.as_deref() {
+                json!({ "type": role, "url": reference })
+            } else if happywan && let Some(bytes) = &item.bytes {
+                let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                json!({ "type": role, "url": format!("data:{};base64,{data}", item.mime_type) })
+            } else {
+                return Err(BackendError::validation(
                     "video media input has no remote-readable reference",
                     item.archive(),
-                )
-            })?;
-            Ok(json!({ "type": item.role, "url": reference }))
+                ));
+            };
+            if happywan && role == "reference_video"
+                && let Some(duration) = item.duration_seconds.filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+            {
+                entry["duration"] = json!(duration);
+            }
+            Ok(entry)
         })
         .collect::<BackendResult<Vec<_>>>()?;
     if !media.is_empty() {
@@ -6903,10 +7335,139 @@ fn build_wan_video_body(model: &str, resolved: &ResolvedGeneration) -> BackendRe
     Ok(Value::Object(body))
 }
 
-/// Veo（Google Veo，魔芋AI 代理）视频请求体：`model`/`prompt`/`resolution`/
-/// `aspect_ratio`/`duration` 为顶层字段，`images` 为图生视频参考图 URL 数组
-/// （只支持公网 http/https URL，文档约定平台只取第一个），
-/// `negativePrompt`/`sampleCount`/`enhancePrompt`/`seed` 放入 `metadata` 对象。
+/// 魔芋 Magi-2 视频生成请求体（`POST /v2/generations`）。
+/// 严格按官方文档 `https://doc.moyu.info/9785538m0` 编码驼峰根字段与 `parts`，
+/// 不附带未声明字段，避免触发 `400 invalid_parameter`。
+fn build_magi2_video_body(
+    task: &TaskExecutionRecord,
+    resolved: &ResolvedGeneration,
+) -> BackendResult<Value> {
+    let model = task
+        .remote_model_id_snapshot
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("magi-2");
+    let params = resolved.parameters.as_object();
+    let mut prompt = video_prompt(resolved).trim().to_string();
+    if let Some(negative) = params
+        .and_then(|map| map.get("negative_prompt"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if !prompt.is_empty() {
+            prompt.push('\n');
+        }
+        prompt.push_str(negative);
+    }
+    if prompt.is_empty() {
+        return Err(BackendError::validation(
+            "Magi-2 视频生成需要非空文本提示词。",
+            json!({ "model": model }),
+        ));
+    }
+
+    let mut parts = vec![json!({
+        "type": "text",
+        "text": prompt,
+    })];
+    let mut media_items: Vec<(usize, &ResolvedMedia)> = resolved
+        .images
+        .iter()
+        .chain(&resolved.videos)
+        .chain(&resolved.audios)
+        .enumerate()
+        .collect();
+    media_items.sort_by_key(|(index, item)| (item.content_index.unwrap_or(u32::MAX), *index));
+    for (_, item) in media_items {
+        let url = if let Some(reference) = item.remote_reference.as_deref() {
+            reference.to_string()
+        } else if let Some(bytes) = &item.bytes {
+            let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+            format!("data:{};base64,{data}", item.mime_type)
+        } else {
+            return Err(BackendError::validation(
+                "video media input has no remote-readable reference",
+                item.archive(),
+            ));
+        };
+        let part = match item.media_type {
+            MediaType::Image => json!({ "type": "reference_image", "image": { "url": url } }),
+            MediaType::Video => json!({ "type": "reference_video", "video": { "url": url } }),
+            MediaType::Audio => json!({ "type": "reference_audio", "audio": { "url": url } }),
+            MediaType::Text => continue,
+        };
+        parts.push(part);
+    }
+
+    let parse_int = |value: &Value| -> Option<i64> {
+        value
+            .as_i64()
+            .or_else(|| value.as_u64().and_then(|v| i64::try_from(v).ok()))
+            .or_else(|| {
+                value
+                    .as_f64()
+                    .filter(|v| v.is_finite())
+                    .map(|v| v.round() as i64)
+            })
+            .or_else(|| value.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+    };
+    let duration = params
+        .and_then(|map| map.get("duration"))
+        .and_then(parse_int)
+        .unwrap_or(5);
+    let aspect_ratio = params
+        .and_then(|map| {
+            map.get("aspectRatio")
+                .or_else(|| map.get("aspect_ratio"))
+                .or_else(|| map.get("ratio"))
+        })
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("16:9");
+
+    let mut body = Map::new();
+    body.insert("model".to_string(), json!(model));
+    body.insert("parts".to_string(), Value::Array(parts));
+    body.insert("duration".to_string(), json!(duration));
+    body.insert("aspectRatio".to_string(), json!(aspect_ratio));
+
+    if let Some(resolution) = params
+        .and_then(|map| map.get("resolution"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        body.insert("resolution".to_string(), json!(resolution));
+    }
+    if let Some(generate_audio) = params
+        .and_then(|map| {
+            map.get("generateAudio")
+                .or_else(|| map.get("generate_audio"))
+                .or_else(|| map.get("audio"))
+        })
+        .and_then(Value::as_bool)
+    {
+        body.insert("generateAudio".to_string(), json!(generate_audio));
+    }
+    if let Some(seed) = params.and_then(|map| map.get("seed")).and_then(parse_int) {
+        body.insert("seed".to_string(), json!(seed));
+    }
+    if let Some(enhance_prompt) = params
+        .and_then(|map| {
+            map.get("enhancePrompt").or_else(|| map.get("enhance_prompt"))
+        })
+        .and_then(Value::as_bool)
+    {
+        body.insert("enhancePrompt".to_string(), json!(enhance_prompt));
+    }
+    Ok(Value::Object(body))
+}
+
+/// The gateway takes the starting image URL in `images`. Its metadata carries Google's
+/// separate `lastFrame` or `referenceImages` fields for newly frozen Veo media requests.
 fn build_veo_video_body(model: &str, resolved: &ResolvedGeneration) -> BackendResult<Value> {
     validate_veo_media(resolved)?;
     let model_field = request_field(&resolved.operation_schema, "modelField", "model")?;
@@ -6919,11 +7480,12 @@ fn build_veo_video_body(model: &str, resolved: &ResolvedGeneration) -> BackendRe
     let prompt = video_prompt(resolved);
     body.insert(prompt_field, Value::String(prompt));
 
-    // 图生视频参考图：只支持公网 http(s) URL（暂存对象或远端素材的读取地址），
-    // 不支持 base64 / data URL 直传。
+    let inline_frames = resolved.operation_schema.pointer("/request/veoMediaVersion").is_some();
+    let reference_images = inline_frames && resolved.video_task_type == Some(VideoTaskType::Reference);
     let images = resolved
         .images
         .iter()
+        .filter(|image| !reference_images && (!inline_frames || image.role != "last_frame"))
         .map(|item| {
             let reference = item.remote_reference.as_ref().ok_or_else(|| {
                 BackendError::validation(
@@ -6947,18 +7509,53 @@ fn build_veo_video_body(model: &str, resolved: &ResolvedGeneration) -> BackendRe
         body.insert(media_field, Value::Array(images));
     }
 
-    // resolution/aspect_ratio/duration 落在顶层；metadata 可选参数按
-    // requestLocation: "metadata" 归入 metadata 对象。
-    insert_mapped_parameters(
-        &mut body,
-        &metadata_field,
-        mapped_parameters(resolved, "root")?,
-    )?;
+    let mut parameters = mapped_parameters(resolved, "root")?;
+    if let Some(index) = parameters.iter().position(|parameter|
+        parameter.container == "root" && parameter.field == metadata_field)
+    {
+        let explicit = parameters.remove(index).value;
+        if !explicit.is_object() {
+            return Err(BackendError::validation("Veo metadata 必须是 JSON 对象。", json!({ "model": model })));
+        }
+        body.insert(metadata_field.clone(), explicit);
+    }
+    insert_mapped_parameters(&mut body, &metadata_field, parameters)?;
+
+    let advanced_media = if reference_images {
+        let images = resolved.images.iter().map(|image| {
+            Ok(json!({ "image": veo_inline_image(image)?, "referenceType": "asset" }))
+        }).collect::<BackendResult<Vec<_>>>()?;
+        Some(("referenceImages", json!(images)))
+    } else if inline_frames && resolved.video_task_type == Some(VideoTaskType::FirstLastFrame) {
+        let last = resolved.images.iter().find(|image| image.role == "last_frame").ok_or_else(||
+            BackendError::validation("Veo 首尾帧需要尾帧图片。", json!({ "model": model })))?;
+        Some(("lastFrame", veo_inline_image(last)?))
+    } else { None };
+    if let Some((field, value)) = advanced_media {
+        let metadata = body.entry(metadata_field).or_insert_with(|| json!({}));
+        let metadata = metadata.as_object_mut().ok_or_else(||
+            BackendError::validation("Veo metadata 必须是 JSON 对象。", json!({ "model": model })))?;
+        if metadata.contains_key(field) {
+            return Err(BackendError::validation("Veo 的媒体参数与已连接的素材冲突。", json!({ "field": field })));
+        }
+        metadata.insert(field.to_string(), value);
+    }
 
     Ok(Value::Object(body))
 }
 
-/// Veo 仅接受图片参考输入（顶层 `images` URL 数组）；视频/音频素材不支持。
+fn veo_inline_image(image: &ResolvedMedia) -> BackendResult<Value> {
+    let bytes = image.bytes.as_deref().filter(|bytes| !bytes.is_empty()).ok_or_else(||
+        BackendError::validation("Veo 无法读取图片内容，请重新选择素材。", image.archive()))?;
+    Ok(json!({
+        "inlineData": {
+            "mimeType": image.mime_type,
+            "data": base64::engine::general_purpose::STANDARD.encode(bytes)
+        }
+    }))
+}
+
+/// The gateway cannot carry the original Google video object required for Veo extension.
 fn validate_veo_media(resolved: &ResolvedGeneration) -> BackendResult<()> {
     if !resolved.videos.is_empty() || !resolved.audios.is_empty() {
         return Err(BackendError::validation(
@@ -7296,7 +7893,7 @@ fn validate_wan_media(resolved: &ResolvedGeneration) -> BackendResult<()> {
             (
                 MediaType::Image,
                 "first_frame" | "last_frame" | "reference_image"
-            ) | (MediaType::Video, "reference_video")
+            ) | (MediaType::Video, "reference_video" | "base_video")
                 | (MediaType::Audio, "reference_audio")
                 | (_, "file" | "link")
         ) {
@@ -7446,7 +8043,100 @@ fn atlascloud_ambiguous_submission_error(error: BackendError) -> BackendError {
     )
 }
 
-fn parse_task_image_submission(
+fn video_gateway_profile(task: &TaskExecutionRecord, operation_schema: &Value) -> Option<GatewayProfile> {
+    let frozen = GatewayProfile::from_task(task);
+    match GatewayProfile::from_operation_schema(operation_schema) {
+        _ if frozen == Some(GatewayProfile::FzyVideo) => frozen,
+        Some(family @ (GatewayProfile::Sp25PerUse | GatewayProfile::RdVideo
+            | GatewayProfile::PixVerse | GatewayProfile::AtlasCloudVideo
+            | GatewayProfile::HappyWan | GatewayProfile::Magi2)) => Some(family),
+        _ if matches!(frozen, Some(GatewayProfile::SeedanceDraft | GatewayProfile::AtlasCloudVideo)) => frozen,
+        _ => None,
+    }
+}
+
+fn parse_video_submission_id(
+    local_task_id: &str,
+    family: Option<GatewayProfile>,
+    source_draft_id: Option<&str>,
+    response: &CapturedHttpResponse,
+) -> BackendResult<String> {
+    let id = match family {
+        Some(GatewayProfile::FzyVideo) => fzy::parse_task_id(response),
+        Some(GatewayProfile::Sp25PerUse) => parse_sp25_video_task_id(response),
+        Some(GatewayProfile::PixVerse) => parse_pixverse_video_task_id(response),
+        Some(GatewayProfile::SeedanceDraft) => parse_seedance_draft_task_id(response),
+        Some(GatewayProfile::AtlasCloudVideo) => parse_atlascloud_video_task_id(response),
+        Some(GatewayProfile::RdVideo | GatewayProfile::HappyWan | GatewayProfile::Magi2) | None => {
+            parse_gateway_task_id(response)
+                .map_err(|error| ambiguous_paid_submission(local_task_id, error))
+        }
+    }?;
+    if matches!(family, Some(GatewayProfile::HappyWan | GatewayProfile::Magi2))
+        && !valid_sp25_task_id(&id)
+    {
+        // Recovery can only query a task whose ID can also renew the signed video URL.
+        let message = if family == Some(GatewayProfile::Magi2) {
+            "Magi-2 已受理，但返回的任务号格式无效，无法查询。请在魔芋控制台核对任务后再决定是否重新生成。"
+        } else {
+            "HappyWan 已受理，但返回的任务号格式无效，无法查询。请在魔芋控制台核对任务后再决定是否重新生成。"
+        };
+        return Err(accepted_without_remote_id_error(
+            message,
+            json!({ "httpStatus": response.status }),
+        ));
+    }
+    if source_draft_id == Some(id.as_str()) {
+        return Err(seedance_ambiguous_submission_error(BackendError::protocol(
+            "草稿转正片响应沿用了草稿任务 ID，无法确认正片任务身份",
+            json!({ "draftTaskId": id }),
+        )));
+    }
+    Ok(id)
+}
+
+/// Decode the same submit contract for the live HTTP response and crash recovery.
+/// Only a receipt that can already be polled establishes a remote identity.
+pub(crate) fn submitted_remote_identity(
+    task: &TaskExecutionRecord,
+    response: &CapturedHttpResponse,
+) -> Option<String> {
+    if !response.is_success() {
+        return None;
+    }
+    if topaz::is_image_task(task) {
+        return topaz::image_submission_id(response);
+    }
+    if topaz::is_task(task) {
+        // Topaz video still requires the presigned upload after the POST.
+        return None;
+    }
+    if mediakit::is_task(task) {
+        return mediakit::submission_id(response).ok();
+    }
+    if moyu_kling_image::is_task(task) {
+        return parse_gateway_task_id(response).ok();
+    }
+    match task.operation {
+        GenerationOperation::VideoGeneration => {
+            let schema = &task.logical_request["modelOperationSchemaSnapshot"];
+            let source_draft_id = task.logical_request.pointer("/parameters/draft_task_id").and_then(Value::as_str);
+            parse_video_submission_id(&task.id, video_gateway_profile(task, schema), source_draft_id, response).ok()
+        }
+        GenerationOperation::TextToImage | GenerationOperation::ImageToImage => {
+            match parse_task_image_submission(task, response).ok()? {
+                GenerationSubmission::RemoteImageTask { task_id } => Some(task_id),
+                _ => None,
+            }
+        }
+        GenerationOperation::SpeechGeneration if canvas_audio::is_remote_audio_task(task) => {
+            canvas_audio::audio_submission_id(task, &response.body)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn parse_task_image_submission(
     task: &TaskExecutionRecord,
     response: &CapturedHttpResponse,
 ) -> BackendResult<GenerationSubmission> {
@@ -7454,6 +8144,13 @@ fn parse_task_image_submission(
         return parse_atlascloud_image_submission(response);
     }
     if !is_fzy_image_task(task) {
+        if super::model_schema::is_nano_banana_21_model(task.remote_model_id_snapshot.as_deref().unwrap_or_default()) {
+            require_success(response)?;
+            if let Ok(value) = serde_json::from_str::<Value>(&response.body) {
+                let sources = gemini_image::image_sources(&value);
+                if !sources.is_empty() { return Ok(GenerationSubmission::Images(sources)); }
+            }
+        }
         return parse_image_submission(response);
     }
     if let Err(mut error) = require_success(response) {
@@ -7524,12 +8221,24 @@ fn parse_image_submission(response: &CapturedHttpResponse) -> BackendResult<Gene
     ))
 }
 
+pub(super) fn parse_task_image_observation(
+    task: &TaskExecutionRecord,
+    response: &CapturedHttpResponse,
+) -> BackendResult<GenerationObservation> {
+    parse_image_observation(response, moyu_kling_image::is_task(task))
+}
+
 fn parse_image_observation(
     response: &CapturedHttpResponse,
+    moyu_kling: bool,
 ) -> BackendResult<GenerationObservation> {
     require_success(response)?;
     let value: Value = serde_json::from_str(&response.body)?;
-    let images = extract_image_sources(&value);
+    let images = if moyu_kling {
+        moyu_kling_image::image_sources(&value)
+    } else {
+        extract_image_sources(&value)
+    };
     let remote_status = value
         .pointer("/output/task_status")
         .or_else(|| value.pointer("/data/status"))
@@ -7549,10 +8258,13 @@ fn parse_image_observation(
         .pointer("/data/progress")
         .or_else(|| value.get("progress"))
         .and_then(parse_progress);
-    let fail_reason = value
-        .get("error")
+    let fail_reason = value.get("error")
         .filter(|value| !value.is_null())
         .cloned()
+        .or_else(|| {
+            moyu_kling.then(|| value.pointer("/data/fail_reason"))?.filter(|reason|
+                reason.as_str().is_some_and(|message| !message.trim().is_empty())).cloned()
+        })
         // Atlas Cloud 的失败原因写在 `data.error` 信封里。
         .or_else(|| value.pointer("/data/error").cloned())
         .or_else(|| value.get("errorDetail").cloned())
@@ -7578,6 +8290,7 @@ fn parse_image_observation(
         remote_status,
         progress,
         video_url: None,
+        audio_url: None,
         text_content: None,
         images,
         failure,
@@ -7818,6 +8531,10 @@ fn sp25_response_error(status: u16, raw: &str, fallback: &str) -> BackendError {
 }
 
 fn seedance_ambiguous_submission_error(error: BackendError) -> BackendError {
+    // A failed connection/request construction cannot create a paid remote task.
+    if matches!(&error, BackendError::Transport(transport) if is_dispatch_failure(transport)) {
+        return error;
+    }
     if matches!(
         error,
         BackendError::Validation { .. } | BackendError::Url(_)
@@ -7840,7 +8557,7 @@ fn seedance_ambiguous_submission_error(error: BackendError) -> BackendError {
 }
 
 fn parse_seedance_draft_task_id(response: &CapturedHttpResponse) -> BackendResult<String> {
-    let parsed = parse_video_task_id(response);
+    let parsed = parse_gateway_task_id(response);
     let task_id = match parsed {
         Ok(task_id) if valid_sp25_task_id(&task_id) => return Ok(task_id),
         Ok(_) => BackendError::protocol("Seedance 提交响应的 task_id 格式无效", json!({})),
@@ -8125,6 +8842,7 @@ fn is_ambiguous_paid_submission(error: &BackendError) -> bool {
         | BackendError::Credential(_)
         | BackendError::NotFound(_)
         | BackendError::Conflict(_)
+        | BackendError::CanvasRevisionConflict { .. }
         | BackendError::Database(_)
         | BackendError::Io(_)
         | BackendError::Desktop(_) => false,
@@ -8234,7 +8952,7 @@ fn parse_sp25_video_task_id(response: &CapturedHttpResponse) -> BackendResult<St
     Ok(task_id.to_string())
 }
 
-fn valid_sp25_task_id(task_id: &str) -> bool {
+pub(super) fn valid_sp25_task_id(task_id: &str) -> bool {
     !task_id.is_empty()
         && task_id.len() <= 128
         && task_id
@@ -8242,7 +8960,7 @@ fn valid_sp25_task_id(task_id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
-fn parse_video_task_id(response: &CapturedHttpResponse) -> BackendResult<String> {
+fn parse_gateway_task_id(response: &CapturedHttpResponse) -> BackendResult<String> {
     require_success(response)?;
     /*
      * 2xx 但回执读不出来：**上游已受理**（成功状态），只是我们没拿到任务号。
@@ -8266,6 +8984,7 @@ fn parse_video_task_id(response: &CapturedHttpResponse) -> BackendResult<String>
         .or_else(|| value.pointer("/data/id"))
         .or_else(|| value.pointer("/result/task_id"))
         .and_then(Value::as_str)
+        .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(ToOwned::to_owned)
     {
@@ -8312,8 +9031,8 @@ fn parse_video_task_id(response: &CapturedHttpResponse) -> BackendResult<String>
     }
     Err(BackendError::protocol(
         match (code, message) {
-            (Some(code), Some(message)) => format!("video submission failed: {code}: {message}"),
-            (Some(code), None) => format!("video submission failed: {code}"),
+            (Some(code), Some(message)) => format!("task submission failed: {code}: {message}"),
+            (Some(code), None) => format!("task submission failed: {code}"),
             (None, Some(message)) => message.to_string(),
             (None, None) => "供应商未返回任务号，也没有给出错误说明。".to_string(),
         },
@@ -8333,8 +9052,21 @@ fn is_success_response_code(code: &str) -> bool {
     )
 }
 
+pub(super) fn happywan_failure_message(failure: &Value) -> Option<String> {
+    let reason = failure.get("failReason")?.as_str()?.trim();
+    let reason = reason
+        .strip_prefix("task failed, code:")
+        .and_then(|wrapper| wrapper.split_once(", message:"))
+        .map_or(reason, |(_, message)| message.trim());
+    if reason == "duration must be -1 or an integer from 2 to 45" {
+        return Some("HappyWan 视频时长须为 2–45 秒的整数，也可选择「自动」。请调整时长后重新生成。".to_string());
+    }
+    (!reason.is_empty()).then(|| reason.to_string())
+}
+
 fn parse_video_observation(
     response: &CapturedHttpResponse,
+    family: Option<GatewayProfile>,
 ) -> BackendResult<GenerationObservation> {
     require_success(response)?;
     let value: Value = serde_json::from_str(&response.body)?;
@@ -8353,7 +9085,8 @@ fn parse_video_observation(
     let progress = value
         .pointer("/data/progress")
         .or_else(|| value.get("progress"))
-        .and_then(parse_progress);
+        .and_then(parse_progress)
+        .filter(|progress| family != Some(GatewayProfile::HappyWan) || (0.0..=100.0).contains(progress));
     let video_url = extract_video_url(&value);
     // Context-IR（h3_context_ir）任务：扩写文本在透传层 `data.data.task.content.prompt`，
     // 外层没有 result_url，`modality` 为 "text"。
@@ -8398,6 +9131,7 @@ fn parse_video_observation(
         remote_status,
         progress,
         video_url,
+        audio_url: None,
         text_content,
         images: Vec::new(),
         failure,
@@ -8413,10 +9147,13 @@ fn parse_video_observation(
 ///   JSON 字符串，需二次解析）。
 /// - 其他历史结构：`data.data.result_url`、`data.data...content.video_url`、
 ///   `metadata.url` 等。
-fn extract_video_url(value: &Value) -> Option<String> {
+pub(super) fn extract_video_url(value: &Value) -> Option<String> {
     const PROBED_PATHS: &[&str] = &[
+        "/video_url",
         "/result_url",
         "/url",
+        "/output/videoUrl",
+        "/output/videoSourceUrl",
         "/output/video_url",
         "/data/result_url",
         "/data/data/result_url",
@@ -8832,19 +9569,30 @@ fn parse_model_catalog(
             if id.is_empty() || !seen.insert(id.to_string()) {
                 return None;
             }
+            let display_name = if display_name == id && is_seedance_25_flash_video_model(id) {
+                SEEDANCE_25_FLASH_DISPLAY_NAME
+            } else {
+                display_name
+            };
             let mut operation_schema = infer_catalog_schema(item, id, display_name);
             // 模型名只决定能力；端点按本连接的方言落定，避免把网关上的
             // `doubao-*` 当成方舟原生端点。
             apply_request_dialect(&mut operation_schema, id, dialect);
-            let suggested_operations = operations_from_schema(&operation_schema);
+            let happywan = operation_schema.get("video_generation").is_some_and(|operation|
+                GatewayProfile::from_operation_schema(operation) == Some(GatewayProfile::HappyWan));
+            let display_name = if happywan && display_name == id {
+                if id.eq_ignore_ascii_case("happywan-prime") { "HappyWan 优速版" } else { "HappyWan" }
+            } else {
+                display_name
+            };
+            let available_operations = operations_from_schema(&operation_schema);
             Some(RemoteModelOption {
                 id: id.to_string(),
                 model_definition_id: String::new(),
                 display_name: display_name.to_string(),
                 owned_by: owned_by.map(ToOwned::to_owned),
-                has_configured_binding: false,
-                configured_operations: Vec::new(),
-                suggested_operations,
+                enabled: false,
+                available_operations,
                 operation_schema,
                 token_group: None,
             })

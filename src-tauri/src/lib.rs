@@ -1,10 +1,102 @@
 mod backend;
+mod jimeng_subjects;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::sync::OnceLock;
 
-use backend::commands;
+use backend::{canvas_license, commands};
 use tauri::Manager as _;
 use tauri_plugin_opener::OpenerExt as _;
+
+const LOG_MAX_FILE_SIZE_BYTES: u128 = 5 * 1024 * 1024;
+const LOG_ROTATION_KEEP_FILES: usize = 5;
+
+static SESSION_ID: OnceLock<String> = OnceLock::new();
+static PANIC_LOG_PATH: OnceLock<PathBuf> = OnceLock::new();
+
+pub(crate) fn session_id() -> &'static str {
+    SESSION_ID.get_or_init(|| {
+        let raw = uuid::Uuid::new_v4().simple().to_string();
+        raw[..8].to_string()
+    })
+}
+
+fn resolve_log_level() -> tauri_plugin_log::log::LevelFilter {
+    use tauri_plugin_log::log::LevelFilter;
+    let raw = std::env::var("INFINITE_CANVAS_LOG")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| std::env::var("RUST_LOG").ok());
+    let Some(value) = raw else {
+        return LevelFilter::Info;
+    };
+    match value.trim().to_ascii_lowercase().as_str() {
+        "off" => LevelFilter::Off,
+        "error" => LevelFilter::Error,
+        "warn" | "warning" => LevelFilter::Warn,
+        "info" => LevelFilter::Info,
+        "debug" => LevelFilter::Debug,
+        "trace" => LevelFilter::Trace,
+        _ => LevelFilter::Info,
+    }
+}
+
+fn format_panic_payload(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|text| (*text).to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "<non-string panic payload>".to_string())
+}
+
+/// 安装进程级 panic 钩子：把 panic 现场与完整 Backtrace 追加写入 `panic.log` 并记录到运行日志。
+///
+/// Windows release 启用 `windows_subsystem = "windows"` 没有 stderr，且自定义协议/命令
+/// 边界会 `catch_unwind`；不安装该钩子会导致 panic 现场完全无痕。
+fn install_panic_hook() {
+    static INSTALLED: OnceLock<()> = OnceLock::new();
+    if INSTALLED.set(()).is_err() {
+        return;
+    }
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f");
+        let thread = std::thread::current();
+        let thread_name = thread.name().unwrap_or("unnamed");
+        let location = info
+            .location()
+            .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()))
+            .unwrap_or_else(|| "<unknown>".to_string());
+        let payload = format_panic_payload(info.payload());
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        let entry = format!(
+            "=== PANIC [{now}] version={} os={}/{} session={} thread={thread_name} ===\nlocation: {location}\npayload: {payload}\nbacktrace:\n{backtrace}\n",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            session_id(),
+        );
+        if let Some(path) = PANIC_LOG_PATH.get() {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+            {
+                use std::io::Write as _;
+                let _ = file.write_all(entry.as_bytes());
+                let _ = file.flush();
+            }
+        }
+        tauri_plugin_log::log::error!(
+            "[panic] thread={thread_name}, location={location}, payload={payload}"
+        );
+        previous(info);
+    }));
+}
 
 /// 处理 `--keychain-access-self-test=<ref>`：返回 true 表示已完成自检、调用方应跳过启动。
 ///
@@ -55,6 +147,49 @@ fn is_internal_webview_url(url: &tauri::Url) -> bool {
     }
 }
 
+pub(crate) fn is_isolated_development() -> bool {
+    tauri::is_dev() && std::env::args_os().any(|arg| arg == "--isolated-dev")
+}
+
+fn desktop_window<'a>(
+    app: &'a tauri::AppHandle,
+    label: &str,
+    url: tauri::WebviewUrl,
+    title: &str,
+) -> tauri::WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle> {
+    let mut builder = tauri::WebviewWindowBuilder::new(app, label, url)
+        .inner_size(1280.0, 800.0)
+        .center()
+        .resizable(true)
+        .devtools(true);
+    // wry 显式传入默认 additional_browser_args 时会覆盖 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS；
+    // 合并环境变量透传给 WebviewWindowBuilder，确保 TrackingPrevention 与 --remote-debugging-port 生效。
+    #[cfg(target_os = "windows")]
+    if let Ok(env_args) = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
+        let trimmed = env_args.trim();
+        if !trimmed.is_empty() {
+            let merged = format!(
+                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required {trimmed}"
+            );
+            builder = builder.additional_browser_args(&merged);
+        }
+    }
+    if !is_isolated_development() {
+        return builder.title(title);
+    }
+
+    let builder = builder.title(format!("{title} · 隔离开发"));
+    // macOS 11–13 没有命名的 WebKit 数据库，隔离调试使用临时 WebView 存储。
+    #[cfg(target_os = "macos")]
+    if !matches!(tauri_plugin_os::version(), tauri_plugin_os::Version::Semantic(major, ..) if major >= 14) {
+        return builder.incognito(true);
+    }
+
+    let profile = uuid::uuid!("23780ddf-881b-470b-a0dd-64ccc188b6bb");
+    let builder = builder.profile_identifier(*profile.as_bytes());
+    builder
+}
+
 /// 主窗口必须在 Rust 侧手工创建（tauri.conf.json 不再声明 windows）：`on_navigation`
 /// 只存在于 builder 上，配置自动创建的窗口挂不上。
 ///
@@ -64,13 +199,15 @@ fn is_internal_webview_url(url: &tauri::Url) -> bool {
 /// 地址栏和返回键，用户一旦被顶掉只能杀进程。
 fn create_main_window(app: &tauri::AppHandle) -> tauri::Result<()> {
     let handle = app.clone();
-    tauri::WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, tauri::WebviewUrl::default())
-        .title("无限画布")
-        .inner_size(1280.0, 800.0)
-        .min_inner_size(800.0, 600.0)
-        .center()
-        .resizable(true)
-        .devtools(true)
+    let builder = desktop_window(app, MAIN_WINDOW_LABEL, tauri::WebviewUrl::default(), "无限画布")
+        .min_inner_size(800.0, 600.0);
+    #[cfg(target_os = "windows")]
+    let builder = builder.decorations(false).shadow(true);
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true);
+    builder
         .on_navigation(move |url| {
             if is_internal_webview_url(url) {
                 return true;
@@ -153,6 +290,23 @@ fn arm_close_watchdog<R: tauri::Runtime>(window: tauri::Window<R>) {
             // 窗口已经自己关掉了（前端正常走完了「保存后关闭」）。
             return;
         }
+        if backend::general_settings::is_quit_requested() {
+            tauri_plugin_log::log::warn!(
+                "[窗口] 关闭兜底：{}ms 内未走完退出流程，强制退出应用",
+                CLOSE_WATCHDOG_TIMEOUT.as_millis()
+            );
+            backend::general_settings::cleanup_on_exit();
+            window.app_handle().exit(0);
+            return;
+        }
+        if backend::general_settings::should_hide_to_tray() {
+            tauri_plugin_log::log::warn!(
+                "[窗口] 关闭兜底：{}ms 内未走完隐藏流程，直接收进托盘",
+                CLOSE_WATCHDOG_TIMEOUT.as_millis()
+            );
+            let _ = window.hide();
+            return;
+        }
         tauri_plugin_log::log::warn!(
             "[窗口] 关闭兜底：{}ms 内没有走完「保存后关闭」，强制销毁窗口",
             CLOSE_WATCHDOG_TIMEOUT.as_millis()
@@ -171,6 +325,28 @@ fn arm_close_watchdog<R: tauri::Runtime>(window: tauri::Window<R>) {
 #[tauri::command]
 async fn cancel_forced_window_close() {
     CLOSE_WATCHDOG_TOKEN.store(0, std::sync::atomic::Ordering::SeqCst);
+    backend::general_settings::clear_quit_requested();
+}
+
+/// 完成主窗口关闭流程：托盘退出 → 退出进程；开启托盘驻留 → 隐藏到托盘；否则交给前端销毁窗口。
+#[tauri::command]
+async fn complete_main_window_close(app: tauri::AppHandle) -> &'static str {
+    CLOSE_WATCHDOG_TOKEN.store(0, std::sync::atomic::Ordering::SeqCst);
+    if backend::general_settings::is_quit_requested() {
+        backend::general_settings::cleanup_on_exit();
+        app.exit(0);
+        return "quit";
+    }
+    if backend::general_settings::should_hide_to_tray() {
+        if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+            if let Err(error) = window.hide() {
+                tauri_plugin_log::log::warn!("[tray] 隐藏主窗口失败，改为关闭窗口: {error}");
+                return "close";
+            }
+            return "hidden";
+        }
+    }
+    "close"
 }
 
 /// 在事件循环线程上执行一段「建/操作窗口」的活，并把结果回传给调用方。
@@ -233,8 +409,7 @@ async fn run_window_action(
 
 /// 打开创作台独立窗口。
 ///
-/// 创作台与主窗口共用同一份前端产物，靠 `?view=create` 区分入口（见前端
-/// `createEntry.ts` 的判定顺序：URL `?view=` > hash > Tauri 窗口标签）。
+/// 创作台从自己的页面加载，主窗口启动时无需载入创作台脚本。
 /// 窗口标签固定为 `create`，重复点击时聚焦已有窗口而不是开第二个。
 ///
 /// **为什么建窗口要绕一圈事件循环**（这里踩过 WebView2 的重入限制）：
@@ -360,17 +535,13 @@ fn rebuild_main_window(app: &tauri::AppHandle) -> Result<(), String> {
 /// 真正建创作台窗口。**只能在事件循环线程上调用**（见 `open_create_window` 的注释）。
 fn build_create_window(app: &tauri::AppHandle) -> Result<(), String> {
     let handle = app.clone();
-    let builder = tauri::WebviewWindowBuilder::new(
+    let builder = desktop_window(
         app,
         CREATE_WINDOW_LABEL,
-        tauri::WebviewUrl::App("index.html?view=create".into()),
+        tauri::WebviewUrl::App("create.html?view=create".into()),
+        "创作台",
     )
-    .title("创作台")
-    .inner_size(1280.0, 800.0)
     .min_inner_size(960.0, 640.0)
-    .center()
-    .resizable(true)
-    .devtools(true)
     .on_navigation(move |url| {
         // 与主窗口同一套站外导航治理：漏网跳转一律改用系统浏览器打开。
         if is_internal_webview_url(url) {
@@ -431,6 +602,22 @@ pub fn run() {
     if run_keychain_access_self_test_if_requested() {
         return;
     }
+
+    let _ = session_id();
+    install_panic_hook();
+
+    let mut context = tauri::generate_context!();
+    if is_isolated_development() {
+        use tauri::utils::config::AppDirectoriesOverride;
+
+        let isolated_root = std::env::var("INFINITE_CANVAS_E2E_DATA_DIR")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "$LOCALDATA/com.infinitecanvas.desktop.dev-isolated".to_string());
+        context.config_mut().app.app_directories_override =
+            Some(AppDirectoriesOverride::Root(isolated_root.into()));
+    }
     // Windows: 禁用 WebView2 跟踪预防，避免第三方存储/cookie 被阻止
     // （例如素材库、登录等需要第三方存储的功能）
     #[cfg(target_os = "windows")]
@@ -449,7 +636,11 @@ pub fn run() {
         }
     }
 
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    if !canvas_license::REQUIRED {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+    builder
         .register_asynchronous_uri_scheme_protocol(
             backend::media_proxy::MEDIA_PROXY_SCHEME,
             backend::media_proxy::handle_media_proxy_request,
@@ -459,14 +650,41 @@ pub fn run() {
             backend::local_base64_assets::handle_local_base64_request,
         )
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(
             tauri_plugin_log::Builder::new()
-                .level(tauri_plugin_log::log::LevelFilter::Info)
-                // 使用本机时区而非 UTC：默认 UseUtc 会让日志时间比本机慢 8 小时。
+                .level(resolve_log_level())
+                // 抑制底层网络/窗口依赖在 Info/Debug 下的高频协议噪音，聚焦应用日志。
+                .level_for("hyper", tauri_plugin_log::log::LevelFilter::Warn)
+                .level_for("hyper_util", tauri_plugin_log::log::LevelFilter::Warn)
+                .level_for("reqwest", tauri_plugin_log::log::LevelFilter::Warn)
+                .level_for("h2", tauri_plugin_log::log::LevelFilter::Warn)
+                .level_for("rustls", tauri_plugin_log::log::LevelFilter::Warn)
+                .level_for("hickory_resolver", tauri_plugin_log::log::LevelFilter::Warn)
+                .level_for("hickory_proto", tauri_plugin_log::log::LevelFilter::Warn)
+                .level_for("tao", tauri_plugin_log::log::LevelFilter::Warn)
+                .level_for("wry", tauri_plugin_log::log::LevelFilter::Warn)
+                .level_for("mio", tauri_plugin_log::log::LevelFilter::Warn)
+                .level_for("polling", tauri_plugin_log::log::LevelFilter::Warn)
+                .level_for("want", tauri_plugin_log::log::LevelFilter::Warn)
+                // 5 MiB × 5 份归档：避免默认 40 KB + KeepOne 在连续报错时直接删光故障上下文。
+                .max_file_size(LOG_MAX_FILE_SIZE_BYTES)
+                .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(
+                    LOG_ROTATION_KEEP_FILES,
+                ))
+                // 必须在 format 之前设置：UseLocal 让归档文件名也按本机时区命名，随后 format 补齐毫秒与线程名。
                 .timezone_strategy(tauri_plugin_log::TimezoneStrategy::UseLocal)
+                .format(|out, message, record| {
+                    let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f");
+                    let thread = std::thread::current();
+                    let thread_name = thread.name().unwrap_or("unnamed");
+                    out.finish(format_args!(
+                        "[{now}][{}][{thread_name}][{}] {message}",
+                        record.level(),
+                        record.target()
+                    ))
+                })
                 .build(),
         )
         .plugin(tauri_plugin_http::init())
@@ -490,6 +708,31 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            if canvas_license::REQUIRED != (app.config().identifier == "com.infinitecanvas.partner") {
+                return Err(std::io::Error::other("partner config and partner-license feature must be used together").into());
+            }
+            let log_dir_display = match app.path().app_log_dir() {
+                Ok(dir) => {
+                    let _ = PANIC_LOG_PATH.set(dir.join("panic.log"));
+                    dir.display().to_string()
+                }
+                Err(error) => format!("<unavailable: {error}>"),
+            };
+            let edition = if canvas_license::REQUIRED {
+                "partner"
+            } else {
+                "standard"
+            };
+            tauri_plugin_log::log::info!(
+                "[启动] 应用环境: version={}, os={}/{}, edition={}, isolated_dev={}, session={}, log_dir={}",
+                app.package_info().version,
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                edition,
+                is_isolated_development(),
+                session_id(),
+                log_dir_display,
+            );
             let setup_clock = std::time::Instant::now();
             tauri_plugin_log::log::info!("[启动] setup 开始（主线程，期间事件循环不泵消息）");
             create_main_window(app.handle())?;
@@ -505,12 +748,24 @@ pub fn run() {
                 "[启动] setup 结束, 总耗时 {}ms（此后事件循环才开始泵消息）",
                 setup_clock.elapsed().as_millis()
             );
+            let license = state.license.clone();
+            backend::general_settings::apply_on_startup(app.handle(), &state);
             app.manage(state);
+            let mcp_info = backend::canvas_mcp::start(app.handle().clone());
+            if !app.manage(mcp_info) {
+                tauri_plugin_log::log::warn!("[canvas-mcp] MCP 状态已被占用，未注册到应用状态");
+            }
+            license.start_refreshing(app.handle().clone());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler({
+            let commands: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+            canvas_license::canvas_license_status,
+            canvas_license::refresh_canvas_license,
+            canvas_license::activate_canvas_license,
             commands::upsert_provider_connection,
             commands::list_provider_connections,
+            commands::set_generation_paused,
             commands::set_credential,
             commands::delete_credential,
             commands::get_credential_status,
@@ -519,7 +774,8 @@ pub fn run() {
             commands::list_provider_model_bindings,
             commands::fetch_provider_models,
             commands::test_provider_connection,
-            commands::replace_provider_model_bindings,
+            commands::list_saved_provider_models,
+            commands::set_provider_model_enabled,
             commands::list_provider_token_groups,
             commands::upsert_provider_token_group,
             commands::delete_provider_token_group,
@@ -527,6 +783,10 @@ pub fn run() {
             commands::delete_canvas_document,
             commands::get_canvas_document,
             commands::list_canvas_documents,
+            commands::list_canvas_project_library,
+            backend::canvas_mcp::canvas_mcp_info,
+            backend::codex_plugin::install_canvas_codex_plugin,
+            commands::change_canvas_project,
             commands::start_generation,
             commands::start_canvas_image_generation,
             commands::list_image_styles,
@@ -536,10 +796,34 @@ pub fn run() {
             open_create_window,
             focus_main_window,
             cancel_forced_window_close,
+            complete_main_window_close,
+            backend::general_settings::get_general_settings,
+            backend::general_settings::save_general_settings,
+            backend::general_settings::get_cache_status,
+            backend::general_settings::clear_app_cache,
+            backend::general_settings::send_task_notification,
+            backend::general_settings::open_system_notification_settings,
+            backend::general_settings::open_system_computer_permissions,
+            backend::general_settings::open_log_directory,
+            backend::general_settings::export_diagnostic_logs,
             commands::prepare_runtime_components_for_update,
             commands::get_runtime_component_update_status,
             commands::start_video_clip,
+            backend::create_motion::start_create_motion_render,
+            backend::create_motion::get_create_motion_render,
+            backend::create_motion::cancel_create_motion_render,
+            backend::create_skill_packages::import_create_skill_package,
+            backend::create_skill_packages::import_create_skill_directory,
+            backend::create_skill_packages::read_create_skill_package,
+            backend::create_skill_packages::read_create_skill_package_file,
+            backend::create_skill_packages::reveal_create_skill_package,
+            backend::create_skill_packages::export_create_skill_package,
+            backend::create_skill_packages::discard_create_skill_import,
             commands::start_clip_render,
+            commands::probe_clip_audio,
+            commands::detect_clip_pauses,
+            commands::prepare_clip_speech_media,
+            commands::release_clip_speech_media,
             commands::list_clip_renders,
             commands::cancel_clip_render,
             commands::resume_clip_render,
@@ -552,17 +836,44 @@ pub fn run() {
             commands::control_long_video,
             commands::rename_generation_result,
             commands::run_prompt_node,
+            backend::desktop_agent::desktop_agent_detect_plugins,
+            backend::desktop_agent::desktop_agent_save_pasted_file,
+            backend::desktop_agent::desktop_agent_list_directory,
+            backend::desktop_agent::desktop_agent_read_file,
+            backend::desktop_agent::desktop_agent_search_images,
+            backend::desktop_agent::desktop_agent_probe_media,
+            backend::desktop_agent::desktop_agent_run_ffmpeg,
+            backend::desktop_agent::desktop_agent_run_command,
+            backend::desktop_agent::desktop_agent_install_cli,
+            backend::desktop_agent::desktop_agent_open_external,
+            backend::desktop_agent::desktop_agent_comfyui_request,
+            jimeng_subjects::cache_jimeng_subject_image,
             commands::start_text_generation,
             commands::translate_canvas_text,
             backend::video_local_edit::save_video_edit_frame,
             backend::audio_node_edit::edit_canvas_audio,
             backend::audio_node_edit::read_canvas_audio_waveform,
             backend::audio_node_edit::split_canvas_audio,
+            backend::provider::canvas_audio::list_canvas_provider_voices,
             backend::audio_split::start_canvas_audio_timing,
             backend::audio_split::read_canvas_audio_timing,
+            backend::av_separation::start_canvas_av_separation,
+            backend::av_separation::list_canvas_av_separations,
+            backend::av_separation::acknowledge_canvas_av_separation,
+            backend::av_separation::resume_canvas_av_separation,
             backend::video_edit_source::prepare_video_edit_source,
             backend::video_edit_source::prepare_canvas_media_source,
             backend::canvas_feature_generation::start_canvas_feature_generation,
+            backend::subtitle_erase::start_canvas_subtitle_erase,
+            backend::jimeng_templates::refresh_jimeng_templates,
+            backend::jimeng_templates::save_jimeng_template_reference,
+            backend::video_matting::start_canvas_video_matting,
+            backend::short_drama_video_depth::start_short_drama_video_depth,
+            backend::video_upscale::start_canvas_video_upscale,
+            backend::video_retake::start_canvas_video_retake,
+            backend::video_retake::get_canvas_video_retake,
+            backend::video_retake::resume_canvas_video_retake,
+            backend::video_retake::cancel_canvas_video_retake,
             backend::video_edit_source::release_video_edit_source,
             backend::video_clip_render::fonts::list_clip_fonts,
             backend::video_clip_render::fonts::prepare_clip_font,
@@ -570,6 +881,8 @@ pub fn run() {
             commands::normalize_cover_image,
             commands::read_brand_design_image,
             commands::export_brand_design_bundle,
+            backend::canvas_group_archive::export_canvas_group_archive,
+            backend::media_export::export_media_artifact,
             commands::list_brand_models,
             commands::save_brand_model_version,
             commands::approve_brand_model_version,
@@ -581,6 +894,14 @@ pub fn run() {
             commands::get_macos_delta_update_status,
             commands::install_prepared_macos_delta_update,
             commands::list_generation_tasks,
+            commands::list_canvas_history_media,
+            commands::remove_canvas_history_media,
+            commands::parse_canvas_upload_document,
+            commands::list_liblib_history,
+            commands::set_liblib_history_token,
+            commands::import_liblib_history_media,
+            commands::read_liblib_toolbox,
+            commands::materialize_liblib_toolbox_media,
             commands::get_generation_task,
             commands::get_generation_task_progress,
             commands::cancel_generation_task,
@@ -588,6 +909,8 @@ pub fn run() {
             commands::recover_generation_tasks,
             commands::query_video_task_now,
             commands::list_remote_video_tasks,
+            commands::restore_remote_video,
+            commands::list_asset_library_accounts,
             commands::list_assets,
             commands::count_assets_by_kind,
             commands::refresh_asset_cover,
@@ -618,6 +941,10 @@ pub fn run() {
             commands::save_existing_asset_to_library,
             commands::verify_generation_material,
             commands::list_local_base64_assets,
+            commands::list_local_asset_tags,
+            commands::remove_canvas_uploaded_media,
+            commands::create_local_asset_tag,
+            commands::update_local_asset_metadata,
             commands::refresh_local_base64_asset_media,
             commands::list_local_base64_asset_groups,
             commands::create_local_base64_asset_group,
@@ -646,6 +973,9 @@ pub fn run() {
             commands::cancel_video_frame_extraction,
             commands::retry_video_frame_extraction,
             commands::probe_video_preparation,
+            backend::video_depth::start_video_depth,
+            backend::video_depth::get_video_depth,
+            backend::video_depth::cancel_video_depth,
             commands::start_video_preparation,
             commands::start_video_frame_crop,
             commands::get_video_preparation_job,
@@ -655,8 +985,20 @@ pub fn run() {
             commands::rename_video_preparation_output,
             backend::thumbnail::create_media_thumbnail,
             commands::backend_health,
-        ])
-        .build(tauri::generate_context!())
+            ];
+            move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
+                if canvas_license::REQUIRED
+                    && !canvas_license::allowed_without_creation(invoke.message.command())
+                    && !invoke.message.webview_ref().try_state::<backend::BackendState>()
+                        .is_some_and(|state| state.license.require_creation().is_ok())
+                {
+                    invoke.resolver.reject(canvas_license::creation_error().payload());
+                    return true;
+                }
+                commands(invoke)
+            }
+        })
+        .build(context)
         .expect("error while building tauri application")
         .run(|_app_handle, event| {
             // 应用退出兜底：非 Windows 平台没有 Job 对象，渲染子进程组
@@ -664,6 +1006,7 @@ pub fn run() {
             // 否则退出后会留下孤儿进程。Windows 侧由 Job 的
             // KILL_ON_JOB_CLOSE 自动完成，这里是空实现。
             if matches!(event, tauri::RunEvent::Exit) {
+                backend::general_settings::cleanup_on_exit();
                 backend::process_tree::ProcessTree::kill_all();
             }
             if matches!(event, tauri::RunEvent::Ready) {

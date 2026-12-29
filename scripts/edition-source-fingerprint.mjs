@@ -14,11 +14,13 @@ const SHA256 = /^[a-f0-9]{64}$/;
 const VERSION = /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/;
 const REQUIRED_FILES = [
   "package.json",
-  "pnpm-lock.yaml",
+  "bun.lock",
   "index.html",
+  "create.html",
+  "bunfig.toml",
   "tsconfig.json",
   "tsconfig.node.json",
-  "vite.config.ts",
+  "scripts/frontend.ts",
   "src-tauri/build.rs",
   "src-tauri/Cargo.toml",
   "src-tauri/Cargo.lock",
@@ -27,7 +29,6 @@ const REQUIRED_FILES = [
 const OPTIONAL_FILES = [
   "vitest.config.ts",
   ".npmrc",
-  "pnpm-workspace.yaml",
   "rust-toolchain",
   "rust-toolchain.toml",
   ".env",
@@ -36,7 +37,9 @@ const OPTIONAL_FILES = [
   ".env.production.local",
   "scripts/tauri-build.mjs",
   "scripts/tauri-build-edition.mjs",
+  "scripts/prepare-windows-nsis.mjs",
   "scripts/edition-source-fingerprint.mjs",
+  "src-tauri/tauri.nsisbi.conf.json",
   "scripts/install-macos.sh",
   "scripts/install-macos.command",
   "scripts/install-macos-postinstall.sh",

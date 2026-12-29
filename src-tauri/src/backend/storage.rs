@@ -1,12 +1,14 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     path::Path,
     sync::{Mutex, MutexGuard},
     time::Duration,
 };
 
 use chrono::Utc;
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, params, params_from_iter};
+use rusqlite::{
+    Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -14,17 +16,20 @@ use uuid::Uuid;
 use super::{
     error::{BackendError, BackendResult},
     model_schema::{
-        RequestDialect, default_model_schema, operations_from_schema,
+        MOYU_KLING_IMAGE_PROFILE,
+        RequestDialect, SEEDANCE_25_FLASH_DISPLAY_NAME, SEEDANCE_25_FLASH_MODEL,
+        default_model_schema, operations_from_schema,
         provider_scoped_model_definition_id, refresh_gemini_image_parameter_defaults,
         refresh_legacy_image_parameter_defaults, schema_for_enabled_operations,
     },
+    provider::CapturedHttpResponse,
     types::{
         CanvasDocumentRecord, CanvasDocumentSummary, GenerationAttemptRecord, GenerationOperation,
         GenerationProgressResult, GenerationResultRecord, GenerationTaskCursor,
         GenerationTaskDetail, GenerationTaskEvent, GenerationTaskListQuery, GenerationTaskPage,
         GenerationTaskProgress, GenerationTaskStatus, GenerationTaskSummary, MediaType,
         ModelDefinition, ProviderCallRecord, ProviderConnection, ProviderModelBinding,
-        ProviderTokenGroup, QueryHealth, ReplaceProviderModelBindingsCommand,
+        ProviderTokenGroup, QueryHealth, RemoteModelOption, SetProviderModelEnabledCommand,
         SaveCanvasDocumentCommand, SaveStatus, StagingAssetImportTarget, StagingCleanupCandidate,
         StagingJobRecord, StagingStatus, TextGenerationOutputRecord, TokenUsage, TosStagingConfig,
         UpsertProviderConnectionCommand, UpsertProviderTokenGroupCommand, WorkspaceUiPrefs,
@@ -64,6 +69,10 @@ mod frame_extraction;
 #[path = "storage/long_video.rs"]
 mod long_video;
 
+#[path = "storage/canvas_projects.rs"]
+mod canvas_projects;
+pub use canvas_projects::{CanvasProjectAction, CanvasProjectLibrary};
+
 pub use generation_lifecycle::{
     GenerationLifecycleFact, GenerationOperationalEvent, GenerationRemoteObservation,
     GenerationTaskLifecycle, PersistedTaskTransition, PersistedTaskTransitionEvent,
@@ -90,6 +99,28 @@ CREATE TABLE IF NOT EXISTS local_base64_assets (
 
 CREATE INDEX IF NOT EXISTS idx_local_base64_assets_created
   ON local_base64_assets(created_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS canvas_local_asset_uploads (
+  canvas_id TEXT NOT NULL,
+  asset_id TEXT NOT NULL REFERENCES local_base64_assets(id) ON DELETE CASCADE,
+  PRIMARY KEY (canvas_id, asset_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_canvas_local_asset_uploads_asset ON canvas_local_asset_uploads(asset_id);
+
+CREATE TABLE IF NOT EXISTS local_asset_tags (
+  name TEXT PRIMARY KEY
+);
+
+INSERT OR IGNORE INTO local_asset_tags(name) VALUES ('角色'), ('场景'), ('物品'), ('风格'), ('音效'), ('3D-BOX');
+
+CREATE TABLE IF NOT EXISTS local_asset_tag_assignments (
+  asset_id TEXT NOT NULL REFERENCES local_base64_assets(id) ON DELETE CASCADE,
+  tag TEXT NOT NULL REFERENCES local_asset_tags(name) ON DELETE CASCADE,
+  PRIMARY KEY(asset_id, tag)
+);
+
+CREATE INDEX IF NOT EXISTS idx_local_asset_tag_assignments_tag ON local_asset_tag_assignments(tag, asset_id);
 
 -- 本机素材分组（文件夹语义）。删除分组时把成员置回未分组，不删除素材正文，
 -- 因此不加外键约束：旧库经 ALTER TABLE 补列无法携带外键，行为以代码事务为准。
@@ -119,6 +150,7 @@ CREATE TABLE IF NOT EXISTS provider_connections (
   base_url TEXT NOT NULL,
   api_key_ref TEXT NOT NULL,
   enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -138,6 +170,7 @@ CREATE TABLE IF NOT EXISTS provider_model_bindings (
   enabled_operations_json TEXT NOT NULL,
   remote_model_id TEXT,
   enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
   token_group TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -153,6 +186,14 @@ CREATE TABLE IF NOT EXISTS provider_token_groups (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   UNIQUE(provider_connection_id, group_name)
+);
+
+CREATE TABLE IF NOT EXISTS provider_model_catalogs (
+  provider_connection_id TEXT NOT NULL REFERENCES provider_connections(id) ON DELETE CASCADE,
+  token_group TEXT NOT NULL,
+  refresh_id TEXT NOT NULL,
+  models_json TEXT NOT NULL DEFAULT '[]',
+  PRIMARY KEY (provider_connection_id, token_group)
 );
 
 CREATE TABLE IF NOT EXISTS generation_tasks (
@@ -276,6 +317,13 @@ CREATE TABLE IF NOT EXISTS generation_result_names (
   FOREIGN KEY(task_id, result_index) REFERENCES generation_results(task_id, result_index)
 );
 
+CREATE TABLE IF NOT EXISTS canvas_history_removed_results (
+  task_id TEXT NOT NULL,
+  result_index INTEGER NOT NULL,
+  PRIMARY KEY(task_id, result_index),
+  FOREIGN KEY(task_id, result_index) REFERENCES generation_results(task_id, result_index)
+);
+
 CREATE INDEX IF NOT EXISTS idx_canvas_documents_updated
   ON canvas_documents(updated_at DESC, id);
 
@@ -357,7 +405,7 @@ const DEFAULT_PROVIDER_CONNECTIONS: [(&str, &str, &str, &str); 9] = [
     (
         "provider-moyu-ai",
         "魔芋AI",
-        "https://www.moyu.info/",
+        "https://www.moyu.cn/",
         "moyu_v1",
     ),
     (
@@ -478,12 +526,14 @@ impl Storage {
         connection.pragma_update(None, "foreign_keys", "ON")?;
         connection.execute_batch(SCHEMA)?;
         connection.execute_batch(brand_models::SCHEMA)?;
+        connection.execute_batch(canvas_projects::SCHEMA)?;
         connection.execute(
             "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (1, ?1)",
             params![now_ms()],
         )?;
         migrate_generation_tasks_tokens(&connection)?;
         migrate_provider_token_groups(&connection)?;
+        migrate_generation_availability(&connection)?;
         migrate_staging_jobs_adjustment(&connection)?;
         migrate_staging_jobs_overseas_db_id(&connection)?;
         migrate_staging_jobs_overseas_submitted_at(&connection)?;
@@ -561,6 +611,21 @@ impl Storage {
         })
     }
 
+    /// Sync the WAL before a paid dispatch or an acknowledgment is considered durable.
+    /// The mutex owner keeps other writes on their usual policy.
+    fn with_durable_submission<T>(
+        connection: &mut Connection,
+        write: impl FnOnce(&mut Connection) -> BackendResult<T>,
+    ) -> BackendResult<T> {
+        let previous: i64 = connection.pragma_query_value(None, "synchronous", |row| row.get(0))?;
+        connection.pragma_update(None, "synchronous", "FULL")?;
+        let result = write(connection);
+        if let Err(error) = connection.pragma_update(None, "synchronous", previous) {
+            tauri_plugin_log::log::warn!("could not restore SQLite sync policy after durable submission: {error}");
+        }
+        result
+    }
+
     fn seed_model_definitions(&self) -> BackendResult<()> {
         let models = [
             (
@@ -613,6 +678,21 @@ impl Storage {
                     "doubao-seedance-2-5-260628",
                     &[GenerationOperation::VideoGeneration],
                 ),
+            ),
+            (
+                "doubao-seedance-2-6-261215",
+                "Seedance 2.6",
+                Some("doubao-seedance-2-6-261215"),
+                default_model_schema(
+                    "doubao-seedance-2-6-261215",
+                    &[GenerationOperation::VideoGeneration],
+                ),
+            ),
+            (
+                SEEDANCE_25_FLASH_MODEL,
+                SEEDANCE_25_FLASH_DISPLAY_NAME,
+                Some(SEEDANCE_25_FLASH_MODEL),
+                default_model_schema(SEEDANCE_25_FLASH_MODEL, &[GenerationOperation::VideoGeneration]),
             ),
         ];
 
@@ -668,11 +748,7 @@ impl Storage {
     /// 把历史版本遗留的裸模型 ID 绑定一次性迁移为规范作用域 ID
     /// （`remote::{provider_connection_id}::{remote_model_id}`）。
     ///
-    /// 早期版本允许把远程模型 ID 直接当作模型定义 ID 保存，前端恢复已保存模型时会把
-    /// 这种裸 ID 原样回传给 `replace_provider_model_bindings`，触发后端
-    /// 「selected model definition must be scoped to its provider connection」校验失败。
-    /// 迁移只重写 provider_model_bindings 指向的模型定义 ID，并同步创建/更新对应作用域
-    /// definition（保留旧 definition 行以避免破坏生成任务快照等历史引用）。
+    /// 更新绑定的 definition ID，并保留旧 definition 供历史任务的快照使用。
     fn migrate_legacy_model_bindings(&self) -> BackendResult<()> {
         let bindings = self.list_bindings(None)?;
         let mut connection = self.lock()?;
@@ -809,6 +885,25 @@ impl Storage {
             );
             refresh_legacy_image_parameter_defaults(&mut repaired, &identity);
             refresh_gemini_image_parameter_defaults(&mut repaired, &identity);
+            if repaired.pointer("/text_to_image/requestProfileId").and_then(Value::as_str)
+                == Some(MOYU_KLING_IMAGE_PROFILE)
+                || repaired.get("video_generation").is_some_and(|operation|
+                    matches!(
+                        super::gateway_profile::GatewayProfile::from_operation_schema(operation),
+                        Some(
+                            super::gateway_profile::GatewayProfile::HappyWan
+                                | super::gateway_profile::GatewayProfile::Magi2
+                        )
+                    ))
+            {
+                // Preserve the user's opt-in and token route when correcting a misclassified model.
+                let enabled_operations = serde_json::to_string(&operations_from_schema(&repaired))?;
+                transaction.execute(
+                    "UPDATE provider_model_bindings SET enabled_operations_json = ?1, updated_at = ?2
+                     WHERE model_definition_id = ?3 AND enabled = 1 AND enabled_operations_json <> ?1",
+                    params![enabled_operations, timestamp, definition.id],
+                )?;
+            }
             if repaired != definition.operations {
                 transaction.execute(
                     "UPDATE model_definitions SET operations_json = ?1, updated_at = ?2 WHERE id = ?3",
@@ -832,7 +927,16 @@ impl Storage {
     ) -> BackendResult<ProviderConnection> {
         let timestamp = now_ms();
         let api_key_ref = format!("provider:{}:api-key", command.id);
-        self.lock()?.execute(
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        transaction.execute(
+            "DELETE FROM provider_model_catalogs WHERE provider_connection_id IN (
+               SELECT id FROM provider_connections
+               WHERE id = ?1 AND (adapter_id <> ?2 OR base_url <> ?3)
+             )",
+            params![command.id, command.adapter_id, command.base_url],
+        )?;
+        transaction.execute(
             "INSERT INTO provider_connections
              (id, display_name, adapter_id, base_url, api_key_ref, enabled, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
@@ -852,6 +956,8 @@ impl Storage {
                 timestamp
             ],
         )?;
+        transaction.commit()?;
+        drop(connection);
         self.get_provider_connection(&command.id)
     }
 
@@ -859,7 +965,7 @@ impl Storage {
         self.lock()?
             .query_row(
                 "SELECT id, display_name, adapter_id, base_url, api_key_ref, enabled,
-                        created_at, updated_at
+                        created_at, updated_at, paused
                  FROM provider_connections WHERE id = ?1",
                 params![id],
                 provider_from_row,
@@ -872,11 +978,43 @@ impl Storage {
         let connection = self.lock()?;
         let mut statement = connection.prepare(
             "SELECT id, display_name, adapter_id, base_url, api_key_ref, enabled,
-                    created_at, updated_at
+                    created_at, updated_at, paused
              FROM provider_connections ORDER BY display_name COLLATE NOCASE, id",
         )?;
         let rows = statement.query_map([], provider_from_row)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// A pause is separate from the saved connection and operation configuration.
+    /// Saving either configuration must not bring a paused model back into the catalog.
+    pub fn set_generation_paused(
+        &self,
+        provider_id: &str,
+        model_id: Option<&str>,
+        paused: bool,
+    ) -> BackendResult<()> {
+        let connection = self.lock()?;
+        let updated = if let Some(model_id) = model_id {
+            connection.execute(
+                "UPDATE provider_model_bindings SET paused = ?3, updated_at = ?4
+                 WHERE provider_connection_id = ?1 AND model_definition_id = ?2 AND enabled = 1",
+                params![provider_id, model_id, paused, now_ms()],
+            )?
+        } else {
+            connection.execute(
+                "UPDATE provider_connections SET paused = ?2, updated_at = ?3
+                 WHERE id = ?1 AND enabled = 1",
+                params![provider_id, paused, now_ms()],
+            )?
+        };
+        if updated == 0 {
+            return Err(BackendError::NotFound(
+                model_id.map_or_else(|| format!("provider connection {provider_id}"), |model_id| {
+                    format!("configured provider/model binding {provider_id}/{model_id}")
+                }),
+            ));
+        }
+        Ok(())
     }
 
     pub fn list_model_definitions(&self) -> BackendResult<Vec<ModelDefinition>> {
@@ -907,7 +1045,7 @@ impl Storage {
         self.lock()?
             .query_row(
                 "SELECT provider_connection_id, model_definition_id, enabled_operations_json,
-                        remote_model_id, enabled, token_group, created_at, updated_at
+                        remote_model_id, enabled, token_group, created_at, updated_at, paused
                  FROM provider_model_bindings
                  WHERE provider_connection_id = ?1 AND model_definition_id = ?2",
                 params![provider_connection_id, model_definition_id],
@@ -928,12 +1066,12 @@ impl Storage {
         let connection = self.lock()?;
         let sql = if provider_connection_id.is_some() {
             "SELECT provider_connection_id, model_definition_id, enabled_operations_json,
-                    remote_model_id, enabled, token_group, created_at, updated_at
+                    remote_model_id, enabled, token_group, created_at, updated_at, paused
              FROM provider_model_bindings WHERE provider_connection_id = ?1
              ORDER BY model_definition_id"
         } else {
             "SELECT provider_connection_id, model_definition_id, enabled_operations_json,
-                    remote_model_id, enabled, token_group, created_at, updated_at
+                    remote_model_id, enabled, token_group, created_at, updated_at, paused
              FROM provider_model_bindings ORDER BY provider_connection_id, model_definition_id"
         };
         let mut statement = connection.prepare(sql)?;
@@ -945,97 +1083,155 @@ impl Storage {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
-    pub fn replace_provider_model_bindings(
+    pub fn begin_provider_model_catalog_refresh(
         &self,
-        command: &ReplaceProviderModelBindingsCommand,
-    ) -> BackendResult<Vec<ProviderModelBinding>> {
-        // 端点属于供应商连接：保存模型时按本连接的适配器把请求契约落到对应方言上。
-        let dialect = RequestDialect::for_adapter(
-            &self
-                .get_provider_connection(&command.provider_connection_id)?
-                .adapter_id,
-        );
+        provider: &ProviderConnection,
+        token_group: Option<&str>,
+    ) -> BackendResult<String> {
+        let refresh_id = Uuid::new_v4().to_string();
+        let updated = self.lock()?.execute(
+            "INSERT INTO provider_model_catalogs (provider_connection_id, token_group, refresh_id)
+             SELECT id, ?2, ?3 FROM provider_connections
+             WHERE id = ?1 AND adapter_id = ?4 AND base_url = ?5
+             ON CONFLICT(provider_connection_id, token_group) DO UPDATE
+             SET refresh_id = excluded.refresh_id",
+            params![
+                provider.id, token_group.unwrap_or_default(), refresh_id,
+                provider.adapter_id, provider.base_url
+            ],
+        )?;
+        if updated == 0 {
+            return Err(BackendError::Conflict("供应商连接已变更，请重新拉取模型。".into()));
+        }
+        Ok(refresh_id)
+    }
 
+    pub fn save_provider_model_catalog(
+        &self,
+        provider_id: &str,
+        token_group: Option<&str>,
+        refresh_id: &str,
+        models: &[RemoteModelOption],
+    ) -> BackendResult<()> {
+        let models_json = serde_json::to_string(models)?;
+        // Keep the previous snapshot until its refresh succeeds. Reject late
+        // responses after a newer refresh or a connection/credential change.
+        let updated = self.lock()?.execute(
+            "UPDATE provider_model_catalogs SET models_json = ?4
+             WHERE provider_connection_id = ?1 AND token_group = ?2 AND refresh_id = ?3",
+            params![provider_id, token_group.unwrap_or_default(), refresh_id, models_json],
+        )?;
+        if updated == 0 {
+            return Err(BackendError::Conflict("模型拉取已失效，请重新拉取模型。".into()));
+        }
+        Ok(())
+    }
+
+    pub fn list_discovered_provider_models(
+        &self,
+        provider_id: &str,
+        catalog_token_group: Option<&str>,
+    ) -> BackendResult<Vec<RemoteModelOption>> {
+        let snapshots = {
+            let connection = self.lock()?;
+            let mut statement = connection.prepare(
+                "SELECT token_group, models_json FROM provider_model_catalogs
+                 WHERE provider_connection_id = ?1 AND (?2 IS NULL OR token_group = ?2)
+                 ORDER BY token_group",
+            )?;
+            statement.query_map(params![provider_id, catalog_token_group], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?.collect::<Result<Vec<_>, _>>()?
+        };
+        let mut seen = HashSet::new();
+        let mut models = Vec::new();
+        for (group, models_json) in snapshots {
+            let group = if group.is_empty() { None } else { Some(group) };
+            for mut model in serde_json::from_str::<Vec<RemoteModelOption>>(&models_json)? {
+                if seen.insert(model.id.clone()) {
+                    model.enabled = false;
+                    model.token_group = group.clone();
+                    model.model_definition_id = provider_scoped_model_definition_id(provider_id, &model.id);
+                    models.push(model);
+                }
+            }
+        }
+        Ok(models)
+    }
+
+    pub fn set_provider_model_enabled(
+        &self,
+        command: &SetProviderModelEnabledCommand,
+        operation_schema: &Value,
+        operations: &[GenerationOperation],
+    ) -> BackendResult<ProviderModelBinding> {
+        let model_id = provider_scoped_model_definition_id(
+            &command.provider_connection_id, &command.remote_model_id,
+        );
         let timestamp = now_ms();
         let mut connection = self.lock()?;
         let transaction = connection.transaction()?;
         transaction.execute(
-            "UPDATE provider_model_bindings
-             SET enabled = 0, updated_at = ?2
-             WHERE provider_connection_id = ?1 AND (remote_model_id IS NULL OR remote_model_id <> ?3)",
-            params![command.provider_connection_id, timestamp, super::model_schema::ATLASCLOUD_REGION_EDIT_BINDING],
+            "INSERT INTO model_definitions
+             (id, display_name, remote_model_id, operations_json, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+             ON CONFLICT(id) DO UPDATE SET
+               display_name = excluded.display_name,
+               operations_json = excluded.operations_json,
+               updated_at = excluded.updated_at
+             WHERE ?6",
+            params![
+                model_id, command.display_name, command.remote_model_id,
+                serde_json::to_string(operation_schema)?, timestamp, command.enabled
+            ],
         )?;
-
-        for selection in &command.selections {
-            let operation_schema = if selection.enabled {
-                schema_for_enabled_operations(
-                    &selection.operation_schema,
-                    &selection.remote_model_id,
-                    &selection.enabled_operations,
-                    dialect,
-                )
-            } else {
-                selection.operation_schema.clone()
-            };
-            transaction.execute(
-                "INSERT INTO model_definitions
-                 (id, display_name, remote_model_id, operations_json, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)
-                 ON CONFLICT(id) DO UPDATE SET
-                   display_name = excluded.display_name,
-                   remote_model_id = excluded.remote_model_id,
-                   operations_json = excluded.operations_json,
-                   updated_at = excluded.updated_at",
-                params![
-                    selection.model_definition_id,
-                    selection.display_name,
-                    selection.remote_model_id,
-                    serde_json::to_string(&operation_schema)?,
-                    timestamp,
-                ],
-            )?;
-
-            let mut operations = selection
-                .enabled_operations
-                .iter()
-                // 契约里不存在的操作不能留在绑定上：方言按模型家族删掉了某个操作
-                // （例如 Atlas Cloud 的编辑成员没有文生图形态）时，绑定若仍声称
-                // 支持它，任务开始只会报一句「模型定义未声明该操作」。这里以最终
-                // 契约为准，把这类操作一起去掉。
-                .filter(|operation| operation_schema.get(operation.as_str()).is_some())
-                .map(|operation| operation.as_str())
-                .collect::<Vec<_>>();
-            operations.sort_unstable();
-            operations.dedup();
-            let enabled = selection.enabled && !operations.is_empty();
-            transaction.execute(
-                "INSERT INTO provider_model_bindings
-                 (provider_connection_id, model_definition_id, enabled_operations_json,
-                  remote_model_id, enabled, token_group, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
-                 ON CONFLICT(provider_connection_id, model_definition_id) DO UPDATE SET
-                   enabled_operations_json = excluded.enabled_operations_json,
-                   remote_model_id = excluded.remote_model_id,
-                   enabled = excluded.enabled,
-                   token_group = excluded.token_group,
-                   updated_at = excluded.updated_at",
-                params![
-                    command.provider_connection_id,
-                    selection.model_definition_id,
-                    serde_json::to_string(&operations)?,
-                    selection.remote_model_id,
-                    enabled,
-                    selection.token_group,
-                    timestamp,
-                ],
-            )?;
-        }
+        // Keep the model contract when turning off a previously enabled model.
+        transaction.execute(
+            "INSERT INTO provider_model_bindings
+             (provider_connection_id, model_definition_id, enabled_operations_json,
+              remote_model_id, enabled, token_group, created_at, updated_at, paused)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 0)
+             ON CONFLICT(provider_connection_id, model_definition_id) DO UPDATE SET
+               enabled_operations_json = CASE WHEN excluded.enabled THEN excluded.enabled_operations_json
+                                              ELSE provider_model_bindings.enabled_operations_json END,
+               enabled = excluded.enabled OR provider_model_bindings.enabled,
+               paused = NOT excluded.enabled AND provider_model_bindings.enabled,
+               token_group = excluded.token_group,
+               updated_at = excluded.updated_at",
+            params![
+                command.provider_connection_id, model_id, serde_json::to_string(operations)?,
+                command.remote_model_id, command.enabled, command.token_group, timestamp
+            ],
+        )?;
         transaction.commit()?;
         drop(connection);
+        self.get_binding(&command.provider_connection_id, &model_id)
+    }
 
-        let mut bindings = self.list_bindings(Some(&command.provider_connection_id))?;
-        bindings.retain(|binding| binding.remote_model_id.as_deref() != Some(super::model_schema::ATLASCLOUD_REGION_EDIT_BINDING));
-        Ok(bindings)
+    pub fn pause_models_for_key_change(
+        &self,
+        provider_id: &str,
+        token_group: Option<&str>,
+        save_key: impl FnOnce() -> BackendResult<()>,
+    ) -> BackendResult<()> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        transaction.execute(
+            "DELETE FROM provider_model_catalogs WHERE provider_connection_id = ?1 AND token_group = ?2",
+            params![provider_id, token_group.unwrap_or_default()],
+        )?;
+        transaction.execute(
+            "UPDATE provider_model_bindings SET paused = 1, updated_at = ?3
+             WHERE provider_connection_id = ?1 AND token_group IS ?2 AND enabled = 1
+               AND (remote_model_id IS NULL OR remote_model_id <> ?4)",
+            params![
+                provider_id, token_group, now_ms(),
+                super::model_schema::ATLASCLOUD_REGION_EDIT_BINDING,
+            ],
+        )?;
+        save_key()?;
+        transaction.commit()?;
+        Ok(())
     }
 
     /// 供应商连接下的令牌分组（同一供应商内按令牌区分模型的凭据作用域）。
@@ -1179,10 +1375,14 @@ impl Storage {
                  WHERE provider_connection_id = ?1 AND group_name = ?2",
                 params![provider_connection_id, group_name],
             )?;
-            // 被删除分组的模型绑定回到供应商默认令牌（主 API Key）。
+            transaction.execute(
+                "DELETE FROM provider_model_catalogs WHERE provider_connection_id = ?1 AND token_group = ?2",
+                params![provider_connection_id, group_name],
+            )?;
+            // 回到供应商默认令牌后，必须重新手动启用。
             transaction.execute(
                 "UPDATE provider_model_bindings
-                 SET token_group = NULL, updated_at = ?1
+                 SET token_group = NULL, paused = enabled, updated_at = ?1
                  WHERE provider_connection_id = ?2 AND token_group = ?3",
                 params![now_ms(), provider_connection_id, group_name],
             )?;
@@ -1212,14 +1412,20 @@ impl Storage {
     }
 
     fn insert_task(&self, task: NewTask<'_>) -> BackendResult<()> {
-        let timestamp = now_ms();
         let mut connection = self.lock()?;
+        Self::with_durable_submission(&mut connection, |connection| Self::insert_task_in(connection, task))
+    }
+
+    fn insert_task_in(connection: &mut Connection, task: NewTask<'_>) -> BackendResult<()> {
+        let timestamp = now_ms();
         let transaction = connection.transaction()?;
         if let Some(source_task_id) = task
             .logical_request
             .get("seedanceDraftSourceTaskId")
             .and_then(Value::as_str)
         {
+            let resolution = task.logical_request.pointer("/parameters/resolution")
+                .and_then(Value::as_str).unwrap_or("1080p");
             let existing: Option<String> = transaction
                 .query_row(
                     /*
@@ -1248,6 +1454,7 @@ impl Storage {
                      */
                     "SELECT id FROM generation_tasks
                  WHERE json_extract(logical_request_json, '$.seedanceDraftSourceTaskId') = ?1
+                   AND COALESCE(json_extract(logical_request_json, '$.parameters.resolution'), '1080p') = ?2
                    AND status != 'failed'
                    AND (
                         status != 'cancelled'
@@ -1261,7 +1468,7 @@ impl Storage {
                        SELECT 1 FROM provider_calls c WHERE c.task_id = generation_tasks.id
                          AND c.sent_at IS NOT NULL AND COALESCE(c.dispatch_failed, 0) = 0
                    )) LIMIT 1",
-                    params![source_task_id],
+                    params![source_task_id, resolution],
                     |row| row.get(0),
                 )
                 .optional()?;
@@ -1311,6 +1518,7 @@ impl Storage {
     pub fn seedance_draft_final_task_id(
         &self,
         source_task_id: &str,
+        resolution: &str,
     ) -> BackendResult<Option<String>> {
         /*
          * 「草稿对应的正片任务」——口径与上面的阻断条件**必须一致**：
@@ -1325,6 +1533,7 @@ impl Storage {
             .query_row(
                 "SELECT id FROM generation_tasks
              WHERE json_extract(logical_request_json, '$.seedanceDraftSourceTaskId') = ?1
+               AND COALESCE(json_extract(logical_request_json, '$.parameters.resolution'), '1080p') = ?2
                AND status != 'failed'
                AND (
                     status != 'cancelled'
@@ -1338,7 +1547,7 @@ impl Storage {
                    SELECT 1 FROM provider_calls c WHERE c.task_id = generation_tasks.id
                      AND c.sent_at IS NOT NULL AND COALESCE(c.dispatch_failed, 0) = 0
                )) ORDER BY created_at DESC LIMIT 1",
-                params![source_task_id],
+                params![source_task_id, resolution],
                 |row| row.get(0),
             )
             .optional()?)
@@ -1400,7 +1609,7 @@ impl Storage {
 
     fn mark_incomplete_results_interrupted(&self) -> BackendResult<Vec<GenerationResultRecord>> {
         let mut connection = self.lock()?;
-        let transaction = connection.transaction()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut records = {
             let mut statement = transaction.prepare(
                 "SELECT task_id, result_index, media_type, remote_task_id, source_json,
@@ -1409,6 +1618,7 @@ impl Storage {
                         (SELECT name FROM generation_result_names n WHERE n.task_id = generation_results.task_id AND n.result_index = generation_results.result_index)
                  FROM generation_results
                  WHERE save_status IN ('pending', 'writing')
+                    OR (save_status = 'interrupted' AND json_extract(error_json, '$.kind') = 'process_interrupted')
                  ORDER BY task_id, result_index",
             )?;
             statement
@@ -1416,6 +1626,7 @@ impl Storage {
                 .collect::<Result<Vec<_>, _>>()?
         };
         for record in &mut records {
+            if record.save_status == SaveStatus::Interrupted { continue; }
             let timestamp = now_ms();
             record.save_status = SaveStatus::Interrupted;
             record.error = Some(json!({
@@ -1450,20 +1661,46 @@ impl Storage {
         Ok(records)
     }
 
-    pub fn last_successful_submit_response(&self, task_id: &str) -> BackendResult<String> {
+    pub fn image_result_response(&self, task_id: &str, call_id: Option<&str>) -> BackendResult<(String, CapturedHttpResponse)> {
         self.lock()?
             .query_row(
-                "SELECT raw_response FROM provider_calls
-                 WHERE task_id = ?1 AND phase = 'submit'
+                "SELECT id, http_status, response_headers_json, raw_response, phase FROM provider_calls
+                 WHERE task_id = ?1 AND phase IN ('submit', 'observe') AND (?2 IS NULL OR id = ?2)
                    AND http_status BETWEEN 200 AND 299 AND raw_response IS NOT NULL
                  ORDER BY response_received_at DESC, rowid DESC LIMIT 1",
-                params![task_id],
-                |row| row.get(0),
+                params![task_id, call_id],
+                |row| Ok((row.get(4)?, captured_response_from_row(row)?)),
             )
             .optional()?
-            .ok_or_else(|| {
-                BackendError::NotFound(format!("successful submit response for task {task_id}"))
-            })
+            .ok_or_else(|| BackendError::NotFound(format!("successful image response for task {task_id}")))
+    }
+
+    pub fn unfinished_provider_receipt(
+        &self, task_id: &str, phase: &str,
+    ) -> BackendResult<Option<(String, CapturedHttpResponse)>> {
+        Ok(self.lock()?.query_row(
+            "SELECT c.id, c.http_status, c.response_headers_json, c.raw_response, a.id
+             FROM provider_calls c
+             JOIN generation_attempts a ON a.task_id = c.task_id AND a.id = c.attempt_id
+             WHERE c.rowid = (SELECT rowid FROM provider_calls WHERE task_id = ?1 AND phase = ?2 ORDER BY rowid DESC LIMIT 1)
+               AND a.phase = ?2 AND a.finished_at IS NULL
+               AND c.sent_at IS NOT NULL AND c.response_received_at IS NOT NULL
+               AND c.http_status BETWEEN 200 AND 299 AND c.raw_response IS NOT NULL",
+            params![task_id, phase],
+            |row| Ok((row.get(4)?, captured_response_from_row(row)?)),
+        ).optional()?)
+    }
+
+    pub fn may_have_dispatched_submission(&self, task_id: &str) -> BackendResult<bool> {
+        Ok(self.lock()?.query_row(
+            "SELECT EXISTS (
+               SELECT 1 FROM provider_calls
+               WHERE task_id = ?1 AND phase IN ('submit', 'text_generation')
+                 AND sent_at IS NOT NULL AND dispatch_failed = 0
+             )",
+            [task_id],
+            |row| row.get(0),
+        )?)
     }
 
     pub fn last_successful_observe_response(&self, task_id: &str) -> BackendResult<Option<String>> {
@@ -1479,10 +1716,19 @@ impl Storage {
 
     pub fn save_canvas_document(
         &self,
-        command: &SaveCanvasDocumentCommand,
+        command: SaveCanvasDocumentCommand,
     ) -> BackendResult<CanvasDocumentRecord> {
+        let document_json = serde_json::to_string(&command.document)?;
         let mut connection = self.lock()?;
-        let transaction = connection.transaction()?;
+        // Compare the revision after taking the write lock, including across app processes.
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let trashed: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM canvas_project_locations WHERE canvas_id = ?1 AND trashed_at IS NOT NULL)",
+            [&command.id], |row| row.get(0),
+        )?;
+        if trashed {
+            return Err(BackendError::Conflict("画布已移入回收站，恢复后可以继续编辑。".into()));
+        }
         let existing = transaction
             .query_row(
                 "SELECT revision, created_at FROM canvas_documents WHERE id = ?1",
@@ -1494,16 +1740,10 @@ impl Storage {
         if let Some(expected_revision) = command.expected_revision {
             let expected_revision = checked_sql_integer(expected_revision, "expectedRevision")?;
             if expected_revision != current_revision {
-                /*
-                 * 冲突文案必须是中文人话：这条会直接显示在画布的状态栏上，
-                 * 英文 + 内部画布 id 对用户没有意义（画布 id 是机器内部标识）。
-                 * 也要说清「怎么办」——多半是另一个实例同时改了同一张画布。
-                 */
-                return Err(BackendError::Conflict(format!(
-                    "画布已在别处被修改（预期版本 {expected_revision}，当前版本 {current_revision}）。\
-                     请关闭另一个正在打开这张画布的窗口后重试；若要保留本窗口的改动，\
-                     请先复制画布内容再重新载入。"
-                )));
+                return Err(BackendError::CanvasRevisionConflict {
+                    expected_revision,
+                    current_revision,
+                });
             }
         }
         let revision = current_revision.checked_add(1).ok_or_else(|| {
@@ -1525,22 +1765,29 @@ impl Storage {
             params![
                 command.id,
                 command.title,
-                serde_json::to_string(&command.document)?,
+                document_json,
                 revision,
                 created_at,
                 timestamp
             ],
         )?;
         transaction.commit()?;
-        drop(connection);
-        self.get_canvas_document(&command.id)
+        Ok(CanvasDocumentRecord {
+            id: command.id,
+            title: command.title,
+            document: command.document,
+            revision: revision as u64,
+            created_at,
+            updated_at: timestamp,
+        })
     }
 
     pub fn get_canvas_document(&self, id: &str) -> BackendResult<CanvasDocumentRecord> {
         self.lock()?
             .query_row(
                 "SELECT id, title, document_json, revision, created_at, updated_at
-                 FROM canvas_documents WHERE id = ?1",
+                 FROM canvas_documents WHERE id = ?1
+                 AND NOT EXISTS(SELECT 1 FROM canvas_project_locations WHERE canvas_id = ?1 AND trashed_at IS NOT NULL)",
                 params![id],
                 canvas_document_from_row,
             )
@@ -1552,7 +1799,9 @@ impl Storage {
         let connection = self.lock()?;
         let mut statement = connection.prepare(
             "SELECT id, title, revision, created_at, updated_at
-             FROM canvas_documents ORDER BY updated_at DESC, id",
+             FROM canvas_documents
+             WHERE NOT EXISTS(SELECT 1 FROM canvas_project_locations WHERE canvas_id = canvas_documents.id AND trashed_at IS NOT NULL)
+             ORDER BY updated_at DESC, id",
         )?;
         let rows = statement.query_map([], |row| {
             Ok(CanvasDocumentSummary {
@@ -1569,16 +1818,7 @@ impl Storage {
     pub fn delete_canvas_document(&self, id: &str) -> BackendResult<()> {
         let mut connection = self.lock()?;
         let transaction = connection.transaction()?;
-        // 画布没了，在途生成任务不能继续向供应商轮询、继续把产物写进磁盘：
-        // 同一个事务里把这些任务收敛成 cancelled 终态。
-        // 已成功/已失败/已中断的历史任务保持原样，历史不能丢。
-        cancel_canvas_generation_tasks(&transaction, id, now_ms())?;
-        // 长视频主任务属于这个画布：画布删了还留着整份镜头清单（含提示词正文）就是纯粹的垃圾数据。
-        transaction.execute(
-            "DELETE FROM long_video_jobs WHERE canvas_id = ?1",
-            params![id],
-        )?;
-        transaction.execute("DELETE FROM canvas_documents WHERE id = ?1", params![id])?;
+        delete_canvas_data(&transaction, id)?;
         transaction.commit()?;
         Ok(())
     }
@@ -1731,13 +1971,120 @@ impl Storage {
                 serde_json::from_value::<TextGenerationOutputRecord>(value).map_err(json_sql_error)
             })
             .transpose()?;
+        let logical_request = parse_json_column(logical)?;
+        let submission_rejected = if logical_request["videoPromptReverse"].as_bool() == Some(true)
+            && matches!(summary.status, GenerationTaskStatus::Failed | GenerationTaskStatus::Unknown | GenerationTaskStatus::Interrupted)
+        {
+            // A dispatched request with no response may have reached the provider.
+            let accepted_or_unconfirmed: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM provider_calls WHERE task_id = ?1 AND phase = 'text_generation'
+                 AND sent_at IS NOT NULL AND dispatch_failed = 0
+                 AND (http_status IS NULL OR http_status BETWEEN 200 AND 299))",
+                params![task_id],
+                |row| row.get(0),
+            )?;
+            Some(!accepted_or_unconfirmed)
+        } else {
+            None
+        };
         Ok(GenerationTaskProgress {
             summary,
-            logical_request: parse_json_column(logical)?,
+            logical_request,
             results,
             text_output,
             final_error: final_error.map(parse_json_column).transpose()?,
+            submission_rejected,
         })
+    }
+
+    pub fn list_canvas_history_media(
+        &self,
+        media_type: Option<MediaType>,
+        page: u32,
+        page_size: u32,
+        canvas_id: Option<&str>,
+        oldest_first: bool,
+        include_unsaved_video: bool,
+    ) -> BackendResult<super::types::CanvasHistoryMediaPage> {
+        use super::types::{CanvasHistoryMediaItem, CanvasHistoryMediaPage};
+
+        let connection = self.lock()?;
+        let media_type = media_type.map(MediaType::as_str);
+        let limit = i64::from(page_size.clamp(1, 60));
+        let offset = i64::from(page.saturating_sub(1)) * limit;
+        let from = "FROM generation_results r
+                    JOIN generation_tasks t ON t.id = r.task_id";
+        let predicate = "WHERE r.media_type IN ('image', 'video', 'audio')
+                           AND ((r.save_status = 'succeeded' AND r.final_path <> '')
+                                OR (?2 AND r.media_type = 'video'))
+                           AND (?1 IS NULL OR t.canvas_id = ?1)
+                           AND NOT EXISTS (SELECT 1 FROM canvas_history_removed_results removed
+                               WHERE removed.task_id = r.task_id AND removed.result_index = r.result_index)";
+        let kind_totals = connection.query_row(
+            &format!(
+                "SELECT COUNT(CASE WHEN r.media_type = 'image' THEN 1 END),
+                        COUNT(CASE WHEN r.media_type = 'video' THEN 1 END),
+                        COUNT(CASE WHEN r.media_type = 'audio' THEN 1 END)
+                 {from} {predicate}"
+            ),
+            params![canvas_id, include_unsaved_video],
+            |row| {
+                Ok(super::types::LocalAssetKindTotals {
+                    image: nonnegative_integer(row, 0)?,
+                    video: nonnegative_integer(row, 1)?,
+                    audio: nonnegative_integer(row, 2)?,
+                })
+            },
+        )?;
+        let total = match media_type {
+            Some("image") => kind_totals.image,
+            Some("video") => kind_totals.video,
+            Some("audio") => kind_totals.audio,
+            Some(_) => 0,
+            None => kind_totals.image + kind_totals.video + kind_totals.audio,
+        } as i64;
+        let direction = if oldest_first { "ASC" } else { "DESC" };
+        let mut statement = connection.prepare(&format!(
+            "SELECT r.task_id, r.result_index, r.final_path,
+                    COALESCE(n.name, json_extract(t.logical_request_json, '$.outputName')),
+                    t.created_at, r.media_type, t.canvas_id, t.source_node_id,
+                    r.save_status, substr(json_extract(r.error_json, '$.message'), 1, 500)
+             {from}
+             LEFT JOIN generation_result_names n
+                ON n.task_id = r.task_id AND n.result_index = r.result_index
+             {predicate}
+               AND (?3 IS NULL OR r.media_type = ?3)
+             ORDER BY t.created_at {direction}, r.task_id ASC, r.result_index ASC
+             LIMIT ?4 OFFSET ?5"
+        ))?;
+        let items = statement
+            .query_map(params![canvas_id, include_unsaved_video, media_type, limit, offset], |row| {
+                Ok(CanvasHistoryMediaItem {
+                    task_id: row.get(0)?,
+                    result_index: row.get(1)?,
+                    final_path: row.get(2)?,
+                    display_name: row.get(3)?,
+                    created_at: row.get(4)?,
+                    media_type: parse_media_type(row.get(5)?)?,
+                    canvas_id: row.get(6)?,
+                    source_node_id: row.get(7)?,
+                    save_status: parse_save_status(row.get(8)?)?,
+                    error: row.get(9)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(CanvasHistoryMediaPage { items, total, kind_totals })
+    }
+
+    pub fn remove_canvas_history_media(&self, task_id: &str, result_index: u32) -> BackendResult<()> {
+        self.lock()?.execute(
+            "INSERT OR IGNORE INTO canvas_history_removed_results (task_id, result_index)
+             SELECT task_id, result_index FROM generation_results
+             WHERE task_id = ?1 AND result_index = ?2 AND save_status = 'succeeded'
+               AND media_type IN ('image', 'video', 'audio') AND final_path IS NOT NULL",
+            params![task_id, result_index],
+        )?;
+        Ok(())
     }
 
     pub fn list_tasks(&self, query: &GenerationTaskListQuery) -> BackendResult<GenerationTaskPage> {
@@ -1787,11 +2134,24 @@ impl Storage {
         Ok(())
     }
 
-    pub fn list_nonterminal_tasks(&self) -> BackendResult<Vec<TaskExecutionRecord>> {
+    pub fn list_generation_recovery_tasks(&self) -> BackendResult<Vec<TaskExecutionRecord>> {
         let connection = self.lock()?;
         let mut statement = connection.prepare(
             "SELECT id FROM generation_tasks
              WHERE status IN ('created','submitting','retry_wait','queued','running')
+                OR (status = 'unknown'
+                    AND (json_extract(final_error_json, '$.kind') = 'process_interrupted'
+                         OR json_extract(final_error_json, '$.details.submissionReceiptSaved') = 1)
+                    AND EXISTS (SELECT 1 FROM provider_calls c
+                                JOIN generation_attempts a ON a.id = c.attempt_id AND a.task_id = c.task_id
+                                WHERE c.task_id = generation_tasks.id
+                                AND a.phase = c.phase AND a.finished_at IS NULL
+                                AND c.phase IN ('submit', 'text_generation') AND c.http_status BETWEEN 200 AND 299
+                                AND c.raw_response IS NOT NULL))
+                OR (status = 'failed' AND remote_task_id IS NOT NULL
+                    AND json_extract(final_error_json, '$.kind') = 'database'
+                    AND (json_extract(final_error_json, '$.details.sqliteExtendedCode') & 255) IN (5, 6)
+                    AND EXISTS (SELECT 1 FROM generation_attempts a WHERE a.task_id = generation_tasks.id AND a.phase = 'observe'))
              ORDER BY created_at",
         )?;
         let ids = statement
@@ -1884,15 +2244,31 @@ impl Storage {
         Ok(())
     }
 
-    pub fn get_workspace_ui_prefs(&self) -> BackendResult<WorkspaceUiPrefs> {
+    pub fn get_application_setting(&self, key: &str) -> BackendResult<Option<String>> {
         let value = self
             .lock()?
             .query_row(
                 "SELECT value_json FROM application_settings WHERE key = ?1",
-                params![Self::WORKSPACE_UI_SETTING_KEY],
+                params![key],
                 |row| row.get::<_, String>(0),
             )
             .optional()?;
+        Ok(value)
+    }
+
+    pub fn set_application_setting(&self, key: &str, value_json: &str) -> BackendResult<()> {
+        self.lock()?.execute(
+            "INSERT INTO application_settings(key, value_json, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json,
+               updated_at = excluded.updated_at",
+            params![key, value_json, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_workspace_ui_prefs(&self) -> BackendResult<WorkspaceUiPrefs> {
+        let value = self.get_application_setting(Self::WORKSPACE_UI_SETTING_KEY)?;
         match value {
             Some(value) => Ok(serde_json::from_str(&value).unwrap_or_default()),
             None => Ok(WorkspaceUiPrefs::default()),
@@ -2422,12 +2798,16 @@ impl Storage {
     ///
     /// 对象键是每次上传新生成的（`build_object_key` 用新 UUID），旧对象的回收结论
     /// 不能套到新对象上。
-    pub fn reset_staging_cleanup_state(&self, id: &str) -> BackendResult<()> {
+    pub fn reset_staging_cleanup_state(
+        &self,
+        id: &str,
+        cleanup_not_before: Option<i64>,
+    ) -> BackendResult<()> {
         self.lock()?.execute(
             "UPDATE staging_jobs SET cleanup_done_at = NULL, cleanup_retry_count = 0,
-                    cleanup_next_at = NULL
+                    cleanup_next_at = ?2
              WHERE id = ?1",
-            params![id],
+            params![id, cleanup_not_before],
         )?;
         Ok(())
     }
@@ -2476,6 +2856,14 @@ pub fn now_ms() -> i64 {
 /// 终态任务（已成功/已失败/已中断/已取消）保持原样，历史不能丢。
 ///
 /// 必须与删除画布行放在同一个 transaction 里：要么两者都生效，要么都不生效。
+fn delete_canvas_data(transaction: &Transaction<'_>, id: &str) -> BackendResult<usize> {
+    // Permanent deletion retains completed generation history.
+    cancel_canvas_generation_tasks(transaction, id, now_ms())?;
+    transaction.execute("DELETE FROM long_video_jobs WHERE canvas_id = ?1", [id])?;
+    transaction.execute("DELETE FROM canvas_local_asset_uploads WHERE canvas_id = ?1", [id])?;
+    Ok(transaction.execute("DELETE FROM canvas_documents WHERE id = ?1", [id])?)
+}
+
 fn cancel_canvas_generation_tasks(
     transaction: &Transaction<'_>,
     canvas_id: &str,
@@ -2671,6 +3059,33 @@ fn migrate_provider_token_groups(connection: &Connection) -> BackendResult<()> {
 /// 1. `local_base64_assets` 缺 `group_id` 列时 ALTER 补齐（NULL = 未分组）；
 /// 2. `local_base64_asset_groups` 表与分组名唯一索引由 SCHEMA 的 IF NOT EXISTS 保证，
 ///    但 `group_id` 过滤索引必须等旧库补完列后才能建，放在这里统一执行。
+fn migrate_generation_availability(connection: &Connection) -> BackendResult<()> {
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    for (table, alter) in [
+        (
+            "provider_connections",
+            "ALTER TABLE provider_connections
+             ADD COLUMN paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1))",
+        ),
+        (
+            "provider_model_bindings",
+            "ALTER TABLE provider_model_bindings
+             ADD COLUMN paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1))",
+        ),
+    ] {
+        let exists: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = 'paused')",
+            [table],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            transaction.execute(alter, [])?;
+        }
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
 fn migrate_local_base64_asset_groups(connection: &Connection) -> BackendResult<()> {
     let mut statement = connection.prepare("PRAGMA table_info(local_base64_assets)")?;
     let has_group_column = statement
@@ -2843,13 +3258,15 @@ fn migrate_remove_panqu_provider_connections(connection: &Connection) -> Backend
 }
 
 fn provider_from_row(row: &Row<'_>) -> rusqlite::Result<ProviderConnection> {
+    let paused: bool = row.get(8)?;
     Ok(ProviderConnection {
         id: row.get(0)?,
         display_name: row.get(1)?,
         adapter_id: row.get(2)?,
         base_url: row.get(3)?,
         api_key_ref: row.get(4)?,
-        enabled: row.get(5)?,
+        enabled: row.get::<_, bool>(5)? && !paused,
+        paused,
         created_at: row.get(6)?,
         updated_at: row.get(7)?,
     })
@@ -2874,12 +3291,15 @@ fn binding_from_row(row: &Row<'_>) -> rusqlite::Result<ProviderModelBinding> {
         .into_iter()
         .map(|operation| GenerationOperation::try_from(operation.as_str()).map_err(text_sql_error))
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let configured: bool = row.get(4)?;
+    let paused = configured && row.get::<_, bool>(8)?;
     Ok(ProviderModelBinding {
         provider_connection_id: row.get(0)?,
         model_definition_id: row.get(1)?,
         enabled_operations: operations,
         remote_model_id: row.get(3)?,
-        enabled: row.get(4)?,
+        enabled: configured && !paused,
+        paused,
         token_group: row.get(5)?,
         created_at: row.get(6)?,
         updated_at: row.get(7)?,
@@ -2908,14 +3328,17 @@ fn task_summary_sql(where_clause: &str) -> String {
                 provider_connection_id, provider_display_name_snapshot, model_definition_id,
                 remote_model_id_snapshot, remote_task_id, progress, tokens_json,
                 created_at, updated_at, completed_at,
-                json_extract(logical_request_json, '$.outputName'), adapter_id_snapshot
+                json_extract(logical_request_json, '$.outputName'), adapter_id_snapshot, base_url_snapshot
          FROM generation_tasks {where_clause}"
     )
 }
 
 fn task_summary_from_row(row: &Row<'_>) -> rusqlite::Result<GenerationTaskSummary> {
-    let operation: String = row.get(3)?;
-    let status: String = row.get(4)?;
+    let operation = parse_operation(row.get(3)?)?;
+    let status = parse_task_status(row.get(4)?)?;
+    let adapter_id_snapshot: String = row.get(17)?;
+    let base_url_snapshot: String = row.get(18)?;
+    let remote_task_id: Option<String> = row.get(10)?;
     let health: String = row.get(5)?;
     let tokens: Option<String> = row.get(12)?;
     let tokens = tokens
@@ -2927,15 +3350,18 @@ fn task_summary_from_row(row: &Row<'_>) -> rusqlite::Result<GenerationTaskSummar
         id: row.get(0)?,
         canvas_id: row.get(1)?,
         source_node_id: row.get(2)?,
-        operation: parse_operation(operation)?,
-        status: parse_task_status(status)?,
+        operation,
+        status,
         query_health: parse_query_health(health)?,
         provider_connection_id: row.get(6)?,
         provider_display_name_snapshot: row.get(7)?,
         model_definition_id: row.get(8)?,
-        adapter_id_snapshot: row.get(17)?,
+        can_cancel_upstream: super::provider_adapter::ark_can_cancel_video(
+            &adapter_id_snapshot, &base_url_snapshot, operation, status, remote_task_id.as_deref(),
+        ),
+        adapter_id_snapshot,
         remote_model_id_snapshot: row.get(9)?,
-        remote_task_id: row.get(10)?,
+        remote_task_id,
         progress: row.get(11)?,
         tokens,
         created_at: row.get(13)?,
@@ -2956,6 +3382,16 @@ fn attempt_from_row(row: &Row<'_>) -> rusqlite::Result<GenerationAttemptRecord> 
         backoff_ms: optional_nonnegative_integer(row, 6)?,
         outcome: row.get(7)?,
         error: error.map(parse_json_column).transpose()?,
+    })
+}
+
+fn captured_response_from_row(row: &Row<'_>) -> rusqlite::Result<CapturedHttpResponse> {
+    Ok(CapturedHttpResponse {
+        call_id: row.get(0)?,
+        status: row.get(1)?,
+        headers: row.get::<_, Option<String>>(2)?
+            .and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or(Value::Null),
+        body: row.get(3)?,
     })
 }
 

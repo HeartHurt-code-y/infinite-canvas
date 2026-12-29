@@ -1,9 +1,12 @@
 //! Native smart editing. Every render has a durable identity; reading a job never submits work.
 mod agent;
+mod rough;
+mod speech;
 mod timeline;
 pub mod fonts;
 mod typography;
 pub use agent::{ClipAgentRequest, ClipAgentReceipt};
+pub use speech::{ClipSpeechMedia, ClipSpeechReference};
 pub use timeline::{ClipTransition, ClipTimelineSettings};
 use std::{collections::HashMap, io::Write as _, path::{Path, PathBuf}, process::Stdio,
     sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::Duration};
@@ -56,6 +59,8 @@ pub struct StartClipRender {
     #[serde(default)]
     pub agent: Option<ClipAgentRequest>,
     #[serde(default)] pub settings: ClipTimelineSettings,
+    #[serde(default)]
+    pub short_drama_assembly: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -152,7 +157,16 @@ impl ClipRenderService {
         command.request_id = Uuid::parse_str(&command.request_id).map_err(|_| invalid("剪辑请求身份无效"))?.to_string();
         super::video_clip::validate_params(&command.params)?;
         command.settings.validate()?;
-        if command.agent.is_none() { validate_clips(&command.clips, command.planner.is_some())?; }
+        if command.short_drama_assembly {
+            if command.planner.is_some() || command.agent.is_some() || !command.settings.local_only {
+                return Err(invalid("短剧成片只接受本地合成任务"));
+            }
+            // Remake projects accept 250 minutes of originals. Allow render duration
+            // rounding and edits without widening limits for the interactive editor.
+            validate_clips_with_limits(&command.clips, 200, 18_000.0)?;
+        } else if command.agent.is_none() {
+            validate_clips(&command.clips, command.planner.is_some())?;
+        }
         if command.canvas_id.trim().is_empty() || command.source_node_id.trim().is_empty() || command.name.trim().is_empty() || command.name.chars().count() > 120 {
             return Err(invalid("请提供画布、节点与有效的成片名称"));
         }
@@ -240,7 +254,7 @@ impl ClipRenderService {
           if let Some(cancel) = self.inner.running.lock().map_err(|_| invalid("剪辑运行状态暂不可用"))?.get(id) { cancel.store(true, Ordering::SeqCst); }
           if let Some(task_id) = &job.planner_task_id {
             match self.inner.tasks.get_progress(task_id) {
-                Ok(progress) if !progress.summary.status.is_terminal() => { self.inner.tasks.cancel(task_id)?; },
+                Ok(progress) if !progress.summary.status.is_terminal() => { self.inner.tasks.stop_locally(task_id)?; },
                 Ok(_) | Err(BackendError::NotFound(_)) => {},
                 Err(error) => return Err(error),
             }
@@ -320,7 +334,7 @@ impl ClipRenderService {
             }
             let deadline = tokio::time::Instant::now() + Duration::from_secs(1800);
             let raw = loop {
-                if cancel.load(Ordering::SeqCst) { self.inner.tasks.cancel(&task_id)?; check_cancel(cancel)?; }
+                if cancel.load(Ordering::SeqCst) { self.inner.tasks.stop_locally(&task_id)?; check_cancel(cancel)?; }
                 let detail = self.inner.tasks.get(&task_id)?;
                 if let Some(output) = detail.text_output { break output.raw_model_output; }
                 if detail.summary.status.is_terminal() { return Err(invalid("剪辑规划没有得到完整结果，请到生成历史查看原任务；不会自动重发")); }
@@ -409,7 +423,10 @@ impl ClipRenderService {
 fn active(status: &str) -> bool { matches!(status, "queued" | "preparing" | "analyzing" | "planning" | "generating" | "rendering" | "verifying") }
 fn check_cancel(cancel: &AtomicBool) -> BackendResult<()> { if cancel.load(Ordering::SeqCst) { Err(invalid("剪辑已取消")) } else { Ok(()) } }
 fn validate_clips(clips: &[ClipEdit], planner: bool) -> BackendResult<()> {
-    if clips.is_empty() || clips.len() > 60 { return Err(invalid("请添加1至60段视频")); }
+    validate_clips_with_limits(clips, 60, if planner { 18_000.0 } else { 300.1 })
+}
+fn validate_clips_with_limits(clips: &[ClipEdit], limit: usize, max_seconds: f64) -> BackendResult<()> {
+    if clips.is_empty() || clips.len() > limit { return Err(invalid(format!("请添加1至{limit}段视频"))); }
     let mut total = 0.0;
     for clip in clips {
         if clip.transition.as_ref().is_some_and(|t| !matches!(t.kind.as_str(), "fade" | "black" | "white") || !t.seconds.is_finite() || !(0.04..=2.0).contains(&t.seconds)) {
@@ -423,7 +440,7 @@ fn validate_clips(clips: &[ClipEdit], planner: bool) -> BackendResult<()> {
         total += clip.end - clip.start;
     }
     let overlaps: f64 = clips.windows(2).map(|pair| timeline::overlap(&pair[0], &pair[1])).sum();
-    if total - overlaps > if planner { 18000.0 } else { 300.1 } { return Err(invalid("剪辑总时长过长，请减少或裁短素材")); }
+    if total - overlaps > max_seconds { return Err(invalid("剪辑总时长过长，请减少或裁短素材")); }
     Ok(())
 }
 fn dimensions(params: &VideoClipParams) -> (u32, u32) {

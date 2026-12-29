@@ -55,13 +55,20 @@ function isOnlineFeed(key) {
 export function assertOnlineObjectKey(key) {
   if (typeof key !== "string" || key.includes("\\") || key.includes("%"))
     throw new Error("Invalid online object key");
+  const deltaPrefix = `${TOS_UPDATES_PREFIX}/mac-delta/`;
+  if (key.startsWith(deltaPrefix)) {
+    const relative = key.slice(deltaPrefix.length);
+    if (/^objects\/[a-f0-9]{64}$/.test(relative) ||
+      /^\d+\.\d+\.\d+\/darwin-aarch64\/manifest\.json$/.test(relative)) return key;
+    throw new Error("Object is outside the macOS delta release scope");
+  }
   for (const [platform, arch] of Object.entries(ONLINE_PLATFORMS)) {
     const prefix = onlinePrefix(platform);
     const relative = key.startsWith(prefix) ? key.slice(prefix.length) : "";
     if (relative === "latest.json" || /^backups\/[a-f0-9]{64}\.json$/.test(relative)) return key;
     const artifact =
       platform === "windows-x86_64"
-        ? `^无限画布_${VERSION}_${arch}-online-setup\\.exe(?:\\.sig)?$`
+        ? `^无限画布_${VERSION}_${arch}-online-(?:setup|update|upgrade)\\.exe(?:\\.sig)?$`
         : `^无限画布_${VERSION}_${arch}-online(?:\\.app\\.tar\\.gz(?:\\.sig)?|\\.dmg|\\.pkg)$`;
     if (
       new RegExp(artifact).test(relative) ||
@@ -282,8 +289,11 @@ export async function createOnlineUpdateTransport({
   environment = process.env,
   configLoader = loadOnlinePublishConfig,
   request = requestOnlineObject,
+  multipartThreshold = 32 * 1024 * 1024,
   onProgress = console.log,
 } = {}) {
+  if (!Number.isSafeInteger(multipartThreshold) || multipartThreshold < PART_SIZE)
+    throw new Error("Invalid online multipart threshold");
   const authenticationFeedKey = `${onlinePrefix(platform)}latest.json`;
   const config = configLoader({ root, environment });
   // Try the same base64-console compatibility as the existing project publisher.
@@ -380,6 +390,32 @@ export async function createOnlineUpdateTransport({
       !SHA256.test(expectedSha256)
     )
       throw new Error("Invalid exact public verification identity");
+    if (key.startsWith(onlinePrefix("windows-x86_64")) && key.endsWith("-online-setup.exe")) {
+      // Bind a bounded public download probe to the immutable upload's recorded identity.
+      const head = await headObject({ objectKey: key });
+      if (head?.size !== expectedSize || head.sha256 !== expectedSha256 || !head.etag)
+        throw new Error("Windows installer upload metadata does not match the release");
+      const probe = await request({
+        url,
+        method: "GET",
+        headers: {
+          "accept-encoding": "identity",
+          "cache-control": "no-cache",
+          "if-match": head.etag,
+          range: "bytes=0-0",
+        },
+        maxBytes: 1,
+      });
+      if (
+        probe.status !== 206 ||
+        probe.size !== 1 ||
+        probe.headers["content-range"] !== `bytes 0-0/${expectedSize}` ||
+        probe.etag !== head.etag ||
+        probe.headers["x-tos-meta-sha256"] !== head.sha256
+      )
+        throw new Error("Public Windows installer range or upload metadata mismatch");
+      return head;
+    }
     const result = await request({
       url,
       method: "GET",
@@ -427,6 +463,15 @@ export async function createOnlineUpdateTransport({
     const isFeed = isOnlineFeed(objectKey);
     if (!isFeed && ifNoneMatch !== "*")
       throw new Error("Release payloads and backups are immutable");
+    if (objectKey === `${onlinePrefix("windows-x86_64")}latest.json`) {
+      const feed = JSON.parse(bytes?.toString("utf8") ?? "null");
+      const url = feed?.platforms?.["windows-x86_64"]?.url;
+      const prefix = onlinePrefix("windows-x86_64");
+      if (!new RegExp(`^${VERSION}$`).test(feed?.version) ||
+          !["setup", "upgrade"].some(kind =>
+            url === onlineObjectUrl(`${prefix}无限画布_${feed.version}_x64-online-${kind}.exe`)))
+        throw new Error("Windows online feed must offer a full installer or an upgrade with automatic fallback");
+    }
     const digest = metadata?.sha256;
     if (!SHA256.test(digest ?? ""))
       throw new Error("Online write needs an exact SHA-256 metadata value");
@@ -451,7 +496,7 @@ export async function createOnlineUpdateTransport({
     if (localPath) for await (const chunk of createReadStream(localPath)) hash.update(chunk);
     else hash.update(bytes);
     if (hash.digest("hex") !== digest) throw new Error("Online payload changed before upload");
-    if (size <= 32 * 1024 * 1024 || !localPath) {
+    if (size <= multipartThreshold || !localPath) {
       if (!localPath && size > MAX_SMALL_BYTES)
         throw new Error("Online JSON write exceeds its byte budget");
       const result = await signedRequest("PUT", objectKey, {

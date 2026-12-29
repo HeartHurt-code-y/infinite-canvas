@@ -29,7 +29,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/34d3d85fa99949b39a48c980f844ad31?versionUuid=d3a2aec98c1641d59f444ce0c2a4ae23"
+      "sourceUrl": "https://www.liblib.art/modelinfo/34d3d85fa99949b39a48c980f844ad31?versionUuid=d3a2aec98c1641d59f444ce0c2a4ae23",
+      "squareOrder": 38,
+      "author": "鱿鱼chill",
+      "commercial": true
     },
     {
       "uuid": "b5a4ecc4b88149ab894ad617c1d93fe9",
@@ -57,7 +60,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/b5a4ecc4b88149ab894ad617c1d93fe9?versionUuid=1ab02829f6e744c88d95576f80c87c32"
+      "sourceUrl": "https://www.liblib.art/modelinfo/b5a4ecc4b88149ab894ad617c1d93fe9?versionUuid=1ab02829f6e744c88d95576f80c87c32",
+      "squareOrder": 44,
+      "author": "可可大王",
+      "commercial": true
     },
     {
       "uuid": "5d3da66e98e74107abf0ab9679790f27",
@@ -85,7 +91,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/5d3da66e98e74107abf0ab9679790f27?versionUuid=21cd6725c9b540c0971047df318b9fa2"
+      "sourceUrl": "https://www.liblib.art/modelinfo/5d3da66e98e74107abf0ab9679790f27?versionUuid=21cd6725c9b540c0971047df318b9fa2",
+      "squareOrder": 41,
+      "author": "AI萨大法官",
+      "commercial": true
     },
     {
       "uuid": "90c315c72a4d442aa956b824045c3e5a",
@@ -119,7 +128,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/90c315c72a4d442aa956b824045c3e5a?versionUuid=4007452d4db84a06872d9249d1d02d08"
+      "sourceUrl": "https://www.liblib.art/modelinfo/90c315c72a4d442aa956b824045c3e5a?versionUuid=4007452d4db84a06872d9249d1d02d08",
+      "squareOrder": 61,
+      "author": "AI搬砖侠",
+      "commercial": true
     },
     {
       "uuid": "533a81c2788f46fc994f595dcbead1ab",
@@ -147,7 +159,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/533a81c2788f46fc994f595dcbead1ab?versionUuid=a28e7729d6db4b59b4876ed9c1cc1910"
+      "sourceUrl": "https://www.liblib.art/modelinfo/533a81c2788f46fc994f595dcbead1ab?versionUuid=a28e7729d6db4b59b4876ed9c1cc1910",
+      "squareOrder": 40,
+      "author": "AI萨大法官",
+      "commercial": true
     },
     {
       "uuid": "fcc7bec4d7064f72a32105999c7357d0",
@@ -173,7 +188,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/fcc7bec4d7064f72a32105999c7357d0?versionUuid=a6fa373acfcf41c6b78ad942743f01d9"
+      "sourceUrl": "https://www.liblib.art/modelinfo/fcc7bec4d7064f72a32105999c7357d0?versionUuid=a6fa373acfcf41c6b78ad942743f01d9",
+      "squareOrder": 43,
+      "author": "捏捏AI",
+      "commercial": true
     },
     {
       "uuid": "3a686ea431bb473f835167be23ed248c",
@@ -207,7 +225,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/3a686ea431bb473f835167be23ed248c?versionUuid=0d65795869e24bf399857931f396ff72"
+      "sourceUrl": "https://www.liblib.art/modelinfo/3a686ea431bb473f835167be23ed248c?versionUuid=0d65795869e24bf399857931f396ff72",
+      "squareOrder": 60,
+      "author": "汪往旺",
+      "commercial": true
     },
     {
       "uuid": "4fec256fd7e749e1a54ce060a89651c7",
@@ -244,7 +265,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/4fec256fd7e749e1a54ce060a89651c7?versionUuid=632bf3c04b084eefb896a5f95b548cb4"
+      "sourceUrl": "https://www.liblib.art/modelinfo/4fec256fd7e749e1a54ce060a89651c7?versionUuid=632bf3c04b084eefb896a5f95b548cb4",
+      "squareOrder": 39,
+      "author": "omom",
+      "commercial": true
     },
     {
       "uuid": "495570fc2c6d4c5c8cf0bde5a9e8b906",
@@ -270,7 +294,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/495570fc2c6d4c5c8cf0bde5a9e8b906?versionUuid=feee540271e6467e9d8521b3d984e156"
+      "sourceUrl": "https://www.liblib.art/modelinfo/495570fc2c6d4c5c8cf0bde5a9e8b906?versionUuid=feee540271e6467e9d8521b3d984e156",
+      "squareOrder": 30,
+      "author": "vibe fckuing",
+      "commercial": true
     },
     {
       "uuid": "f5a2ed2644f248b89f04e01d1466c875",
@@ -298,7 +325,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/f5a2ed2644f248b89f04e01d1466c875?versionUuid=4aa82694cd6242a7a9d1acafc6aa376b"
+      "sourceUrl": "https://www.liblib.art/modelinfo/f5a2ed2644f248b89f04e01d1466c875?versionUuid=4aa82694cd6242a7a9d1acafc6aa376b",
+      "squareOrder": 76,
+      "author": "鱿鱼chill",
+      "commercial": true
     },
     {
       "uuid": "673b518b25174a838f2583e32bfb68d6",
@@ -326,7 +356,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/673b518b25174a838f2583e32bfb68d6?versionUuid=af3425c04d30450c86ae87ff82f867d4"
+      "sourceUrl": "https://www.liblib.art/modelinfo/673b518b25174a838f2583e32bfb68d6?versionUuid=af3425c04d30450c86ae87ff82f867d4",
+      "squareOrder": 56,
+      "author": "汪往旺",
+      "commercial": true
     },
     {
       "uuid": "2eb4cb4ea8754fc9af8bd78a2edd91a7",
@@ -360,7 +393,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/2eb4cb4ea8754fc9af8bd78a2edd91a7?versionUuid=4f0d62e149cf40fbaa07fa1daff05c43"
+      "sourceUrl": "https://www.liblib.art/modelinfo/2eb4cb4ea8754fc9af8bd78a2edd91a7?versionUuid=4f0d62e149cf40fbaa07fa1daff05c43",
+      "squareOrder": 58,
+      "author": "vibe fckuing",
+      "commercial": true
     },
     {
       "uuid": "22288c145cde4e7daf27ac0501850c46",
@@ -385,7 +421,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/22288c145cde4e7daf27ac0501850c46?versionUuid=006dbc3031064e5dbcd9febafc18c02f"
+      "sourceUrl": "https://www.liblib.art/modelinfo/22288c145cde4e7daf27ac0501850c46?versionUuid=006dbc3031064e5dbcd9febafc18c02f",
+      "squareOrder": 42,
+      "author": "捏捏AI",
+      "commercial": true
     },
     {
       "uuid": "d8df24a6ab254bc1b7ced20c49309824",
@@ -414,7 +453,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/d8df24a6ab254bc1b7ced20c49309824?versionUuid=788d2ce5a68e4742900b4b0f68e83739"
+      "sourceUrl": "https://www.liblib.art/modelinfo/d8df24a6ab254bc1b7ced20c49309824?versionUuid=788d2ce5a68e4742900b4b0f68e83739",
+      "squareOrder": 49,
+      "author": "大葱同学",
+      "commercial": true
     },
     {
       "uuid": "35e7d6963fc44257a4c8ba5e25716c77",
@@ -442,7 +484,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/35e7d6963fc44257a4c8ba5e25716c77?versionUuid=7d2f44994812429f84e3a65c9f76927a"
+      "sourceUrl": "https://www.liblib.art/modelinfo/35e7d6963fc44257a4c8ba5e25716c77?versionUuid=7d2f44994812429f84e3a65c9f76927a",
+      "squareOrder": 48,
+      "author": "捏捏AI",
+      "commercial": true
     },
     {
       "uuid": "d68061f72a644589970397900bd54cb9",
@@ -476,7 +521,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/d68061f72a644589970397900bd54cb9?versionUuid=8a479592efa840df9c98878465865461"
+      "sourceUrl": "https://www.liblib.art/modelinfo/d68061f72a644589970397900bd54cb9?versionUuid=8a479592efa840df9c98878465865461",
+      "squareOrder": 62,
+      "author": "没有工作的天",
+      "commercial": true
     },
     {
       "uuid": "6f684240ac5f4e2c931f3351f7b4410d",
@@ -502,7 +550,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/6f684240ac5f4e2c931f3351f7b4410d?versionUuid=b90e1dd2847b4adca35a312022981b53"
+      "sourceUrl": "https://www.liblib.art/modelinfo/6f684240ac5f4e2c931f3351f7b4410d?versionUuid=b90e1dd2847b4adca35a312022981b53",
+      "squareOrder": 72,
+      "author": "凌晨四点实验室",
+      "commercial": true
     },
     {
       "uuid": "b93156a679df45b788e21a708f52ec6b",
@@ -530,7 +581,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/b93156a679df45b788e21a708f52ec6b?versionUuid=313ae1ad9fc946009921b6c5cd33cbc5"
+      "sourceUrl": "https://www.liblib.art/modelinfo/b93156a679df45b788e21a708f52ec6b?versionUuid=313ae1ad9fc946009921b6c5cd33cbc5",
+      "squareOrder": 74,
+      "author": "AI萨大法官",
+      "commercial": true
     },
     {
       "uuid": "524585349f184d0eaf0dd549d005e61d",
@@ -558,7 +612,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/524585349f184d0eaf0dd549d005e61d?versionUuid=05fc5f12b4ef40479da69e396ee5a4bd"
+      "sourceUrl": "https://www.liblib.art/modelinfo/524585349f184d0eaf0dd549d005e61d?versionUuid=05fc5f12b4ef40479da69e396ee5a4bd",
+      "squareOrder": 51,
+      "author": "可可大王",
+      "commercial": true
     },
     {
       "uuid": "9a4e4b8c501548868f7d8b8549c73620",
@@ -592,7 +649,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/9a4e4b8c501548868f7d8b8549c73620?versionUuid=e0c79dedc7f14d7aa73ce9210ee1df4a"
+      "sourceUrl": "https://www.liblib.art/modelinfo/9a4e4b8c501548868f7d8b8549c73620?versionUuid=e0c79dedc7f14d7aa73ce9210ee1df4a",
+      "squareOrder": 52,
+      "author": "江户川阿伟",
+      "commercial": true
     },
     {
       "uuid": "07faf57627d64b84824451e12113a562",
@@ -626,7 +686,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/07faf57627d64b84824451e12113a562?versionUuid=7895c64e5b6246ee8201d9d2b6bcfbf8"
+      "sourceUrl": "https://www.liblib.art/modelinfo/07faf57627d64b84824451e12113a562?versionUuid=7895c64e5b6246ee8201d9d2b6bcfbf8",
+      "squareOrder": 36,
+      "author": "消息免打扰",
+      "commercial": true
     },
     {
       "uuid": "50138b4de38148398884c09a5220fe47",
@@ -660,7 +723,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/50138b4de38148398884c09a5220fe47?versionUuid=ddea02f6a9df495fb67e88000bec32b1"
+      "sourceUrl": "https://www.liblib.art/modelinfo/50138b4de38148398884c09a5220fe47?versionUuid=ddea02f6a9df495fb67e88000bec32b1",
+      "squareOrder": 69,
+      "author": "凌晨四点实验室",
+      "commercial": true
     },
     {
       "uuid": "02008fc6414d404390818f03d5d0f494",
@@ -694,7 +760,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/02008fc6414d404390818f03d5d0f494?versionUuid=8f4427fe34d642d8a70958fabc968622"
+      "sourceUrl": "https://www.liblib.art/modelinfo/02008fc6414d404390818f03d5d0f494?versionUuid=8f4427fe34d642d8a70958fabc968622",
+      "squareOrder": 65,
+      "author": "消息免打扰",
+      "commercial": true
     },
     {
       "uuid": "746637068f044a358d22c95530fafb29",
@@ -728,7 +797,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/746637068f044a358d22c95530fafb29?versionUuid=0a155f4a92c04f4c803b673e3868fe1a"
+      "sourceUrl": "https://www.liblib.art/modelinfo/746637068f044a358d22c95530fafb29?versionUuid=0a155f4a92c04f4c803b673e3868fe1a",
+      "squareOrder": 70,
+      "author": "孤雌的白日梦",
+      "commercial": true
     },
     {
       "uuid": "94d2aa99aa204ac5841721223263ac65",
@@ -756,7 +828,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/94d2aa99aa204ac5841721223263ac65?versionUuid=2dc35d0bd7b649d881a7373525b73f52"
+      "sourceUrl": "https://www.liblib.art/modelinfo/94d2aa99aa204ac5841721223263ac65?versionUuid=2dc35d0bd7b649d881a7373525b73f52",
+      "squareOrder": 31,
+      "author": "管夯工作台",
+      "commercial": true
     },
     {
       "uuid": "b50dcab992b04293968496967b2fbee8",
@@ -784,7 +859,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/b50dcab992b04293968496967b2fbee8?versionUuid=ccf0f3e0341b45a9b93e81acd9162dc2"
+      "sourceUrl": "https://www.liblib.art/modelinfo/b50dcab992b04293968496967b2fbee8?versionUuid=ccf0f3e0341b45a9b93e81acd9162dc2",
+      "squareOrder": 47,
+      "author": "可可大王",
+      "commercial": true
     },
     {
       "uuid": "56c93dc93f374c24a82a00ac0ebeaed8",
@@ -812,7 +890,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/56c93dc93f374c24a82a00ac0ebeaed8?versionUuid=cd9c5e102dd246bdbb9e77677357ceee"
+      "sourceUrl": "https://www.liblib.art/modelinfo/56c93dc93f374c24a82a00ac0ebeaed8?versionUuid=cd9c5e102dd246bdbb9e77677357ceee",
+      "squareOrder": 63,
+      "author": "AI搬砖侠",
+      "commercial": true
     },
     {
       "uuid": "a93d6b97b951484ca4a37bbd7573318b",
@@ -840,7 +921,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/a93d6b97b951484ca4a37bbd7573318b?versionUuid=746a0555cc6f46e3a3e29962ae7d064c"
+      "sourceUrl": "https://www.liblib.art/modelinfo/a93d6b97b951484ca4a37bbd7573318b?versionUuid=746a0555cc6f46e3a3e29962ae7d064c",
+      "squareOrder": 75,
+      "author": "管夯工作台",
+      "commercial": true
     },
     {
       "uuid": "db362e705e9e498ab7ff910b9591309a",
@@ -874,7 +958,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/db362e705e9e498ab7ff910b9591309a?versionUuid=bfaa3bb7c92845ef9e05b00684e87f45"
+      "sourceUrl": "https://www.liblib.art/modelinfo/db362e705e9e498ab7ff910b9591309a?versionUuid=bfaa3bb7c92845ef9e05b00684e87f45",
+      "squareOrder": 68,
+      "author": "vibe fckuing",
+      "commercial": true
     },
     {
       "uuid": "68564bcf8d454f369852b6ab35c52e45",
@@ -900,7 +987,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/68564bcf8d454f369852b6ab35c52e45?versionUuid=ac07bad333124f4dad96a1e390d110bc"
+      "sourceUrl": "https://www.liblib.art/modelinfo/68564bcf8d454f369852b6ab35c52e45?versionUuid=ac07bad333124f4dad96a1e390d110bc",
+      "squareOrder": 46,
+      "author": "AI萨大法官",
+      "commercial": true
     },
     {
       "uuid": "375ad5806da142d1b27693b3199de6b8",
@@ -925,7 +1015,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/375ad5806da142d1b27693b3199de6b8?versionUuid=ce256845896f40839fc318acbc0e1503"
+      "sourceUrl": "https://www.liblib.art/modelinfo/375ad5806da142d1b27693b3199de6b8?versionUuid=ce256845896f40839fc318acbc0e1503",
+      "squareOrder": 73,
+      "author": "江户川阿伟",
+      "commercial": true
     },
     {
       "uuid": "b87680033800458f800ee98fb295129e",
@@ -953,7 +1046,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/b87680033800458f800ee98fb295129e?versionUuid=98062490e9d34127912f6a0be0c89a5e"
+      "sourceUrl": "https://www.liblib.art/modelinfo/b87680033800458f800ee98fb295129e?versionUuid=98062490e9d34127912f6a0be0c89a5e",
+      "squareOrder": 35,
+      "author": "苏打绿豆",
+      "commercial": true
     },
     {
       "uuid": "d11ba6246d124a90ae82b847ce05d123",
@@ -987,7 +1083,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/d11ba6246d124a90ae82b847ce05d123?versionUuid=102fe69de07e468a9b1246d4677469ae"
+      "sourceUrl": "https://www.liblib.art/modelinfo/d11ba6246d124a90ae82b847ce05d123?versionUuid=102fe69de07e468a9b1246d4677469ae",
+      "squareOrder": 59,
+      "author": "孤雌的白日梦",
+      "commercial": true
     },
     {
       "uuid": "7aeaa109cfe54ad19aa485d0c91a5143",
@@ -1021,7 +1120,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/7aeaa109cfe54ad19aa485d0c91a5143?versionUuid=b96a3a656e204d58aa7c2213d44ad4a5"
+      "sourceUrl": "https://www.liblib.art/modelinfo/7aeaa109cfe54ad19aa485d0c91a5143?versionUuid=b96a3a656e204d58aa7c2213d44ad4a5",
+      "squareOrder": 50,
+      "author": "苏打绿豆",
+      "commercial": true
     },
     {
       "uuid": "6c2f3aafbccf4155aa15e9eaf379550e",
@@ -1049,7 +1151,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/6c2f3aafbccf4155aa15e9eaf379550e?versionUuid=62a1ef0b691f4729885a9444257ec9c8"
+      "sourceUrl": "https://www.liblib.art/modelinfo/6c2f3aafbccf4155aa15e9eaf379550e?versionUuid=62a1ef0b691f4729885a9444257ec9c8",
+      "squareOrder": 77,
+      "author": "AI搬砖侠",
+      "commercial": true
     },
     {
       "uuid": "9c8655bd6eb24146b9465fe5dbcb5235",
@@ -1083,7 +1188,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/9c8655bd6eb24146b9465fe5dbcb5235?versionUuid=5912b91d41e74baaa1d025bb8720893a"
+      "sourceUrl": "https://www.liblib.art/modelinfo/9c8655bd6eb24146b9465fe5dbcb5235?versionUuid=5912b91d41e74baaa1d025bb8720893a",
+      "squareOrder": 66,
+      "author": "管夯工作台",
+      "commercial": true
     },
     {
       "uuid": "c17de154c3904daabf0c0c5eca48cddc",
@@ -1111,7 +1219,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/c17de154c3904daabf0c0c5eca48cddc?versionUuid=e3a33b8bd0ad460fb65689197eb8bc6c"
+      "sourceUrl": "https://www.liblib.art/modelinfo/c17de154c3904daabf0c0c5eca48cddc?versionUuid=e3a33b8bd0ad460fb65689197eb8bc6c",
+      "squareOrder": 33,
+      "author": "omom",
+      "commercial": true
     },
     {
       "uuid": "8e3977794e3e44618051ca036a92c7cb",
@@ -1145,7 +1256,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/8e3977794e3e44618051ca036a92c7cb?versionUuid=19ecf925b24f494c98161d9193f685d3"
+      "sourceUrl": "https://www.liblib.art/modelinfo/8e3977794e3e44618051ca036a92c7cb?versionUuid=19ecf925b24f494c98161d9193f685d3",
+      "squareOrder": 55,
+      "author": "苏打绿豆",
+      "commercial": true
     },
     {
       "uuid": "75caa0256e6745e78168e3ec88cc39a5",
@@ -1179,7 +1293,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/75caa0256e6745e78168e3ec88cc39a5?versionUuid=bed7e7dd22724ab0bb1f48be37933342"
+      "sourceUrl": "https://www.liblib.art/modelinfo/75caa0256e6745e78168e3ec88cc39a5?versionUuid=bed7e7dd22724ab0bb1f48be37933342",
+      "squareOrder": 54,
+      "author": "AI搬砖侠",
+      "commercial": true
     },
     {
       "uuid": "96f32a2126a446c5a8c50086363c44ba",
@@ -1205,7 +1322,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/96f32a2126a446c5a8c50086363c44ba?versionUuid=1a52b69a3cb448c48d2b269c13c0bc6b"
+      "sourceUrl": "https://www.liblib.art/modelinfo/96f32a2126a446c5a8c50086363c44ba?versionUuid=1a52b69a3cb448c48d2b269c13c0bc6b",
+      "squareOrder": 34,
+      "author": "孤雌的白日梦",
+      "commercial": true
     },
     {
       "uuid": "f7cef379de324a48bb72592b0a3b3209",
@@ -1233,7 +1353,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/f7cef379de324a48bb72592b0a3b3209?versionUuid=95e90fa635b44056b7676d674bd0687e"
+      "sourceUrl": "https://www.liblib.art/modelinfo/f7cef379de324a48bb72592b0a3b3209?versionUuid=95e90fa635b44056b7676d674bd0687e",
+      "squareOrder": 45,
+      "author": "汪往旺",
+      "commercial": true
     },
     {
       "uuid": "bac0680bd0c147ada99d6f07ece6d142",
@@ -1261,7 +1384,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/bac0680bd0c147ada99d6f07ece6d142?versionUuid=7e8cb11eeff44c22afcfb45c56969a1e"
+      "sourceUrl": "https://www.liblib.art/modelinfo/bac0680bd0c147ada99d6f07ece6d142?versionUuid=7e8cb11eeff44c22afcfb45c56969a1e",
+      "squareOrder": 64,
+      "author": "大葱同学",
+      "commercial": true
     },
     {
       "uuid": "90ae4deab3424d72a54bb67a8febb9d0",
@@ -1295,7 +1421,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/90ae4deab3424d72a54bb67a8febb9d0?versionUuid=55e0b25b8631496eb27555b2f64a677e"
+      "sourceUrl": "https://www.liblib.art/modelinfo/90ae4deab3424d72a54bb67a8febb9d0?versionUuid=55e0b25b8631496eb27555b2f64a677e",
+      "squareOrder": 57,
+      "author": "管夯工作台",
+      "commercial": true
     },
     {
       "uuid": "34182fbcf55a494199a4de9ddda6e253",
@@ -1329,7 +1458,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/34182fbcf55a494199a4de9ddda6e253?versionUuid=6bdd1c07d4134925893df9aeae0c2c48"
+      "sourceUrl": "https://www.liblib.art/modelinfo/34182fbcf55a494199a4de9ddda6e253?versionUuid=6bdd1c07d4134925893df9aeae0c2c48",
+      "squareOrder": 53,
+      "author": "大葱同学",
+      "commercial": true
     },
     {
       "uuid": "5498fb617de74c6080e10c4c6063f17c",
@@ -1363,7 +1495,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/5498fb617de74c6080e10c4c6063f17c?versionUuid=7d527345a6cd4e43bed48b9207b16738"
+      "sourceUrl": "https://www.liblib.art/modelinfo/5498fb617de74c6080e10c4c6063f17c?versionUuid=7d527345a6cd4e43bed48b9207b16738",
+      "squareOrder": 67,
+      "author": "江户川阿伟",
+      "commercial": true
     },
     {
       "uuid": "08df93f7f40f4d54953a39ec6c307268",
@@ -1391,7 +1526,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/08df93f7f40f4d54953a39ec6c307268?versionUuid=e32b890803af465893ac3aa634efb553"
+      "sourceUrl": "https://www.liblib.art/modelinfo/08df93f7f40f4d54953a39ec6c307268?versionUuid=e32b890803af465893ac3aa634efb553",
+      "squareOrder": 37,
+      "author": "没有工作的天",
+      "commercial": true
     },
     {
       "uuid": "4afdc57b30d644e2bf2feaa0a2b5484e",
@@ -1425,7 +1563,10 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/4afdc57b30d644e2bf2feaa0a2b5484e?versionUuid=81010e36d2fc41f9b91874ccf1783f8a"
+      "sourceUrl": "https://www.liblib.art/modelinfo/4afdc57b30d644e2bf2feaa0a2b5484e?versionUuid=81010e36d2fc41f9b91874ccf1783f8a",
+      "squareOrder": 78,
+      "author": "没有工作的天",
+      "commercial": true
     },
     {
       "uuid": "e0d8ce3a93f742ebad8daa60a2ac7477",
@@ -1450,7 +1591,937 @@
         "subType": "framing",
         "type": "camera"
       },
-      "sourceUrl": "https://www.liblib.art/modelinfo/e0d8ce3a93f742ebad8daa60a2ac7477?versionUuid=3c25cc2e20d34dfdaea350f152645d90"
+      "sourceUrl": "https://www.liblib.art/modelinfo/e0d8ce3a93f742ebad8daa60a2ac7477?versionUuid=3c25cc2e20d34dfdaea350f152645d90",
+      "squareOrder": 32,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485523,
+      "name": "掀开幕布",
+      "uuid": "1567baf5d9dc11f1978d00163e3aa580",
+      "versionUuid": "168e8ef5d9dc11f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/1_lifting-the-curtain_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<人物> 对应 @图片1，使用脸型、五官、发型和妆容。不使用图中的耳环、服装和室内背景。\n\n【画面概述】\n一个超现实的单镜头短片。初夏午后的草原上，一块巨大的画着蓝天白云的布景幕布铺满了整个背景，它的上沿和左右两侧都延伸到画面之外，下摆刚好落在远处的草丛上，所以画面中除了草地以外，看到的全部都是幕布，乍看就像真实的天空。<人物>走到幕布前，掀起幕布下摆，幕布后面是被暖金色阳光照亮的草原和明亮发白的天空。<人物>钻进光里，幕布落回原位，画面只剩下铺满背景的\"假天空\"在风中轻轻起伏。\n\n【运镜（最重要）】\n固定机位，平视，中景到全景，镜头全程不移动、不推拉、不摇移，只带极其轻微的手持呼吸感。从第一帧开始，幕布就撑满草地以上的整个画面背景。一个连续镜头，无剪辑。\n\n【人物造型】\n<人物>是一位年轻的亚洲女性，长相、发型和妆容与 @图片1 一致，戴一对亮黄色大圆环耳环。上身穿黑白细条纹圆领七分袖修身短上衣，下摆略短，露出一点腰线；下身穿低腰深靛蓝色喇叭牛仔裤，裤脚宽大拖过草丛；腰间系一条黑色皮带，配银色金属扣。<人物>大部分时间背对镜头。\n\n【场景】\n前景和中景是一片高高的野草地，草叶是带黄调的柔和绿色，在柔和的漫射日光下显得通透清新。\n草地以上的整个背景被一块巨大的布景幕布完全填满：幕布的上沿高高地延伸到画面顶端之外，左右两侧也延伸到画面边缘之外，画面中完全看不到幕布的上沿和左右边缘，也完全看不到幕布之外的任何真实天空。幕布上印着逼真的偏青淡蓝色天空和蓬松的白色积云。画面上部的布面上能看到几道布料自然下垂形成的柔和弧形褶皱，提示这是一块布。幕布的下摆平铺垂落在远处的草丛上，与地平线衔接。幕布的布料质感清晰可见，在微风中轻轻起伏。\n幕布后面隐藏着另一个世界：被暖金色阳光照亮的草原，和一片明亮发白、略带暖意的天空，比幕布前的世界更亮、更暖。这个世界只有在幕布被掀开时才能从开口中看到。\n\n【时间线】\n0-3秒｜走向天空：第一帧中幕布铺满整个背景。<人物>从画面右侧前景入画，背对镜头，中景，能看到上半身、发型和黄色圆环耳环。<人物>不紧不慢地朝远处的幕布走去，走了几步后微微转头看向一侧，露出一点侧脸轮廓和晃动的耳环，然后继续向前走，身影逐渐变小，从画面右侧走向画面中间偏左的位置。镜头固定不动。\n3-4秒｜弯腰抓住天空：<人物>走到幕布的下摆前，弯下腰，双手抓住幕布的下沿。\n4-6.5秒｜掀开天空：<人物>把幕布下摆向上掀起，举过头顶，幕布被撑成一个帐篷般的拱形开口，画着云朵的布料从手中向两侧垂落成大大的弧形。开口里透出温暖明亮的阳光，照亮脚下和身前的一大片草地，草叶泛出暖金色，<人物>的头发和条纹上衣被暖光勾出柔和的光边。开口后面是明亮发白的天空和延伸到远处的暖金色草原。开口以外的背景仍然被幕布填满。<人物>举着幕布，迈步钻进开口，走进光里。\n6.5-7.5秒｜天空落下：<人物>松开手，幕布从身后落下，下摆重新垂回草丛，布料摇晃着慢慢平复，暖光随之消失，<人物>不见了。\n7.5-11秒｜空镜：画面只剩下空无一人的草地和铺满整个背景的画着蓝天白云的幕布，幕布在风中轻轻鼓动起伏，野草微微摇晃，像什么都没有发生过。\n\n【视觉风格】\n日系文艺电影质感，35mm胶片拍摄效果，细腻柔和的胶片颗粒。自然日光，低对比度，暗部微微提亮发灰，高光柔和带轻微光晕。色彩清淡不过饱和：幕布上的天空偏青蓝，草地是带黄调的柔绿色，人物肤色通透白皙带自然红润。幕布掀开时，后面更亮更暖的金色阳光与前方清淡的青绿色调形成柔和的冷暖对比。整体画面清新、温柔、有夏日的空气感，同时保留超现实的诗意。\n\n【声音】\n(舒缓有节奏感的配乐，轻柔的鼓点和温暖的音色，幕布掀开时情绪逐渐上扬，之后慢慢回落) <草原上持续的微风声> <踩过草丛的沙沙声> <幕布被掀起和落下时布料的翻动声> <远处隐约的夏日虫鸣>\n\n【保持一致】\n镜头全程固定不动。幕布从第一帧到最后一帧都铺满草地以上的整个背景，画面中始终看不到幕布的上沿、左右边缘和幕布之外的真实天空。幕布上的蓝天白云图案全程不变，幕布掀开前后都是同一块布。<人物>的长相、发型和妆容与 @图片1 一致，服装和耳环全程不变，全程以背影为主，画面中只有这一个人物，走进幕布后不再出现。单一连续镜头，无剪辑。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/1567baf5d9dc11f1978d00163e3aa580?versionUuid=168e8ef5d9dc11f1978d00163e3aa580",
+      "squareOrder": 0,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485571,
+      "name": "Windows桌面",
+      "uuid": "4112fffed9df11f1978d00163e3aa580",
+      "versionUuid": "42984d35d9df11f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/2_windows-desktop_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<人物> 对应 @图片1，使用她的脸型、五官、甜美妆容、深色微卷丸子头与两侧垂落的碎发、小发夹，以及全套造型：粉色修身长袖打底、白色短袖T恤、灰色圆领背心、白色荷叶花边裙腰、深靛蓝抽绳牛仔迷你短裙、灰色堆堆长筒袜、棕色毛线翻边雪地靴。不使用图中的白色影棚背景和站姿。\n\n【画面概述】\n一个lo-fi低保真质感的复古MV短片，全片只有一个镜头，一镜到底，从第一帧到最后一帧没有任何剪辑和切换，像是用2000年代初的廉价数码相机架在原地录下的一段完整录像。阳光明媚的午后，一片平滑起伏的翠绿色缓坡草地，上方是饱和的深蓝色天空和一缕缕白云。开场画面空无一人，只有草地和天空。<人物>从画面右侧拖着一把蓝色塑料椅走进画面，把椅子放正，靠着椅子慵懒地伸个懒腰，然后自然地坐进椅子里，越坐越瘫，整个人慵懒地滑下去。所有动作在同一个镜头里一气呵成，前一个动作的结尾就是下一个动作的开始，中间没有停顿和跳切。画面中没有任何文字和字幕。\n\n【运镜（最重要）】\n一镜到底，单一连续长镜头，全程无剪辑、无切镜、无转场、无跳切。固定机位，平视略低角度，正方形构图的全景。镜头全程完全不动，不推拉、不摇移、不晃动，不跟随人物，不切换景别，不切换角度，没有特写和近景。地平线位于画面中下部约五分之三的高度，上方是大面积的蓝天白云，下方是草地。人物入画后停在画面中间偏右的位置，之后全程保持全身入画。\n\n【人物造型】\n<人物>的长相、发型、妆容和全套造型与 @图片1 一致：丸子头的碎发被风吹得微微飘动，粉色长袖、白色短袖T恤和灰色背心三层叠穿，腰间露出白色荷叶花边，深色牛仔迷你短裙，灰色堆堆袜配棕色毛线雪地靴。\n\n【道具】\n一把亮蓝色的塑料扶手椅，就是户外常见的那种一体成型的廉价塑料椅，椅背有镂空条纹，颜色非常鲜艳。\n\n【场景】\n一片平滑起伏、没有任何树木和建筑的翠绿色缓坡草地，草坡的曲线柔和地向远处延伸，草色鲜绿饱满。远处地平线上隐约露出一点淡蓝灰色的远山。天空是饱和的深蓝色，上方有被风拉长的一缕缕白色卷云，靠近地平线处有一团团蓬松的白色积云。正午阳光强烈明亮，人物和椅子在草地上投下清晰的短影子。\n\n【时间线】\n以下时间段只是同一个连续镜头里的动作节奏，不是分镜，各段之间没有剪辑，动作首尾相接、连贯流畅。\n0-1秒｜空镜：第一帧画面中没有任何人和物体，只有空旷的翠绿草坡和蓝天白云，微风吹过草地。\n1-2.5秒｜拖着椅子入画：<人物>从画面右侧边缘入画，一只手抓着蓝色塑料椅的扶手，把椅子歪斜着拖在身后，椅腿在草地上刮过。她倒退着、随着节奏晃晃悠悠地把椅子拖到画面中间偏右的位置。\n2.5-3.5秒｜放正椅子：她拖到位置后没有停顿，顺势转身把椅子拎起来，在身前转了一下，稳稳地放正在草地上。\n3.5-5.5秒｜靠着椅子伸懒腰：椅子一放稳，她就顺手把一只手搭在椅背上，双脚始终站在草地上，另一只手举过头顶，慵懒地伸了个懒腰，腰背随着鼓点轻轻左右晃动，肩膀放松地耸了一下。\n5.5-6.5秒｜自然坐下：伸完懒腰，她放下手臂，顺势转身背靠椅子，双手扶着两侧扶手，膝盖弯曲，像平常一样自然地坐进椅子里，双脚平放在草地上。\n6.5-7.5秒｜坐着放空：刚坐稳，她抬起一只手撩了一下额前的碎发，侧过脸看向一旁，表情放空，然后双手放回扶手。\n7.5-10秒｜越坐越瘫：她接着靠向椅背，身体慢慢往下滑，越坐越低，双脚顺势沿着草地缓缓向前滑出，鞋跟始终贴着地面，脚踝自然交叠。最后头向后仰，整个人慵懒地瘫在椅子里，望着天空，直到画面结束。\n\n【视觉风格】\n强烈的lo-fi低保真画质，像2000年代初几百万像素的卡片数码相机录像，或低码率的老网络视频：\n画质｜分辨率感偏低，画面整体偏软、细节模糊，边缘有轻微的锯齿和过度锐化的白边；明显的数码噪点，暗部和阴影里噪点更粗；低码率造成的压缩块和色块，尤其在大面积蓝天的渐变处出现色彩断层和块状过渡；草地的细节被压缩成一片片糊在一起的绿色。\n色彩｜高饱和、偏艳的廉价数码色彩，天空的蓝色有点过于浓烈，草地绿得发荧光；高光溢出，白云和皮肤高光处发白过曝、失去细节；轻微的色彩溢出和边缘色散，亮蓝色椅子和粉色衣服的边缘带一点彩色晕边；白平衡略微偏冷。\n动态｜帧率感偏低，人物动作带一点点卡顿和拖影，快速动作时有运动模糊；整体略带早期数码录像的不稳定感，但镜头本身保持固定。\n画面铺满整个画幅，没有黑边和边框。整体轻松、慵懒、怀旧，带点无厘头的幽默感，像一段被翻出来的旧录像。\n\n【声音】\n(lo-fi嘻哈伴奏，慵懒松弛，温暖的钢琴采样配沉稳但略显闷的鼓点，带黑胶唱片的沙沙底噪和轻微的磁带走带抖动感，音色偏闷、高频衰减，从第一帧开始，一直连续播放到结束，中间不中断) <相机内置麦克风收到的轻微风噪> <塑料椅腿刮过草地的沙沙声>\n\n【保持一致】\n一镜到底，全片只有一个连续镜头，没有任何剪辑、切镜、转场、跳切或景别变化。镜头全程固定不动。第一帧画面中没有人物和椅子，<人物>拖着椅子从画面右侧入画。从入画、放椅子、伸懒腰、坐下到瘫坐，所有动作连贯完成，中间不停顿、不中断、不重复。<人物>的长相和造型全程与 @图片1 一致，蓝色塑料椅全程不变，画面中只有这一个人和这一把椅子，不出现任何文字或字幕。草地和天空的构图全程不变。全程保持lo-fi低保真画质。人物全程不抬腿、不踢腿，除走路外双脚始终贴着地面，所有动作舒缓自然。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/4112fffed9df11f1978d00163e3aa580?versionUuid=42984d35d9df11f1978d00163e3aa580",
+      "squareOrder": 1,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485573,
+      "name": "瞬息万变",
+      "uuid": "4c641da7d9df11f1978d00163e3aa580",
+      "versionUuid": "4de64723d9df11f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/3_ever-changing_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【规格】\n12秒，1080p，一镜到底，无剪辑，无转场切镜，整体节奏快，镜头运动利落。画面全程无字幕、无文字。\n\n【核心设定】\n第1秒世界正常运转：行人走动，车辆行驶，旗帜飘动。第1秒末全世界突然暂停，所有行人、车辆、旗帜瞬间定格，保持被冻结那一刻的姿势，之后不再有任何移动、转头或眨眼。暂停之后，画面中只有主角一个人在动。会运动的只有：主角、变身时的像素粒子、灯箱广告牌的画面、主角被吸入时的漩涡。\n\n【人物】\n主角：20岁出头的东亚男青年，五官清秀立体，单眼皮偏内双，眉眼干净，身材修长，蓬松微卷的黑色中长发，刘海略遮额头。穿深蓝色羊毛身配奶白色皮袖的棒球夹克，领口和袖口有条纹罗纹，内搭白T恤，腰间露出红色格纹衬衫，脖子上挂黑色头戴式耳机。\n女上班族：30岁左右，黑色西装套裙，深棕色长发，与主角并肩过马路，暂停时定格在迈步的姿势，一只脚悬空，头发凝固在空中。\n\n【场景】\n北美大都市市中心十字路口，阴天，空气干燥清透，地面干燥，高楼林立，路灯杆挂紫色旗帜，远处有霓虹灯光和黄色出租车，路边有红色消防栓和公交站灯箱广告牌。\n\n【分段动作】\n第一段（0-1秒）：镜头在主角身后跟拍，他快步走过斑马线，身边行人匆匆，一辆方正复古的绿色轿车从右侧驶过，一切正常。\n第二段（1-3秒）：第1秒末全世界骤停，轿车停在半路，行人定格。主角脚步一顿，独自停下。紧接着轿车从车尾碎成闪光像素粒子，原地快速依次变成圆润的银色老爷车、流线型橙色小跑车、悬浮发蓝光的白色胶囊形飞车，位置始终不动。\n第三段（3-5秒）：镜头快速环绕到主角正面，他一脸困惑。身旁定格的女上班族被粒子一扫，原地变成小丑：白色底妆、红鼻头、彩色蓬松假发、彩色波点连体服、超大尖头鞋，保持相同迈步姿势。主角凑近看了一眼，往后退半步。\n第四段（5-7秒）：镜头快速绕回主角身后，他快步往前走，周围定格的路人被粒子接连原地替换成身披藤蔓花朵的森林精灵、铜管齿轮拼成的蒸汽机械人、披星空斗篷的宇航员。两侧建筑闪烁像素故障，彩色像素碎片悬停在空中。主角顺手拨开眼前悬停的像素碎片。\n第五段（7-10秒）：主角走到公交站灯箱广告牌前，这是街上唯一还在变化的东西。灯箱画面快速闪切，每张不到半秒：抽象油画、水彩风景、几何色块、星空插画，每次切换都有粒子溢出屏幕边缘。最后画面停在一幅油画上：主角的半身像，身穿古罗马时期的骑士装扮，金属胸甲、红色披风、羽冠头盔夹在臂弯，古典油画质感，背景暖金色。主角愣住，抬手指向画中的自己。\n第六段（10-12秒）：指尖触到玻璃，表面荡开紫白色光圈，主角从指尖开始化作发光粒子，被漩涡迅速卷进灯箱，头发和夹克下摆向屏幕飘起，周围悬停的像素碎片一起被卷入。最后一帧：街道依旧静止，主角原来站的位置空无一人，镜头停在灯箱里古罗马骑士装扮的主角油画半身像上。\n\n【镜头】\n斯坦尼康手持跟拍，35mm，浅景深，运动速度快。0-3秒身后中景跟随；3-5秒快速环绕到正面；5-7秒快速环绕回身后；7-10秒过肩拍灯箱；10-12秒快速前推，最后正对灯箱油画定格。镜头本身可以移动，暂停之后画面中除主角外的一切都是静止的。\n\n【风格】\n电影级写实，冷灰色调，真实光影，节奏紧凑，粒子溶解转场，平行世界与现实故障质感；最后的油画为古典欧洲油画质感。\n\n【音频】\n(节奏紧凑的电子配乐，在暂停瞬间骤停，随后低沉的鼓点逐渐加速)\n<第1秒内正常的城市车流声和人声> <暂停瞬间所有声音戛然而止，一声低沉的嗡鸣> <车辆变身时清脆的粒子闪烁声> <拨开像素碎片时清脆的叮声> <灯箱快速切换时的咔嗒声和电流声> <吸入时的漩涡声，结尾突然静音>\n全程无人物对白。\n\n【一致性】\n主角的脸、发型从第一帧到最后一帧保持完全一致，包括最后油画中的形象。所有路人和车辆暂停后保持原位和原姿势，变身完成后不再变化。\n\n【禁止】\n不要字幕，不要任何文字。不要雨，不要水珠，不要水滴，不要水雾，空气中不要有任何液体。暂停之后，除主角外任何行人、车辆都不能移动、行走、转头或眨眼。不要出现任何现有影视、游戏、动漫角色或真实车型，不要电影海报，不要广告，灯箱和招牌上不要出现品牌logo，不要水印，不要人脸变形，不要多余肢体，不要切镜。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/4c641da7d9df11f1978d00163e3aa580?versionUuid=4de64723d9df11f1978d00163e3aa580",
+      "squareOrder": 2,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485574,
+      "name": "平行宇宙",
+      "uuid": "57b73535d9df11f1978d00163e3aa580",
+      "versionUuid": "593a7b14d9df11f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/4_parallel-universe_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<主角> 对应 @图片1，使用她的脸型、五官、妆容和发型：铂金色接近白色的齐下巴短波波头，长长的斜刘海从一侧垂下遮住一只眼睛，冷白皮，上挑的黑色眼线，浅棕色瞳孔，两颊大面积粉色腮红，饱满水润的粉色嘟嘟唇，脸颊和下巴有几颗小痣，耳朵上戴一对亮黄色的大圈耳环。不使用图中的室内背景、服装和自拍角度。\n\n【规格】\n16:9，7秒，一镜到底，画面全程无字幕、无文字。\n\n【摄影】\nARRI Alexa 35摄影机拍摄，变形宽银幕镜头，带轻微的椭圆形焦外光斑和水平镜头眩光，35mm胶片颗粒，电影级调色：深邃的黑位，柔和的高光过渡，画面有体积光和空气感，质感厚重，不是数码视频的平淡影调。\n\n【核心设定】\n镜头始终保持脸部近景，同一景别俯拍，一镜到底，不允许切镜头。\n<主角>从夜晚摩天大楼的天台边缘猛地向后仰倒，瞬间坠下高楼，之后背朝地面、脸朝上持续垂直下坠，从坠出天台那一刻到最后一帧不停顿、不悬浮、不减速、不上升。镜头从头到尾都在<主角>脸部上方，俯拍她的脸部近景，坠落时与她同速下坠。\n0-1.5秒为写实城市；1.5-6秒她身后的世界依次切换五次，每种约0.9秒；6-7秒回到现实城市加速下坠。\n切换分两类：海底漩涡、太空隧道、草地隧道这三段只换<主角>身后的背景，<主角>本人始终是写实真人，只是脸上的光线颜色随环境变化；美式漫画、黑白日漫这两段，<主角>和背景一起整体变成漫画画风。\n无论哪一段，背景都必须一直在高速运动，景物持续从画面中心向四周边缘飞速掠过，带强烈的速度感，任何一帧背景都不能静止。\n\n【下坠的物理方向】\n人和镜头一起向下坠落，下方的一切都在相对向上迎面而来：<主角>身后的画面中心是远处的终点，周围的景物从画面中心向四周边缘扩散、放大、掠过出画，形成由中心向外发散的放射状流线。气流从下往上吹，所以<主角>的短发、斜刘海、外套领口和黄色圈耳环都被吹向镜头方向飘起，刘海被吹开后露出两只眼睛。所有段落里的背景运动都遵循这个方向，不能反向，不能横向漂移。\n\n【人物】\n<主角>：长相、发型、妆容与 @图片1 一致。\n服装：韩系街头风。里面是浅灰绿色罗纹针织吊带短背心，外面是一件宽松oversize的浅灰色短款连帽卫衣外套，拉链敞开；脖子上一条细银链，耳朵上是亮黄色大圈耳环。\n表情：天台上是淡然慵懒的表情，坠落后全程是惊讶，眉毛上扬，眼睛睁大，嘴巴张开。眼睛是正常的浅棕色瞳孔，眼白干净清澈，眼睛不发光、不发红、没有血丝，不是惊恐或痛苦的表情。\n\n【场景】\n夜晚的大都市高楼峡谷，两侧是密集的摩天大楼，楼面亮着霓虹灯牌和窗户灯光，下方远处是亮着车灯的街道。天台边缘有一圈矮护栏，远处是城市夜景天际线。\n\n【分段动作】\n第一段（0-0.7秒）：天台倒下。<主角>背对着天台外的高空，站在天台边缘，脸微微上扬看着上方的镜头，表情淡然。紧接着她像被突然抽走支撑一样，整个人猛地向后一倒，在不到半秒内就翻出天台边缘，重力加速度明显，头发瞬间被甩起。镜头保持在她脸部上方同一距离，跟着她一起急速倒下、坠落，景别不变，背景从天台和天际线瞬间甩成下方的高楼峡谷，带强烈的运动模糊。\n第二段（0.7-1.5秒）：写实下坠。<主角>仰面高速下坠，表情变成惊讶，看着镜头。两侧大楼的霓虹灯光从画面中心向边缘飞速发散掠过，带运动模糊。\n第三段（1.5-6秒）：<主角>一直在高速下坠，表情保持惊讶，双手偶尔向上伸进画面边缘，像要抓住什么。身后的世界依次切换：\n\n1. 美式复古漫画风（1.5-2.4秒）：<主角>和背景一起变成色彩浓烈的美式复古漫画。<主角>用粗黑描边勾勒，皮肤和头发是平涂的饱和色块，叠加明显的圆点网点纹理，黄色圈耳环格外醒目。背景是一整片连续的画面，没有分格和边框：大块的爆炸星芒形状、一团团网点构成的漫画云朵、彩色的放射状速度线，色彩以正红、明黄、钴蓝为主，持续从中心向外飞速掠过。没有对话框和文字。\n\n2. 海底漩涡（2.4-3.3秒）：<主角>保持写实。她身后变成深蓝色的海底世界，海水形成一个巨大的螺旋漩涡，漩涡中心是深不见底的幽蓝。漩涡壁上卷着成群的银色小鱼、飘动的海草和细碎的沙粒，一串串气泡从漩涡深处向镜头方向急速升起，从画面中心向四周掠过。从镜头方向射下的丝丝缕缕水面光束照在漩涡里。<主角>的脸上映着波动的蓝色水光。\n\n3. 黑白日式漫画风（3.3-4.2秒）：<主角>和背景一起变成高对比的黑白漫画，纯黑墨色和纸白，没有灰阶渐变。<主角>用锐利细腻的钢笔线条勾勒，短发是一缕缕细碎的发丝线条，大面积留白表现浅色头发；阴影用密集的交叉排线和网点纸表现。背景是一整片连续的画面，没有分格和边框：墨线勾勒的螺旋状风流线条、四散飞舞的碎玻璃片和纸片，配合不断闪动的集中线，持续从中心向外飞速掠过。画面带粗粝感和张力。\n\n4. 太空隧道（4.2-5.1秒）：<主角>保持写实。她身后变成一条复古未来主义的太空飞船走廊，横截面是规整的八边形，墙面由白色面板拼成，每一圈都镶着明亮的白色荧光灯条，灯条之间是黑色的方形舷窗。一圈圈八边形的灯框沿着走廊向深处无限延伸，形成强烈的透视纵深，并持续从中心向外飞速掠过。整体笼罩在冷冽的青蓝色光线中，<主角>的脸上映着青蓝色的冷光，铂金色头发被染成淡蓝色。\n\n5. 草地漩涡隧道（5.1-6秒）：<主角>保持写实。她身后变成一个螺旋状的超现实隧道，隧道内壁长满茂密的翠绿色长草，层层旋转着向深处延伸；一条带黄色虚线的灰色柏油公路沿着隧道内壁螺旋盘绕。隧道尽头的画面中心是一个圆形出口，透出明亮的淡蓝白色天光。空中飘着细小的绿色萤光点。草壁持续旋转着从中心向外飞速掠过。<主角>朝着中心的亮光高速下坠，亮光迅速扩大填满背景。\n\n第四段（6-7秒）：回到现实，加速下坠。亮光散去，<主角>身后重新变回写实的夜晚城市高楼峡谷，与开头是同一个城市。下坠速度明显加快，两侧大楼的霓虹灯光被拉成更长更密的光线，从画面中心向外急速掠过，运动模糊更强，下方街道的车灯迅速逼近、放大，镜头晃动加剧，风声越来越响。<主角>的头发被吹得更猛，表情依然惊讶。画面在高速下坠中结束，不出现落地。\n\n【镜头】\n镜头始终保持脸部近景，同一景别俯拍，一镜到底，不允许切镜头。从天台起拍到最后一帧，镜头一直在<主角>脸部上方，与她的脸保持相同距离，画面以她的脸为中心，从头顶到肩膀入画。她倒下时镜头跟着一起急速倒下、坠落，坠落后与她同速下坠。全程不推拉、不改变景别、不切换角度，镜头带轻微晃动，最后1秒晃动加剧。背景切换时构图不变。\n\n【风格】\n写实部分为ARRI电影质感；海底、太空、草地三段是写实的超现实场景，光线和色调随场景变化；两段漫画风特征鲜明、完成度高。每次切换干脆利落，全程节奏快、速度感强。\n\n【音频】\n(低沉的电子配乐，坠出天台时音乐骤然进入，鼓点随每次切换加强，最后1秒推向高潮)\n<天台上的城市夜风声> <坠出天台后呼啸的高速风声贯穿全程> <每次切换时一声短促的嗖声> <海底段沉闷的水流声和气泡声> <太空段低频的电子嗡鸣> <草地段草叶沙沙声> <最后回到城市时风声和城市噪音急剧增强>\n全程无人物对白。\n\n【一致性】\n<主角>全程是同一个人：铂金色短波波头、亮黄色圈耳环、惊讶表情和仰面朝上的姿势都要保留。海底、太空、草地和最后的城市段，<主角>是写实真人；两段漫画风用漫画方式重新表现她。坠出天台后<主角>全程持续高速下坠，背景在每一段都持续高速运动，运动方向全程一致。景别全程是脸部近景俯拍，不变。\n\n【禁止】\n不允许切镜头，不要跳切，不要改变景别，不要拉成全身或远景。背景任何时候都不能静止。漫画段不要出现分格、漫画边框、对话框、拟声词或任何文字。海底、太空、草地段人物不能变成卡通或漫画风。不要字幕，不要任何文字。眼睛不要发光，不要红眼睛，不要眼睛充血，不要尖牙，不要惊恐狰狞的表情。主角不能停在空中，不能向上飞，背景不能反向或横向运动，不要出现落地画面。不要出现任何现有影视、游戏、动漫角色，不要品牌标志。不要人脸变形，不要多余肢体，不要多余的手指。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/57b73535d9df11f1978d00163e3aa580?versionUuid=593a7b14d9df11f1978d00163e3aa580",
+      "squareOrder": 3,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485576,
+      "name": "美食飞溅",
+      "uuid": "630c3703d9df11f1978d00163e3aa580",
+      "versionUuid": "6490acc1d9df11f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/5_food-splash_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【规格】\n6秒，一镜到底，无剪辑，画面全程无字幕、无文字。\n\n【人物】\n20岁出头，东亚面孔，冷白瓷肌，皮肤通透细腻。铂金色接近白色的长直发，发根略深，厚重的齐刘海盖住眉毛，两侧有细碎的长发丝垂在脸颊边，发尾自然散落过肩。头戴一个白色布质荷叶边头箍，褶皱蓬松。戴细银色金属长方形细框眼镜，镜框架在鼻梁略低的位置。\n妆容：浅棕色眉毛几乎被刘海遮住，浅棕色瞳孔，睫毛自然根根分明；眼下到两颊大面积晕染的粉橘色腮红，鼻头也带一点粉色；嘴唇是饱满的珊瑚蜜桃色，带水润光泽。左脸颊和下巴各有一颗小痣。\n服装：白色尖领衬衫，外搭黑色丝绒泡泡袖连衣裙，裙长及膝，白色短袜配黑色圆头玛丽珍鞋，手腕戴一只银色细手镯。\n\n【道具】\n一只透明塑料杯，装着琥珀色的冰柠檬茶，杯里有几块透明的冰块。\n\n【场景】\n韩国ins风咖啡店门外，下午柔和明亮的阳光。咖啡店外墙是干净的奶油白色，大面积落地玻璃窗配浅原木色窗框和木门，窗内透出暖黄色灯光和隐约的木质桌椅。门口摆着一张浅木色小长凳和几盆高矮不一的绿植，地面是浅灰色石砖。整体极简、干净、温柔，色调以奶白、原木和浅绿为主。店面和窗户上没有任何招牌文字。\n\n【分段动作】\n0-1秒：人物站在咖啡店门口摆拍，一只手握着杯身，另一只手掌心托着杯底，把冰柠檬茶举到胸前伸向镜头展示，微微歪头，淡然呆萌地看着镜头。\n第1秒：握着杯身的手一滑没拿稳，杯子向一侧倾斜，杯中的茶水从杯口泼出，冰块跟着飞出。画面在泼出的瞬间进入超慢速。\n1-6秒：超慢速，接近凝固。茶水在空中甩出一道向左上方弯曲的琥珀色水带，像透明的丝带缓慢舒展，表面反射阳光；几块冰块在空中慢慢翻转，一块冰悬停在人物嘴前，其余悬在人物头部右上方和画面左侧；细小水珠几乎静止地漂浮，有几滴溅在黑色丝绒裙上。人物的表情从摆拍的淡然慢慢变成意外的小惊讶，眼睛微微睁大，嘴巴缓缓张开，托着杯底的手下意识地想去扶。铂金色发丝和头箍的荷叶边有极轻微的飘动。\n\n【镜头】\n手机拍摄质感，略俯拍的中景，从人物头顶到膝盖入画，杯子离镜头最近，带轻微广角透视，手和杯子显得略大。0-1秒镜头基本静止；进入超慢速后，镜头以人物为中心，从右往左做非常轻微、缓慢的环绕，环绕角度很小，同时轻微前推，让悬停的水带和冰块产生细微的空间视差。不切镜头。\n\n【风格】\n韩系生活感写实，明亮通透，柔和自然的暖色调，液体和冰块的通透感和高光清晰锐利，超慢速部分有高速摄影的凝固质感。\n\n【音频】\n(轻快的潮流节拍音乐，进入超慢速时节拍放慢拉长)\n<杯中冰块碰撞的叮当声> <茶水泼出时的哗啦声，随即变得低沉拉长>\n全程无人物对白。\n\n【一致性】\n人物的脸、铂金色齐刘海长发、白色荷叶边头箍、银色细框眼镜、腮红妆容和服装全程一致，杯子和茶水的颜色全程一致。单一连续镜头，无剪辑。\n\n【禁止】\n不要字幕，不要任何文字，店面、窗户和衣服上不要出现招牌、可读文字或品牌标志。不要人脸变形，不要多余的手指，冰块不要穿过人物，不要切镜。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/630c3703d9df11f1978d00163e3aa580?versionUuid=6490acc1d9df11f1978d00163e3aa580",
+      "squareOrder": 4,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485578,
+      "name": "意外升格镜头",
+      "uuid": "6e6c8cdbd9df11f1978d00163e3aa580",
+      "versionUuid": "6ff5cadad9df11f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/6_unexpected-slow-motion_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<人物> 对应 @图片1，使用其脸型、五官、妆容、黑色长直发和刘海，以及全套造型：迷彩细肩带短款背心、内搭玫粉色蕾丝吊带、多层银色项链和大圆环吊坠、白色有线耳机、银色亮面腋下包、银色宽手镯、白色和金色叠戴手镯、玫粉色低腰阔腿卫裤配白色粗棉绳抽绳、露出的橙色内搭裤腰、深蓝银色拼接老爹跑鞋。不使用图中的白色背景和站姿，不拿迷彩帽。\n<手机> 就是 @图片1 中<人物>手里拿着的那部智能手机，外观与图中一致。\n<墨镜> 对应 @图片2，是本片的产品，外观与图片完全一致：一体式护目镜造型，整片连体深棕色渐变镜片，无边框，镜片边缘和鼻梁拱形凹口边缘镶满一圈金色小圆锥铆钉，顶部一条细金色横梁，镜腿末端是棕黄色玳瑁纹。\n\n【规格】\n9:16竖屏，11秒，一镜到底，无剪辑，画面全程无字幕。\n\n【人物】\n<人物>脸上戴着<墨镜>，耳朵里塞着白色有线耳机，耳机线垂在胸前，银色腋下包挎在左肩。\n手持物：左手拿着<手机>贴在耳边讲电话，右手拿着一杯冰拿铁，透明塑料杯配圆顶杯盖和白色吸管，杯中是奶咖色的拿铁和冰块。\n全片只有这一部<手机>，从头到尾都是同一部，飞出去的也是这一部。\n路人：一位穿深藏青色西装的男士，手牵一只金毛犬。\n\n【场景】\n阳光明媚的高端购物街，人行道是浅灰色石板，两侧是白色现代建筑和玻璃橱窗，高大的棕榈树排列在街边，蓝天，强烈的午后阳光，地面有清晰的阴影。\n\n【分段动作】\n0-2秒：<人物>迎着镜头沿人行道走来，镜头从她的腿部开始，跟随步伐缓慢上摇，依次露出玫粉色阔腿卫裤和白色抽绳、迷彩短款背心和手里的冰拿铁。右后方的西装男士牵着金毛犬同向走来。\n2-3.5秒：镜头上摇到<人物>的上半身，她一边走一边把<手机>贴在耳边讲电话，表情慵懒随性，右手端着冰拿铁。她对着电话说话。西装男士从她右后方快步经过。\n3.5-4.5秒：西装男士的肩膀撞到<人物>的右肩，她身体一歪，双手本能地向两侧张开，<墨镜>从脸上弹飞，<手机>从左手脱出，冰拿铁从右手倾倒，拿铁和冰块从杯口泼出。撞击的瞬间画面升格，进入超慢速。\n4.5-9.5秒：超慢速。三件物品悬浮在空中缓慢翻转，与镜头的距离各不相同，形成清晰的前中后景深层次：\n<墨镜>离镜头最近，飞到画面前景，几乎贴近镜头，在画面中显得最大；\n冰拿铁在中景，位于<人物>身前；\n<手机>离镜头最远，在<人物>头部左侧，紧挨着她的身体。\n镜头按照由近到远的顺序依次对焦：\n4.5-6.5秒：先停在最近的<墨镜>上，微距特写，一圈金色圆锥铆钉在阳光下逐颗闪耀，深棕色渐变镜片反射出街道、棕榈树和天空，后面的冰拿铁、<手机>和<人物>都虚化成柔焦色块。\n6.5-8秒：镜头越过<墨镜>向画面深处推进，焦点移到中景的冰拿铁，特写透明圆顶杯盖和杯身，奶咖色的拿铁从杯口溢出，冰块和一颗颗拿铁液滴悬浮在空中，表面反光；前景的<墨镜>虚化。\n8-9.5秒：镜头继续向深处推进，焦点移到最远处的<手机>，特写<手机>屏幕，屏幕亮着通话界面，中央显示白色大字“LibTV”，<手机>在空中缓慢翻转，背后是<人物>虚化的脸。\n9.5-10秒：镜头快速拉回中景，<人物>双臂张开、表情惊讶，<墨镜>在最前方、冰拿铁在中间、<手机>在最后方，三件物品悬浮在她周围，拿铁在空中洒成一道弧线。\n10-11秒：速度恢复正常，物品纷纷落下，<人物>向前踉跄几步，弯腰撑住身体站稳，冰拿铁杯摔在她身后的人行道上，拿铁和冰块洒了一地。\n\n【镜头】\n手持稳定器跟拍，镜头在人物前方后退跟随，略低角度。0-3.5秒正常速度；撞击瞬间切换为高帧率升格超慢速，镜头从前景到背景依次推进，焦点从最近的<墨镜>移到中景的冰拿铁，再移到最远的<手机>，浅景深，前后景虚实变化明显；9.5秒拉回中景，10秒速度恢复正常。全程一个连续镜头，不切镜。\n\n【风格】\n高端时尚广告质感，电影级写实，阳光明亮，色彩饱和，玫粉色和迷彩色突出，<墨镜>的微距特写是全片重点，铆钉和镜片质感细腻、高光锐利，速度变化干脆利落。\n\n【音频】\n(轻快时髦的流行音乐，撞击瞬间音乐骤停)\n<街道环境音和脚步声>\n{<人物>，对着电话，语气慵懒}：“Hello? …Yeah, I'm on my way.”\n<撞击的闷响>\n{<人物>，被撞的瞬间，声音被慢动作拉长}：“Oh—”\n<慢动作时声音被拉长的低沉嗡鸣> <冰块碰撞的叮当声和液滴的细微水声> <恢复正常速度时物品落地的碰撞声和杯子摔地声>\n\n【一致性】\n<人物>的脸、发型、妆容和服装全程与 @图片1 一致；<墨镜>在佩戴、飞出和微距特写中外观全程与 @图片2 一致，铆钉数量和排列不变；<手机>全程是同一部，与 @图片1 中一致；冰拿铁在中景和特写中外观一致。三件物品在超慢速中的前后距离关系不变：<墨镜>最近，冰拿铁居中，<手机>最远。单一连续镜头，无剪辑。\n\n【禁止】\n不要字幕，对话不要生成字幕。除手机屏幕上的“LibTV”外不要任何文字。画面中只能有一部手机，不要出现翻盖手机或其他手机。墨镜、手机、衣服、裤子刺绣、包和杯子上不要出现品牌标志或可读字母。不要人脸变形，不要多余的手指，不要切镜。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/6e6c8cdbd9df11f1978d00163e3aa580?versionUuid=6ff5cadad9df11f1978d00163e3aa580",
+      "squareOrder": 5,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485579,
+      "name": "光影同行",
+      "uuid": "79c9d9e9d9df11f1978d00163e3aa580",
+      "versionUuid": "7b50c699d9df11f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/7_light-and-shadow_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<人物> 对应 @图片1，使用其脸型、五官、妆容、发型、发色、身形和全套服装造型。不使用图中的背景、灯光和姿势。\n\n【规格】\n6秒，一镜到底，无剪辑，画面全程无字幕、无文字。\n\n【摄影】\n35mm胶片拍摄质感，类似柯达彩色负片，明显的胶片颗粒，画面略微柔和，暗部带轻微噪点，高光有柔和的光晕溢出。低饱和的冷紫蓝色调，只在天边保留一抹橙色暖光。浅景深，背景柔和虚化。安静、克制、带怀旧和哀伤的情绪。\n\n【人物】\n两个人面朝镜头，手牵着手，并肩向镜头走来：\n左边是<人物>，长相、发型、身形和服装与 @图片1 一致。脸朝向镜头，表情平静，带一点淡淡的哀伤，眼神微微低垂，偶尔侧过头看向身边的光体。\n右边是一个完全由白光构成的人形，身形纤细，能看出是长发及肩的轮廓，即使面朝镜头也没有五官、表情和衣服细节，脸部和全身都是纯净柔和的乳白色光体，边缘有一圈柔和的光晕，像发光的灵魂。\n\n【光线】\n暮色中环境光很暗，发光人形是画面中最主要的光源。<人物>靠近光体的那半边脸、肩膀和手臂被柔和的白光照亮，能清楚看到五官、发丝和服装的颜色质感；远离光体的另半边脸隐在冷紫蓝色的暮色阴影里，形成明暗对比强烈的侧光效果。<人物>的头发边缘被白光勾出一圈亮边。\n\n【场景】\n蓝调时刻的海边沙滩，太阳刚落下。两人身后是灰蓝色的大海，白色浪花一层层缓缓涌上沙滩；海平线上方是深紫蓝色的天空，堆着大团深色云层，云层缝隙里透出几处橙红色的落日余光。画面一侧是黑压压的茂密树林和延伸进海里的岬角山丘，树林里零星闪着几点暖黄色的小灯。背景整体虚化。\n\n【动作】\n0-5秒：两人手牵手，沿着湿润的沙滩一步一步慢慢朝镜头走来，步伐缓慢平静。<人物>时而低头，时而侧过脸看向身边的光体，嘴角有一丝很淡的笑意，又很快恢复平静。发光人形的光芒随着步子轻轻晃动，照在<人物>脸上的光影也随之微微变化。身后的浪花持续缓缓涌上沙滩又退去，远处云层缓慢移动，橙色的余光若隐若现。\n\n【镜头】\n远景，平视角度，人物脸都清晰可见，两人位于画面中央。镜头随着两人的走近缓慢向后移动，始终保持相同的距离和景别，带极轻微的手持呼吸感，不切镜。\n\n【音频】\n(安静、空灵的钢琴或氛围音乐，带一点哀伤)\n<海浪涌上沙滩又退去的声音> <轻微的海风声> <踩在湿沙上的细微脚步声>\n全程无人物对白。\n\n【一致性】\n<人物>的脸、发型、身形和服装全程与 @图片1 一致。两个人的牵手姿势全程一致，发光人形的亮度和光色全程稳定，是画面中最主要的光源。单一连续镜头，无剪辑。\n\n【禁止】\n不要字幕，不要任何文字。发光人形不要出现五官、表情、衣服纹理或面部细节，不要变成实体人。<人物>不要变成发光体，不要夸张的表情。不要强烈的数码锐化，不要高饱和色彩，不要切镜。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/79c9d9e9d9df11f1978d00163e3aa580?versionUuid=7b50c699d9df11f1978d00163e3aa580",
+      "squareOrder": 6,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485581,
+      "name": "心动瞬间",
+      "uuid": "85258289d9df11f1978d00163e3aa580",
+      "versionUuid": "86a7fa95d9df11f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/8_heart-flutter_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<人物1> 为女主，对应 @图片1，使用其脸型、五官、妆容和发型发色。\n<人物2> 为男主，对应 @图片2，使用其脸型、五官、妆容和发型发色。\n不使用参考图中的背景、灯光、姿势和服装，服装统一按下方描述。\n\n【规格】\n16:9，5秒，两个镜头，镜头之间是硬切。画面全程无字幕、无文字。\n\n【摄影】\n韩剧电影质感，柔焦梦幻，浅景深，背景大面积虚化成柔和的光斑。强烈的暖色逆光，高光溢出带柔和的光晕，画面中有明显的镜头眩光和彩色光斑。肤色通透白皙，整体色调温暖、明亮、偏粉金色，带一点胶片颗粒。全片升格慢动作。\n\n【人物】\n<人物1>：女生，穿韩式女生校服，深藏青色西装外套，白色衬衫，藏青色和白色斜条纹领带。长发被风吹起，表情清冷高傲。\n<人物2>：男生，穿韩式男生校服，深藏青色西装外套，白色衬衫，领带。表情从平静变成怔住。\n\n【场景】\n春天的学校走廊或校园，阳光从画面一侧的窗外强烈地照进来，空气中飘着粉白色的樱花瓣。背景虚化，只能看出隐约的窗框和暖色光斑。\n\n【镜头1】（0-3秒）\n略带仰拍的过肩镜头。镜头放在比女生<人物1>脸部更低的位置，大约在男生<人物2>肩膀高度，微微向上仰拍她。前景左侧是男生<人物2>虚化的后脑和肩膀，只露出模糊的头发轮廓，占画面左侧约三分之一。女生<人物1>在画面中右侧，侧身从他面前走过，镜头对焦在她的脸上。因为仰拍，她的下颌线和脖颈线条更修长，显得高挑、疏离。她身后能看到更多上方的窗户和天花板，强烈的白色逆光从她头顶后方照下来，粉白色的樱花瓣从画面上方缓缓飘落，经过她身边。她的长发被风大幅吹向画面右后方，发丝在逆光中闪着金色的光。她走过的同时，眼睛先垂向下方，然后慢慢抬起，用余光居高临下地斜斜瞥向他，眼神冷淡又带一点挑衅，嘴唇微微抿着。她脸侧带着柔和的光晕，画面中间有一块绿色的镜头眩光光斑。镜头保持仰拍角度，跟随她的移动缓慢向右横移。慢动作。\n\n【镜头2】（3-5秒）\n硬切。男生<人物2>的正面近景，从头顶到锁骨入画，人物位于画面中间偏左。他怔怔地看向画面右侧女生离开的方向，眼睛睁大，瞳孔微微收缩，嘴唇微张，整个人像被定住了，表情是惊艳又意外。头发被风吹得微微晃动，一侧耳朵上戴着一颗小耳钉。背景是虚化的暖粉色窗框和光斑，偶尔有樱花瓣从画面前景飘过。镜头几乎静止，只有极轻微的缓慢前推。慢动作。\n\n【音频】\n(抒情的韩剧风钢琴配乐，旋律温柔，带一点心动的悸动感)\n<轻柔的风声> <镜头2时心跳般的一声低沉鼓点>\n全程无人物对白。\n\n【一致性】\n女生<人物1>与男生<人物2>的长相和发型全程分别与 @图片1、@图片2 一致，两人的校服款式统一。共两个镜头，只在3秒处硬切一次。\n\n【禁止】\n不要字幕，不要任何文字，校服上不要出现校徽文字或品牌标志。不要人脸变形，不要多余的手指，不要第三个人物出现，不要互换两人的性别和位置。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/85258289d9df11f1978d00163e3aa580?versionUuid=86a7fa95d9df11f1978d00163e3aa580",
+      "squareOrder": 7,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485584,
+      "name": "时空切换转场",
+      "uuid": "9079817ed9df11f1978d00163e3aa580",
+      "versionUuid": "91fdcc57d9df11f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/9_space-time-transition_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<人物1> 为男主，对应 @图片1，使用其脸型、五官、妆容和发型发色。不使用参考图中的背景、灯光、姿势和服装，服装按下方描述。\n\n【规格】\n6秒，固定机位，人物构图全程不变，第2秒随着灯光最后一下闪烁，背景瞬间硬切换成另一个场景，没有任何闪白或过渡。画面全程无字幕、无文字。\n\n【摄影】\n电影级写实质感，ARRI摄影机拍摄，50mm镜头，浅景深，细腻的胶片颗粒。画面为满幅，无遮幅、无黑边。构图严格居中对称，人物正对镜头，带一种冷静的疏离感。整体是低饱和的电影调色：色彩被压低，带一层偏青绿的冷调，暗部沉成深青色，肤色保留自然的暖调但不鲜艳，高光柔和不刺眼，对比度适中，画面有空气感和真实的生活质感。像文艺电影里人物独处时的静默镜头。\n\n【人物】\n<人物1>：男生，长相和发型与 @图片1 一致。穿一件深橄榄绿色的宽松夹克，里面是灰色圆领T恤。前后两个场景中长相、发型和服装完全一致。\n<人物1>在画面中的位置全程锁定在正中，不走动、不起身、不挪位。但他是一个活生生的人，不是雕像：有自然的呼吸起伏，肩膀会随呼吸轻微动，眼神会游移，面部有细腻真实的微表情。整体是一种“搞不清状况”的懵：困惑、迟疑、想问又不知道问什么，像真实演员的自然表演，不夸张，也不呆板。全程不笑。\n兄弟：与<人物1>年龄相仿的男青年，黑色短寸头，穿深色印花衬衫敞开着，内搭白色背心，神情轻松，笑容爽朗。手里拿着两瓶棕色玻璃瓶的啤酒，瓶身没有标签。\n\n【场景1：夜晚家中客厅】\n夜晚，普通的公寓客厅，只开着一盏昏暗的落地灯。<人物1>一个人坐在旧布艺沙发的正中间，身后是一面浅灰绿色的墙和一扇挂着窗帘的窗。\n灯光影调：房间整体昏暗，墙面在落地灯的余光下呈现灰暗的青绿色。<人物1>正前方的画外有一台电视，电视本身不出现在画面中，只有电视屏幕的冷白蓝色光从镜头方向打在他脸上，随着画面内容不断变换明暗，在他身后的墙上投下微微晃动的影子。\n\n【场景2：夜店派对】\n拥挤的夜店派对，空气中弥漫着烟雾。\n灯光影调：背景是被烟雾晕开的暗红色和青蓝色灯光，饱和度被压低，颜色浓郁但不刺眼；远处有一盏白色光源穿过烟雾形成朦胧的光晕，把后方人群勾成剪影。<人物1>的脸一侧被暗红光照亮，另一侧被青蓝光照亮。身后是在烟雾中晃动跳舞的模糊人群，灯光随着音乐闪动。\n\n【镜头与表演】\n0-0.8秒：场景1。正面平视的近景，<人物1>位于画面正中，从头顶到胸口上方入画，画面前景干净，人物与镜头之间没有任何物体遮挡。他陷在沙发里，懒懒地看着正前方画外的电视，眼皮有点耷拉，偶尔慢慢眨一下眼，电视的冷光在他脸上明暗变化。镜头完全静止。\n0.8-2秒：客厅的灯光和电视光开始快速地忽明忽暗闪烁，每次闪烁只是房间光线变暗再恢复，不出现白光。<人物1>的眼神先是一愣，眉头轻轻皱起，下意识地坐直了一点；他抬眼瞟了一下头顶的灯，又往左边看了看，嘴唇微微张开像要说“什么情况”，却没出声。\n第2秒：灯光最后“啪”地一闪，就在这一下的同一帧，<人物1>身后的客厅直接硬切换成场景2的夜店派对。画面上没有闪白、没有黑场、没有溶解或任何过渡效果，只是一帧之内环境和灯光整体换掉。\n2-3秒：<人物1>已经站在夜店派对中，在画面中的位置、大小、正面朝向镜头的姿势都与场景1完全相同。他整个人怔住，眼睛猛地睁大了一点，快速眨了两下；喉结动了一下，像咽了口口水；眼珠先往左扫了一眼身后晃动的人群，又往右扫了一眼，再回到正前方，脸上写满“我怎么在这儿”。\n3-4.5秒：兄弟从画面右侧挤过人群走上前，笑着站到<人物1>身边，一句话也不说，把其中一瓶啤酒塞进他手里。<人物1>被吓了一下，肩膀微微一缩，转头看向兄弟，眉头拧着，上下打量了他一眼；手下意识地接住酒瓶，低头看了一眼手里的酒，又抬头看看兄弟，嘴巴张了张，想问什么又没问出口。\n4.5-6秒：兄弟举起自己的酒瓶，笑着碰向<人物1>手里的酒瓶，“叮”的一声。<人物1>慢了半拍，迟疑地把酒瓶往前递了一点算是回应，眼神却还是飘的；他缓缓转回正前方，轻轻吸了一口气，眉毛一挑又放下，一脸懵地愣在原地，直到画面结束。兄弟在旁边开心地笑着。镜头保持静止。\n\n【音频】\n0-0.8秒：(几乎没有音乐) <电视里模糊的节目声，听不清内容> <客厅安静的底噪>\n0.8-2秒：<灯光闪烁时急促的滋滋电流声>\n第2秒：<灯光“啪”的一声，同时夜店音乐瞬间切入>\n2-6秒：(夜店重低音电子音乐，鼓点强烈) <人群的喧闹声> <啤酒瓶碰撞的清脆一声“叮”>\n全程无人物对白。\n\n【一致性】\n<人物1>的长相和发型全程与 @图片1 一致，服装、在画面中的位置和景别全程一致，只有背景、灯光和环境在第2秒瞬间硬切换。<人物1>全程是懵、困惑的状态，表演自然细腻，不笑。兄弟只在场景2出现。\n\n【禁止】\n转场不要闪白，不要白屏，不要黑场，不要溶解、淡入淡出或任何过渡动画，灯光闪烁时也不要出现白光。不要字幕，不要任何文字，人物不要说话。<人物1>不要离开画面中央的位置，不要起身、走动或转身离开，不要笑，不要夸张的表情，也不要像雕像一样僵硬不动。啤酒瓶上不要出现标签或文字，客厅和夜店里不要出现海报文字、招牌或品牌标志。不要人脸变形，不要多余的手指，兄弟的长相不要和<人物1>相同，不要改变景别，不要高饱和的艳丽色彩。画面前景不要出现电视机、茶几、桌面或任何虚化的遮挡物，画面底部不要出现黑边或深色的模糊条带，画面四边干净完整。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/9079817ed9df11f1978d00163e3aa580?versionUuid=91fdcc57d9df11f1978d00163e3aa580",
+      "squareOrder": 8,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485588,
+      "name": "建筑重构FPV",
+      "uuid": "9bc774d9d9df11f1978d00163e3aa580",
+      "versionUuid": "9d4ab1a6d9df11f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/10_architecture-reconstruction-fpv_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "10秒，一镜到底，无剪辑。画面全程无字幕、无文字。\n\n【摄影】\nARRI Alexa Mini LF搭载在FPV穿越机上拍摄，超广角镜头，带真实的180度快门运动模糊。电影级调色：黄昏的金色逆光与建筑的冷青灰色形成冷暖对比，暗部深沉，高光过渡柔和，带细腻的胶片颗粒和空气中的尘埃体积光。质感厚重真实，像大片里的特效长镜头，不是游戏画面或数码感的平淡影调。\n\n【核心设定】\n反重力建造：一切材料都逆着重力从地面向上飞起，并在空中自动拼装成一座建筑。所有碎片都向上运动，不往下掉，最终全部归位，一块不剩。镜头是FPV穿越机，全程高速、灵活地在飞舞的材料之间穿梭，一气呵成。\n\n【建筑】\n一座复古未来主义的巨型结构塔楼，像漂浮在城市上空的通讯站。由一个巨大的圆柱形混凝土底座撑起，上面是多层错落堆叠的方盒子和圆角塔楼体块，外墙是淡青灰色的波纹金属板，带锈迹流痕和红色圆形标记，底座上嵌着一块橘红色面板。外墙布满空调外机、管道、线缆和小窗户，窗户里透出暖黄色的灯光。楼顶簇拥着几座白色的大型卫星天线锅和高耸的格构式天线塔。塔楼一侧伸出一条高架人行天桥，带金属栏杆，桥边立着电线杆，电线垂挂在空中。入口处是一个亮着橙色暖光的灯箱，灯箱上没有任何文字。\n\n【场景】\n黄昏的城市工地，太阳低悬在地平线附近，金色的阳光斜射。工地上是翻起的黄土，停着一台黄色挖掘机，旁边立着一台塔吊，远处是城市的高楼天际线。\n\n【镜头与动作】\n0-1.5秒：FPV镜头贴着工地的黄土地面高速向前飞行，画面一侧是黄色挖掘机，另一侧是塔吊，远处是逆光中的城市天际线，尘土在金色阳光里飘浮。\n1.5-3秒：地面突然向上炸开，泥土、碎石、钢筋和钢梁全部逆着重力向上飞起。镜头一头扎进翻腾的尘土云里，画面瞬间变暗，碎块从镜头前高速掠过。\n3-4.5秒：镜头从尘土中冲出，在一根根向上飞起的弧形钢构之间灵活地翻滚穿梭，然后钻进一块刚在空中拼合成形的混凝土楼板底下，楼板下方是一排排立柱，光线昏暗，镜头贴着地面从楼板下高速穿过。\n4.5-6.5秒：镜头从楼板另一端冲出，同时向上仰起。巨大的圆柱形混凝土底座从地面升起，上方的建筑体块一层接一层地从下往上飞上来、对齐、咔嗒拼合：波纹金属外墙板飞来贴合，窗户嵌入，空调外机和管道一个个吸附到外墙上。空中仍有大量碎片向上飞去，加入组装。\n6.5-8秒：镜头绕着塔楼螺旋上升。楼顶的格构式天线塔节节伸长，白色卫星天线锅从下方飞上来，在楼顶依次旋转、对准、锁定；高架天桥从画面一侧伸展过来，与塔楼对接，电线杆竖起，电线拉直。空中最后剩下的几块钢梁和金属板也飞到各自的位置，严丝合缝地嵌进建筑，到第8秒所有零件全部归位，天空中干干净净，不再有任何飘浮的碎片。入口的橙色灯箱和窗户里的灯光依次亮起。\n8-10秒：镜头减速，停在低角度仰视塔楼的位置。完工的塔楼在金色夕阳中巍然耸立，结构完整，天空清澈干净，只有夕阳和远处的晚霞，塔楼周围的空中没有任何零件、碎片或尘土。镜头只有极轻微的漂移。\n\n【音频】\n(史诗感的电子配乐，鼓点随组装节奏逐渐加强，最后2秒收束为一个宏大的长音)\n<FPV穿越机的高速风声和嗡鸣> <地面炸开的轰响> <尘土和碎石的呼啸声> <金属构件拼合的沉重咔嗒声和撞击声> <卫星天线锁定的机械声> <最后一块零件归位时一声沉稳的落定声>\n全程无人物对白。\n\n【一致性】\n塔楼的造型、颜色和结构全程一致，组装完成后与【建筑】描述完全一致。所有材料始终向上运动，反重力方向全程一致，第8秒前全部归位。单一连续镜头，无剪辑。\n\n【禁止】\n不要字幕，不要任何文字，灯箱、外墙、面板和天桥上不要出现文字、字母、编号或品牌标志。最后2秒天空中不要有任何飘浮的零件、钢梁、金属板、碎片或尘土。不要碎片往下掉，不要切镜，不要画面卡顿，不要游戏引擎或卡通质感，不要人物出现在画面前景。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/9bc774d9d9df11f1978d00163e3aa580?versionUuid=9d4ab1a6d9df11f1978d00163e3aa580",
+      "squareOrder": 9,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485589,
+      "name": "电风扇换装",
+      "uuid": "a7121be3d9df11f1978d00163e3aa580",
+      "versionUuid": "a89962ced9df11f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/11_fan-outfit-change_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<人物> 对应 {{Mixed 1}} ，使用脸型、五官、发型和妆容。不使用图中的服装、饰品和背景。\n\n【画面概述】\n一条竖屏的单镜头穿搭短片。镜头装在天花板上，垂直向下俯拍一间奶油风客厅的地面。一位年轻女孩仰面躺在米白色地毯上，头发在头部周围散开。画面顶部中央是一台现代吊扇，宽大的扇叶在镜头和人物之间缓缓旋转。每当一片扇叶从画面上掠过并完全遮住人物，扇叶移开后，<人物>就换上了另一套日常穿搭。全片共四套造型，靠扇叶遮挡无缝衔接。\n\n【运镜（最重要）】\n正顶俯拍，镜头与地面垂直，全程固定不动，不推拉、不摇移、不旋转。人物始终位于画面中央，从头到脚完整入画。吊扇的电机罩固定在画面顶部正中，下半部分露在画面里，上半部分被画面上沿裁掉。扇叶离镜头极近，明显虚焦，颜色比地面更深。扇叶匀速慢转，绕着顶部的电机，从画面左上方切入，向下扫过整个画面，再从右侧移出，大约每 3.7 秒扫过一片。每次扫过时，扇叶最宽的部分会把人物完全遮住约 1 秒，换装就发生在这一瞬间。一个连续镜头，无剪辑。\n\n【人物造型】\n<人物>是一位年轻的亚洲女性，长相、发型和妆容与 {{Mixed 1}} 一致，头发自然蓬松地散开，铺在头部周围的地毯上。四套造型如下：\n造型一：玫粉色修身圆领长袖针织上衣；驼色麂皮质感 A 字短裙，裙摆略带褶皱；深棕色及膝长袜，配一双棕色尖头低跟鞋。\n造型二：驼色麂皮短款夹克，领口和袖口镶蓬松的白色毛边，内搭白色短款背心；下穿浅粉色缎面中长半身裙，裙面有柔和的光泽；配一双透明细带凉鞋。\n造型三：浅粉色修身圆领长袖 T 恤；黑色亮面皮质及膝半身裙；灰色中筒袜，配一双黑色尖头低跟鞋。\n造型四：白色短袖 T 恤，外面叠穿一件黑色蕾丝吊带短背心；下穿米白底黑色小圆点的中长半身裙，裙摆镶一圈黑色蕾丝花边；配一双黑色高筒靴。\n\n【场景】\n地面铺着一块米白色厚绒地毯，占据画面大部分。地毯靠近吊扇的那一边是起伏的不规则波浪曲线，像一朵云的轮廓，曲线外露出一小片颜色稍深的浅木色地板。画面左侧边缘是一张米白色布艺模块沙发的一部分，蓬松的坐垫一格一格竖向排列，左下角能看到沙发扶手边搭着的米白色绳结装饰。<人物>右手边的地毯上放着一个黑色电视遥控器，作为全片唯一的小道具，位置不变。吊扇的电机罩是拉丝银色金属，扇叶是宽大的哑光燕麦灰色叶片，边缘圆润。\n\n【时间线】\n0-1 秒｜落下：第一帧<人物>侧躺在画面左侧的沙发边沿，穿造型一。她顺势翻身，从沙发上滑落到地毯中央，仰面躺好，头发随动作甩开，落定时散成扇形。\n1-4.5 秒｜造型一：<人物>仰躺，双臂自然张开，右手轻轻摸向身旁的遥控器，头微微偏向一侧，眼神慵懒地看向镜头。\n4.5-6.3 秒｜第一次扫过：一片扇叶从左上方切入，向下扫过，完全遮住<人物>，再向右移出，露出穿造型二的<人物>。\n6.3-8 秒｜造型二：<人物>一只手搭在胸前的白色毛领上，另一只手伸向遥控器，下巴微抬，神情从容。\n8-9.6 秒｜第二次扫过：下一片扇叶同样从左向右扫过并遮住<人物>，移开后是造型三。\n9.6-12 秒｜造型三：<人物>双臂向两侧张开平放在地毯上，掌心朝上，身体舒展，平静地直视镜头。\n12-13.6 秒｜第三次扫过：扇叶再次扫过，遮住<人物>，移开后是造型四。\n13.6-15 秒｜造型四：<人物>双手轻叉在腰侧，头发更蓬松地铺开，带一点自信的神情看向镜头。结尾时下一片扇叶刚从左上角切入画面。\n\n【视觉风格】\n居家博主穿搭 vlog 质感，带一点 35mm 胶片的细腻颗粒。柔和的上午自然光从侧面窗户照进来，阴影很浅，低对比，画面明亮干净。整体是温暖的米色、驼色、奶油色调，服装颜色作为画面里的点缀。前景的扇叶虚焦、偏暗、边缘柔和；人物和地毯清晰锐利，能看清针织纹理、麂皮绒感、缎面光泽、皮质反光和地毯绒毛。整体温馨、松弛、有生活感，带一点超现实的趣味。\n\n【声音】\n（节奏轻快、带律动感的配乐，鼓点和扇叶扫过的节奏对齐）<吊扇低沉均匀的转动声> <每次扇叶掠过镜头时轻轻的\"呼\"的风声> <<人物>落在地毯上时柔软的闷响> <衣料和裙摆轻微的摩挲声>\n\n【保持一致】\n镜头全程正顶俯拍、固定不动。吊扇电机罩始终在画面顶部正中，扇叶匀速旋转，始终从左向右扫过。换装只发生在扇叶完全遮住人物的那一刻，扇叶移开时造型已经换好，看不到换装过程。<人物>的长相、妆容和发型与 {{Mixed 1}} 一致，四套造型之间不变；人物在画面中的位置和大小基本不变。沙发、地毯、遥控器的位置全程不变。画面中只有这一个人物。单一连续镜头，无剪辑。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/a7121be3d9df11f1978d00163e3aa580?versionUuid=a89962ced9df11f1978d00163e3aa580",
+      "squareOrder": 10,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485591,
+      "name": "巨手穿搭",
+      "uuid": "b2739d96d9df11f1978d00163e3aa580",
+      "versionUuid": "b3fd84e0d9df11f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/12_giant-hand-styling_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<人物> 对应 {{Mixed 1}} ，使用脸型、五官、肤色、发色和身材比例。出门造型（服装、包、袜子、鞋子、发型和妆容）与 {{Mixed 1}} 完全一致。不使用图中的背景。\n\n【画面概述】\n一条竖屏的居家 vlog 风格变装短片。早晨，阳光照进一间温馨的奶油风卧室。一双巨大的手捏着一位穿睡衣的女孩，从画面上方把她放进房间，轻轻放到地上。之后这双手给她摘眼罩，脱睡衣，化妆，一件件给她换上 {{Mixed 1}} 中的那套复古拼贴风穿搭。最后巨手牵起她的一只手举过头顶，带着她原地转一圈。女孩就像一个真人大小的换装娃娃，配合着每一个动作，表情生动可爱。\n\n【镜头与剪辑（最重要）】\n竖屏 9:16，正面平视，机位固定在<人物>腰部的高度，人物不变形。全景、近景、面部特写和局部大特写之间按节奏快速切换，每个动作一个镜头，剪辑点卡在音乐节拍上。全景时<人物>站在画面正中，从头到脚完整入画。巨手只从画面上方或左右两侧伸进来，手比<人物>的整个上半身还大，手和<人物>之间的大小比例全程不变。\n\n【巨手】\n一双巨大的年轻女性的手，皮肤白皙，指甲是无美甲的短圆甲，右手食指和左手无名指各戴一枚粗款银色戒指。动作轻柔、精准，像在小心摆弄一个娃娃。\n\n【人物造型】\n<人物>是一位二十岁出头的亚洲女性，长相与 {{Mixed 1}} 一致，身材高挑纤细，头部小巧，脖子修长，腿部修长，身材比例与 {{Mixed 1}} 一致。发色是浅亚麻棕色，留着空气感刘海。\n起床造型：头发编成两条垂到胸前的麻花辫，素颜，额头上戴一个浅粉色丝质眼罩，身穿粉白格纹长袖睡衣套装，衣领和门襟有白色滚边，光脚。\n内搭：奶白色细罗纹背心，白色短裤。\n出门造型（与 {{Mixed 1}} 完全一致）：\n\n上衣：白色薄棉一字领长袖上衣，双肩稍微露出，外面叠一件贴身的灰蓝色麻灰针织短款小背心，上面印着手绘风格的大红色花朵。\n腰间：一条白色薄纱围巾系在胯部，在一侧打成松松的结。\n半身裙：不对称的层叠白色中长裙，左半边是带墨绿色手绘小花的白色拼布，右半边是层叠的白色蕾丝，裙摆高低不齐。\n鞋袜：灰色麻花纹中筒袜，袜身堆褶；大红色漆皮露趾中跟鞋，鞋面有米白色方形装饰扣。\n包：浅粉色小布包斜挎在一侧肩上，包带上挂着白色星星挂件。\n发型：浅亚麻棕色长发编成一条松散的麻花辫，垂在一侧肩前，脸侧留几缕碎发。\n妆容：清透的日常妆，腮红偏粉，唇色是水润的粉色。\n\n【场景】\n一间阳光充足的小卧室，奶油风混搭中古风，暖白色墙面，浅色人字拼木地板。\n<人物>身后（正对镜头的墙）：墙面大部分留白，保证人物的轮廓清晰。左侧靠墙是一只低矮的中古柚木五斗柜，柜面上放着一盏白色蘑菇台灯、一个插着干花的奶白色陶瓶和两本叠放的杂志，柜子上方的墙上斜靠着一幅浅色抽象挂画。右侧是一扇挂着白色纱帘的落地窗，纱帘被晨光照透，微微飘动；窗边立着一株半人高的龟背竹。\n人物脚下：一块奶白色圆形长绒地毯。\n画面右侧边缘：能看到床尾的一角，铺着奶油色华夫格床品，搭着一条燕麦色针织毯和一个粉色格纹抱枕。\n光线：早晨的阳光透过纱帘斜射进来，在墙面和地板上留下柔和的光斑。整体暖白、通透、柔和，有居家早晨的慵懒感。\n\n【时间线】\n0-1.5 秒｜全景：第一帧是空无一人的卧室。一只巨手从画面上方伸进来，用拇指和食指捏住<人物>的头顶，把她从画面上方带进画面。<人物>穿着粉白格纹睡衣，戴着眼罩，双脚悬空，身体随着巨手下降轻轻晃动。巨手把她慢慢往下放，直到脚尖碰到地毯，她站稳后巨手松开。\n1.5-2.5 秒｜近景：巨手捏住眼罩一角，把它从<人物>脸上摘走。她闭着眼，一脸没睡醒。\n2.5-3.5 秒｜近景：<人物>双手握拳揉眼睛，张嘴打了个小哈欠。\n3.5-4.5 秒｜中景：两只巨手捏住睡衣上衣的两肩，往上一提，睡衣被整件拎出画面，露出奶白色背心。\n4.5-5.5 秒｜近景：巨手捏住两条麻花辫的发尾轻轻一抖，辫子散开，浅亚麻棕色的长发蓬松地飘落到肩上。\n5.5-7 秒｜面部特写：巨手拿着米白色粉扑在<人物>脸颊上轻拍，接着用粉色腮红刷扫过两颊，她被刷得皱起鼻子眯起眼，很可爱。\n7-8 秒｜嘴部大特写：巨手拿着粉色唇釉涂过嘴唇，<人物>抿了抿嘴，嘴唇水润有光泽。\n8-8.5 秒｜近景：一根巨大的手指把她的刘海轻轻拨顺，<人物>睁开眼，对着镜头甜甜一笑。\n8.5-9.5 秒｜全景：两只巨手撑开白色一字领长袖和灰蓝色红花小背心，从上方套到<人物>身上，她配合地抬起双臂穿进袖子。巨手再把领口往两边轻轻一拉，变成一字肩。\n9.5-10.5 秒｜腰部特写：巨手把白色拼布蕾丝半身裙从下往上提到腰间，再把白色薄纱围巾绕过胯部，在一侧打一个松松的结。\n10.5-11.5 秒｜腿部特写：巨手先给<人物>套上灰色中筒袜，把袜口往下推出堆褶，再把红色漆皮鞋一只一只套到她脚上，鞋跟落地时在木地板上轻轻一\"哒\"。\n11.5-12.5 秒｜近景：巨手把散开的长发拢到一侧肩前，手指灵巧地一绕，编成一条松散的麻花辫，再挑出几缕碎发垂在脸侧。\n12.5-13 秒｜中景：巨手把浅粉色小布包的包带挂到她的肩上，白色星星挂件轻轻晃动。\n13-14.5 秒｜全景：<人物>抬起一只手举过头顶，一只巨手从画面上方伸下来，用拇指和食指轻轻捏住她的手。巨手在她头顶轻轻画圈，带着她原地转一整圈，像跳舞时的转圈动作。她先转到侧面，再转到背面，又转回正面，裙摆和麻花辫随转动飘起。转回正面后巨手松开她的手。\n14.5-15 秒｜全景：巨手收回画面外，<人物>一只手轻轻扶着小包，头微微一歪，对着镜头甜甜一笑，整体造型与 {{Mixed 1}} 一致。\n\n【视觉风格】\n居家博主 vlog 质感，高清数码画面，干净明亮。暖白色的自然光，低对比，肤色通透白里透红。色调是奶油色、燕麦色和浅木色。粉白格纹睡衣和出门造型里的灰蓝色、大红色在画面里形成对比，红色花朵和红鞋是最亮的点缀。特写镜头背景柔焦虚化。整体可爱、治愈、有趣，带一点超现实的玩具感。\n\n【声音】\n（轻快俏皮、节奏明快的配乐，每个换装动作都卡在鼓点上）<从上方放下时轻轻的\"嗖\"声> <睡衣被提走时布料的\"唰\"声> <粉扑轻拍的\"噗噗\"声> <唇釉盖子的\"啵\"声> <围巾打结时薄纱的\"沙沙\"声> <红鞋鞋跟落地的\"哒\"声> <星星挂件的\"叮铃\"声> <转圈时裙摆飞起的轻响和一声清脆的\"叮\">\n\n【保持一致】\n<人物>的长相、发色和身材比例与 {{Mixed 1}} 一致，全程不变，画面中只有这一个人物和一双巨手。巨手的肤色、指甲和戒指全程不变，大小比例不变。卧室背景、家具和光线在所有全景镜头里保持一致。每一步换上的衣服和配饰都保留到最后，不会消失或变样。最终造型与 {{Mixed 1}} 完全一致。画面中不出现任何文字、字幕或贴纸。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/b2739d96d9df11f1978d00163e3aa580?versionUuid=b3fd84e0d9df11f1978d00163e3aa580",
+      "squareOrder": 11,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485593,
+      "name": "鼠标变装",
+      "uuid": "bdd2fd2bd9df11f1978d00163e3aa580",
+      "versionUuid": "bf56e4a8d9df11f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/13_cursor-outfit-change_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<人物> 对应 {{Mixed 1}} ，使用脸型、五官、肤色、发色、发型和身材比例。造型一（帽子、项链、衬衫、外套、裤子、袜子和鞋子）与 {{Mixed 1}} 完全一致。不使用图中的灰色背景。\n\n【画面概述】\n一条竖屏的街头时装趣味短片。冬日清晨，繁华的城市街头，<人物>穿着 {{Mixed 1}} 中的造型，像平常一样走在路上。画面上忽然出现一个调皮的白色电脑鼠标指针，像有人在屏幕外操控他。指针点他一下，他就瞬间换了一身衣服，把他吓了一跳。他发现是鼠标在捣乱，赶紧加快脚步想甩掉它，可指针紧追不放，一边绕着他打转，一边接连点他，让他一路走一路被换装。最后他在精品店橱窗前停下，看到自己的倒影，无奈又满意地接受了这一身，酷酷地继续往前走。全片共五套造型，靠鼠标点击直接切换。\n\n【运镜（最重要）】\n竖屏 9:16，一个连续镜头，无剪辑。手持稳定器跟拍，镜头在<人物>正前方后退，始终与他保持相同的距离。他走得慢，镜头就退得慢；他停下，镜头也停下；他快步走，镜头也加快后退。机位在胸口高度，平视，人物不变形。<人物>始终位于画面中央，景别是从头顶到小腿的中全景。镜头带轻微的步行晃动，不推拉、不摇移。<人物>从斑马线一路走上人行道，再走到一排精品店橱窗前，背景随着他的前进连续变化。\n\n【鼠标指针】\n一个白色的\"手形\"电脑鼠标指针，食指伸出，黑色描边，是扁平的二维界面图标，叠加在画面最上层，不受光影和景深影响。指针大小和<人物>的头部差不多。它的动作非常活泼，像一个有性格的小角色：移动时带弹性，快速冲过去，急停时稍微冲过头再弹回来；停下时会左右快速晃动，像在偷笑；会绕着<人物>的头转圈；被他伸手赶的时候，会灵巧地一闪躲开。点击时指针的食指轻轻向下一按，双击时连按两下。点击的那一帧，<人物>的整套服装、帽子和配饰瞬间变成下一套造型，没有任何过渡、闪光或特效，他的位置和背景都连续不变。\n\n【人物造型】\n<人物>是一位二十多岁的亚洲男性，长相与 {{Mixed 1}} 一致，身材修长挺拔，肩宽腰窄，头部小巧，腿部修长，身材比例与 {{Mixed 1}} 一致。表情生动自然，惊讶、疑惑、着急、无奈都清楚地写在脸上，但不过分夸张。发型全程与 {{Mixed 1}} 一致，是黑色蓬松微卷的碎发，戴帽子时从帽檐下和耳边露出几缕。五套造型都是复古运动混搭的高街风格：\n造型一（与 {{Mixed 1}} 完全一致）：\n\n帽子：黑色平顶短檐帽，帽身正面挂着一排银色金属小吊坠和细链条。\n项链：粗款银色链条项链，挂着一簇银色小吊坠。\n衬衫：浅粉色和白色细竖条纹的宽松长袖衬衫，领子立起，领口敞开两颗扣子，下摆塞进裤腰。\n外套：超大廓形的墨绿色高光漆皮连帽夹克，表面像镜面一样光亮，内里是灰蓝色的牛仔布，前襟完全敞开，下摆有抽绳和金属绳扣垂下来。\n裤子：奶油黄绿色超宽松阔腿中裤，长度到小腿中部，裤腰是松紧抽褶设计，腰头堆出一圈花边状的褶皱，腰间松松地系着一条细棕色皮带，皮带尾端垂下来。\n袜子：白色运动长袜，袜口有两道黑色横条纹，一只脚踝的袜子外面箍着一个金色金属扣环。\n鞋子：黑色厚底皮质运动鞋，配黑色鞋带。\n造型二（大红色）：头戴大红色棒球帽；大红色复古尼龙运动夹克，袖子上有两道白色条纹，拉链敞开，内搭白色圆领 T 恤；下穿浅灰色水洗牛仔阔腿裤；脚穿白色板鞋。\n造型三（青柠绿）：头戴黑色针织冷帽；荧光青柠绿宽松针织开衫，扣子只扣中间两颗，内搭白色衬衫，领子翻在开衫外面；下穿黑色过膝宽松工装短裤；白色运动长袜，袜口有两道黑色横条纹；脚穿黑色德比鞋。\n造型四（薰衣草紫）：头戴薰衣草紫渔夫帽；薰衣草紫短款面包羽绒服，衣身鼓鼓的很有体积感；下穿同色的浅紫色工装裤，裤脚收口；脚穿白色厚底运动鞋；斜挎一个浅紫色小包。\n造型五（宝蓝色）：头戴宝蓝色贝雷帽；宝蓝色宽松粗针毛衣，领口露出白色衬衫领；下穿卡其色宽腿西裤；脚穿棕色皮质乐福鞋，配白色短袜；戴一副黑色方框墨镜。\n\n【场景】\n一条繁华的城市主干道，风格像纽约曼哈顿。两侧是高耸的灰色石材老式办公楼，窗户整齐排列，远处的楼群在晨光中泛着淡淡的雾气。\n开头：<人物>正在穿过一条宽阔的白色斑马线，身后的路口停着一排黄色出租车，几位穿深色大衣的路人从他身后横穿马路。\n中段：<人物>走上人行道，身边是来来往往、穿着大衣和风衣的行人，有人从他身侧擦肩而过，有人从镜头前方的边缘走过，被虚化。\n结尾：<人物>走到一排精品店前，左侧是明亮的玻璃橱窗，能映出他的倒影，橱窗里陈列着皮鞋和手提包，店面招牌上没有任何文字。\n光线：冬日清晨，晴朗，柔和的冷色天光，高楼之间有一缕暖色阳光斜照到街上，人物面部光线均匀。\n\n【时间线】\n0-2.5 秒｜造型一，正常走路：<人物>穿着 {{Mixed 1}} 中的造型，在斑马线上不紧不慢地迎着镜头走来，神情轻松，抬手扶了扶帽子。漆皮外套随步伐闪动着高光，帽子上的银色吊坠轻轻晃动。鼠标指针从画面右上角\"嗖\"地滑进来，好奇地在他头顶上方绕了一小圈，停住，左右晃了晃。\n2.5 秒｜第一次点击：指针在他头顶点一下，<人物>瞬间换成造型二。\n2.5-4.5 秒｜造型二，吓一跳：<人物>猛地停下脚步，肩膀一缩，眼睛瞪大。他低头看着身上突然出现的红色夹克，拍了拍胸口，又左右张望，一脸困惑。指针在他头旁边快速左右晃动，像在偷笑。\n4.5 秒｜第二次点击：他还在低头看衣服，指针又迅速点了一下，<人物>瞬间换成造型三。\n4.5-6 秒｜造型三，发现鼠标：<人物>又被吓得往后缩了半步，猛地抬头，正好看到头顶的指针。他眯起眼睛盯着它，指针心虚地往后弹开一点。\n6-8.5 秒｜快步逃走：<人物>转身面向前方，加快脚步，几乎是小跑着快步走上人行道，一边走一边回头警惕地瞥了一眼。镜头随他加快后退。指针在他身后左右弹跳着紧追上来，在 7.5 秒冲到他头上点了一下，<人物>在走动中瞬间换成造型四。\n8.5-10.5 秒｜造型四，躲不掉：<人物>脚步不停，在人群中穿行，侧身避开一位擦肩而过的路人。他抬手在头顶用力挥了一下，想把指针赶走，指针灵巧地一闪躲开，绕着他的头转了一圈，又回到他头顶。\n10.5 秒｜第四次点击：指针得意地双击，<人物>瞬间换成造型五。\n10.5-13 秒｜造型五，看到倒影：<人物>走到精品店的玻璃橱窗前，停下脚步，侧头看向橱窗里自己的倒影，愣了一下。\n【视觉风格】\n街拍时装大片质感，真实摄影，高清，像专业摄影师用长焦镜头在街头抓拍，带一点胶片颗粒。背景略微虚化，人物清晰锐利。城市背景是低饱和的灰色、米色和冷蓝色。开场的墨绿漆皮、浅粉条纹和奶油黄绿色复古撞色，以及之后的大红、青柠绿、薰衣草紫、宝蓝，在画面中都非常醒目。衣服的面料质感清晰：漆皮的镜面反光、尼龙的光泽、针织的纹理、羽绒服的蓬松体积、粗针毛衣的颗粒感都看得清楚。整体轻松、俏皮、有喜剧感。\n\n【声音】\n（轻快俏皮、带律动的配乐，他快步走时节奏加快，最后接受新造型时节奏变得酷而从容）<清脆的鼠标点击\"咔哒\"声，每次换装一声，双击时连响两声> <指针滑入时轻快的\"嗖\"声> <他被吓到时一声短促的惊讶吸气声> <鞋子踩在路面上的脚步声，快步走时变得急促> <城市街头的环境声：远处的汽车鸣笛、车流声、行人的低语>\n\n【保持一致】\n一个连续镜头，无剪辑，镜头始终在<人物>正前方，与他保持相同的距离，<人物>始终在画面中央。<人物>的长相、发型、发色和身材比例与 {{Mixed 1}} 一致，全程不变。第一帧的造型与 {{Mixed 1}} 完全一致。换装只发生在鼠标点击的那一帧，瞬间完成，没有过渡。<人物>的动作和背景都是连续的，不会因换装而中断或跳变。鼠标指针的样式和大小全程不变。画面中除了鼠标指针外，不出现任何文字、字幕、水印、品牌标志或手机界面。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/bdd2fd2bd9df11f1978d00163e3aa580?versionUuid=bf56e4a8d9df11f1978d00163e3aa580",
+      "squareOrder": 12,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485596,
+      "name": "物体悬浮",
+      "uuid": "c9266569d9df11f1978d00163e3aa580",
+      "versionUuid": "caae2669d9df11f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/14_floating-objects_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<产品> 对应 {{Mixed 1}} ，产品的外形、颜色、材质、包装上的文字和标志都与 {{Mixed 1}} 一致。\n<人物> 对应 {{Mixed 2}} ，使用脸型、五官、肤色、发色和发型。不使用图中的服装和背景。\n\n【画面概述】\n一条竖屏的创意产品短片。阳光明媚的清晨，上海梧桐区一条安静的老街，一罐巨大的<产品>静止地悬停在画面中央的半空中。<人物>正在晨跑，从街道远处跑来，看到这罐悬在空中的饮料，放慢脚步好奇地打量它，然后伸手一把抓住。饮料被他拿到手里，就变回了正常大小，原来它只是离镜头很近。他单手拉开拉环，仰头大口喝了一口，畅快地呼出一口气，冲镜头一笑，继续从镜头旁边跑过，留下洒满阳光的梧桐街道。\n\n【运镜与透视（最重要）】\n竖屏 9:16，一个连续镜头，无剪辑。镜头在大约两米高的位置，以四十五度角向下俯拍街道，几乎固定不动，只带极其轻微的手持呼吸感。<产品>悬停在离镜头非常近的地方，大约在画面中央偏下，近大远小，看起来比远处的人还大，占据画面高度的一半左右。<产品>和人物都清晰对焦。<人物>伸手抓住<产品>，把它拉向自己时，它会按真实的透视关系平滑地缩小，最后在他手里是正常的易拉罐大小。整个过程是连续的物理运动，没有变形、闪烁或特效。\n\n【产品】\n<产品>与 {{Mixed 1}} 完全一致，竖直悬在空中，正面朝向镜头，包装上的文字和标志清晰可读。被<人物>抓住之前，它完全静止地悬停在空中，像被固定在那里一样，不上下浮动、不旋转、不晃动。阳光照在罐身上，形成一道明亮的高光，罐身表面挂着细小的冷凝水珠，看起来冰爽解渴。\n\n【人物】\n<人物>是一位二十多岁的亚洲男性，长相与 {{Mixed 2}} 一致，眉眼干净，笑起来很阳光。身高约 185 厘米，身材修长匀称，肩宽腰窄，头部小巧，手臂和小腿有自然的运动肌肉线条。发型与 {{Mixed 2}} 一致，是黑色蓬松微卷的碎发；额头戴一条白色运动发带，把卷发往后压住一些，额前露出几缕碎发，跑步时被风吹得微微凌乱。额头和脖子上有一层薄薄的汗光。\n服装：白色修身速干短袖运动 T 恤，面料轻薄有细微光泽；黑色宽松跑步短裤，长度在膝盖上方；白色中筒运动袜；白色轻量跑鞋，鞋底是浅灰色；左手腕戴一块黑色运动手表。\n\n【场景】\n上海梧桐区一条安静的老街，带着老上海的味道。\n人行道：从画面上方的远处一直延伸到画面下方，地面铺着浅灰色的方形水泥砖，边缘是一道深灰色的石质路缘，路面上零星散落着几片梧桐落叶。\n画面右侧：一排老洋房的围墙，米黄色的拉毛墙面上爬着几片深绿色的爬山虎，围墙上方是黑色的铁艺栏杆，透过栏杆能看到院子里的绿植和红砖老洋房的一角，木质窗框漆成深绿色。\n画面左侧：一排高大的法国梧桐，树干粗壮，树皮斑驳，是灰白、浅绿和米黄交错的迷彩纹理。\n画面上方：梧桐树冠在街道上方连成一片，叶子茂密，大部分是绿色，夹着少量金黄，树叶缝隙间能看到晴朗的蓝天。\n<人物>从上方远处跑向镜头。路面、墙面和围栏上没有任何文字、门牌或招牌。\n光线：晴朗的清晨，阳光明媚。低角度的金色阳光从街道一侧直接照进来，穿过梧桐树叶的缝隙，在人行道、围墙和人物身上洒下大片明亮、边缘清晰的光斑。树干和栏杆在地面上投下清晰修长的影子，阳光照到的地方明亮温暖，被阳光照透的梧桐叶呈现鲜亮的黄绿色。整体光线充足，明暗对比清晰，空气通透。\n\n【时间线】\n0-1.5 秒｜悬停：<产品>静止地悬停在画面中央，纹丝不动。<人物>从街道远处慢跑上来，步伐轻快有节奏，在画面上方显得很小，跑过一片片光斑时身上忽明忽暗。\n1.5-2.5 秒｜发现：<人物>跑近，看到<产品>，慢慢放缓成走路。他微微喘着气，侧过头从<产品>的旁边探出脸，挑了挑眉，好奇地看着它，又看了看镜头。\n2.5-3.5 秒｜抓住：<人物>伸出一只手，手掌朝向镜头张开，一把握住<产品>。\n3.5-4.5 秒｜变小：他把<产品>拉向自己，<产品>随着远离镜头自然缩小，最后成为他手里一罐正常大小的易拉罐。\n4.5-5.2 秒｜打开：<人物>一手握着<产品>，另一只手的食指勾住罐顶的拉环，干脆地往上一拉，\"嗤\"的一声，罐口冒出一点细小的气泡和凉气。\n5.2-6.8 秒｜喝一口：<人物>把<产品>凑到嘴边，仰头大口喝了一口，喉结轻轻滑动，阳光照在他的脸上。然后他放下易拉罐，畅快地呼出一口气，抬眼看着镜头，露出爽朗的笑容，冲镜头轻轻举了一下易拉罐。\n6.8-7.6 秒｜离开：<人物>拿着<产品>重新跑起来，从镜头的右下方跑过，跑出画面。\n7.6-8 秒｜空镜：画面只剩下空无一人的梧桐街道，阳光和树影铺满人行道和老洋房的围墙。\n\n【视觉风格】\n运动广告和文艺电影结合的质感，35mm 胶片拍摄效果，细腻的胶片颗粒。画面明亮通透，色调温暖，色彩鲜活但不艳俗：金色的阳光、黄绿色的梧桐叶、米黄色的围墙和浅灰色的人行道构成晴朗温暖的背景。<人物>的黑白运动装在阳光下轮廓清晰，<产品>的颜色是画面里最醒目的点缀。整体清新、阳光、充满活力，带一点俏皮的超现实感。\n\n【声音】\n（轻快有节奏感的配乐，带清脆的鼓点）<清晨街道上轻微的风声、梧桐叶的沙沙声和远处的鸟鸣> <跑鞋踩在人行道上有节奏的脚步声，停下时变成走路声> <他轻微的喘气声> <拉开拉环时清脆的\"嗤\"声和气泡声> <大口喝饮料的声音> <喝完后畅快的一声\"哈\">\n\n【保持一致】\n一个连续镜头，无剪辑，镜头位置全程不变。<产品>在被抓住之前始终静止地悬停在画面中央的固定位置，完全不动，不旋转、不浮动、不晃动。<产品>的外形、颜色、包装文字和标志与 {{Mixed 1}} 完全一致，从悬停到被拿在手里始终是同一个产品，大小变化只来自透视。<人物>的长相和发型与 {{Mixed 2}} 一致，全程不变。全片都是晴朗的阳光天气。画面中只有这一个人物。画面中除了产品包装上的文字外，不出现任何字幕或水印。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/c9266569d9df11f1978d00163e3aa580?versionUuid=caae2669d9df11f1978d00163e3aa580",
+      "squareOrder": 13,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485597,
+      "name": "3D广告牌",
+      "uuid": "d4791905d9df11f1978d00163e3aa580",
+      "versionUuid": "d5fd1134d9df11f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/15_3d-billboard_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<人物> 对应 {{Mixed 2}} ，使用脸型、五官、黑色长直发和深红唇妆。不使用图中的白色背心、白色短裤、赤脚和白色背景。\n<产品> 对应 {{Mixed 1}} ，使用银色拉丝铝管的外形、六角形银色盖子、管身压印的 “Hand Cream” 字样和尾部的竖条压纹封口。不使用图中的白色背景。\n\n【画面概述】\n一个超现实的单镜头短片。黄昏时分，现代大都市 CBD 的街角，四周是高耸的玻璃幕墙摩天大楼。从街面低角度仰拍一栋转角高楼，楼体中上部挂着一块巨大的 L 形转角裸眼 3D 广告大屏，屏幕里是蓝天白云。巨大的<人物>穿着一条和<产品>同样银色金属质感的短裙，一开始侧身斜躺在屏幕里，头在屏幕右侧，右手举着<产品>向镜头展示，整个人都在屏幕框以内。随后她坐起身，把双腿跨过屏幕边框伸到外面，悬在街道上空。接着她看向镜头，右手臂后拉，用力把<产品>朝镜头掷出。<产品>高速旋转着冲出屏幕，瞬间缩小成真实大小，被一只从画面下边缘伸进来的手\"啪\"地一把接住。手把<产品>举到镜头前，焦点落到产品上，背景里虚化的<人物>淡淡一笑。\n\n【运镜（最重要）】\n低角度仰拍，从街面向上看大屏，竖构图，大屏占画面上部三分之二，街道在下部三分之一，画面两侧和背景能看到向上汇聚的摩天楼。机位基本固定，全程只有极缓慢的前推和轻微的手持呼吸感，不摇移、不升降。产品被接住的瞬间，镜头随冲力轻微一震，随即稳住。0-5 秒焦点在大屏和<人物>身上；5.5-8 秒<产品>被举到镜头近处，焦点从<人物>平滑转移到<产品>上，背景变浅景深虚化。一个连续镜头，无剪辑。\n\n【人物造型】\n<人物>是一位亚洲女性，长相、发型和妆容与 {{Mixed 2}} 一致，黑色长直发自然垂落，被风轻轻吹动。她穿一条冷银灰色挂脖短裙，裙长在膝盖上方，面料有液态金属般的柔滑光泽，和<产品>的银色铝管是同一种色调和质感，随着身体动作泛起流动的高光，表面映出天空的淡蓝和夕阳的暖金。脚上是一双黑色尖头细跟鞋，耳朵上是一对小巧的银色耳环，没有其他配饰。神情清冷、松弛，扔出产品前嘴角带一点挑衅的笑意，最后露出淡淡的微笑。\n\n【场景】\n画面下部是 CBD 宽阔干净的街角，黄昏的暖金色夕阳斜照在路面和人行道上，几辆车从画面中模糊地驶过，人行道上有零星的行人。\n画面上部和两侧是一片高耸入云的现代摩天大楼，楼体是深色和浅灰色的玻璃幕墙，配简洁的金属竖向线条。玻璃上映着夕阳的金色和天空的蓝色，低角度仰拍下楼体向上汇聚，显得极高、极有压迫感。正中的转角高楼外立面上挂着一块巨大的 L 形裸眼 3D 大屏，屏幕有一圈白色的立体边框，屏幕内是偏青的淡蓝天空和蓬松的白色积云，纵深感很强，看起来像高楼上开了一扇通往天空的窗。屏幕底部有一条白色的立体平台。\n大屏下方是这栋高楼完整连续的深色玻璃幕墙，从大屏底边一直延伸到街面，楼底只有简洁的玻璃立面，没有任何店铺、橱窗、招牌、灯箱和广告。画面中没有任何文字、招牌和标志。\n\n【时间线】\n0-2秒｜在屏幕里展示产品：第一帧中<人物>侧身斜躺在屏幕底部的平台上，头在屏幕右侧，双脚在屏幕左侧，身体左侧着地，左手肘撑在平台上托起上身，双腿弯曲并拢，收在屏幕框里面。整个人完全在屏幕边框以内，没有任何部分伸出屏幕。她的右手举着巨大的<产品>，放在脸旁朝镜头展示，\"Hand Cream\" 压印字朝向镜头，银色铝管和银色裙子同时映着夕阳的光。她直视镜头，表情清冷。楼下几辆车缓缓驶过。镜头极缓慢地前推。\n2-3.5秒｜坐起，伸腿出屏：<人物>右手仍握着<产品>，左手撑起身体坐起来，转向镜头，把双腿一条接一条地抬过屏幕底边的白色边框，伸到屏幕外面，悬在街道上空，黑色细跟鞋越过边框的一刻形成强烈的破屏立体感。她坐在屏幕边缘，双腿在空中轻轻晃了一下。\n3.5-5秒｜用力掷出：<人物>看着镜头，嘴角一挑，握着<产品>的右手臂向后拉到肩后，上身随之后仰，然后猛地向前发力，像投球一样把<产品>朝镜头狠狠掷出，头发和裙摆被动作带得甩起。<产品>高速旋转着冲出屏幕边框，越过边框的瞬间迅速缩小到普通手掌大小，带着明显的动态模糊，沿一道又快又直的弧线直冲镜头，铝管在旋转中连续闪出暖金色的反光。\n5-5.5秒｜接住：一只手从画面下边缘外猛地伸进来，\"啪\"的一声把<产品>一把攥住，手被冲力带得往下一沉，镜头随之轻轻一震，随即稳住。\n5.5-8秒｜产品特写：这只手把<产品>竖着举到镜头正前方，六角银色盖子朝下，\"Hand Cream\" 压印字正对镜头，拉丝金属质感清晰锐利。焦点从<人物>转移到<产品>上，背景里的大屏、摩天楼和<人物>柔和虚化，虚化的银色裙子和前景的银色铝管在色调上互相呼应。<人物>坐在屏幕边缘，左手托腮看着镜头，露出淡淡的微笑，双腿在屏幕外轻轻晃动。\n\n【视觉风格】\n真实户外广告实拍质感，电影级画面，高动态范围。黄昏暖金色侧逆光，摩天楼的玻璃幕墙反射着金色夕阳和蓝色天空，大屏里的天空是清透的青蓝色，形成冷暖对比。<人物>的冷银灰色液态金属短裙和<产品>的银色铝管是画面里统一的冷色主角，表面都映着天空的蓝和夕阳的金；黑色细跟鞋和黑色长发是压住画面的深色，深红唇色是唯一的暖色点缀。产品掷出时有清晰的运动模糊和速度感。结尾产品特写为浅景深，高光干净，金属拉丝纹理细腻。整体时髦、高级、带未来感，有一点超现实的趣味。\n\n【声音】\n(轻快时髦的电子配乐，有清脆的节拍；坐起伸腿时节奏渐强，掷出前一拍短暂停顿，产品被接住时落在重拍上) <城市街道的环境声> <车辆驶过的声音> <细跟鞋碰到屏幕边框的轻响> <产品高速飞来的破风声> <产品被一把攥住时清脆有力的\"啪\"一声>\n\n【保持一致】\n机位全程基本固定，只有极缓慢的前推和接住瞬间的轻微一震。大屏的位置、白色边框和屏幕里的蓝天白云全程不变，周围的摩天楼全程不变。大屏下方全程是连续的玻璃幕墙，没有店铺、橱窗和招牌，画面中没有任何文字。<人物>的长相、发型和妆容与 {{Mixed 2}} 一致，冷银灰色液态金属挂脖短裙、银色小耳环和黑色细跟鞋全程不变。0-2 秒<人物>头在屏幕右侧、右手拿着<产品>，完全在屏幕以内；2 秒以后双腿伸出屏幕，全程不离开大屏。<产品>的外形、银色材质、六角盖子和 “Hand Cream” 压印字与 {{Mixed 1}} 一致，在屏幕里是巨大尺寸，飞出屏幕后变成真实手掌大小。画面中只有这一个巨大人物和一只接产品的手，街上的行人都是远处的小人。单一连续镜头，无剪辑。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/d4791905d9df11f1978d00163e3aa580?versionUuid=d5fd1134d9df11f1978d00163e3aa580",
+      "squareOrder": 14,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485599,
+      "name": "微缩世界",
+      "uuid": "dfcedb9cd9df11f1978d00163e3aa580",
+      "versionUuid": "e157a16cd9df11f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/16_miniature-world_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<人物> 对应 {{Mixed 1}} ，使用脸型、五官、发型和妆容。可爱甜美，保留真实皮肤与真人五官质感。模型屋里的小人也是明确成年的女性，是真实活人缩小后的样子，不是塑料玩偶。\n\n【画面概述】\n一个超现实的单镜头短片。马卡龙色的微缩甜品屋外，巨型女孩<人物>趴在桌边，低下头，好奇地看着屋里的小小甜品师。\n第一帧，女孩的脸已经非常靠近模型屋，巨大的双眼、鼻尖和脸颊占据画面上半部的大部分区域；下半部是精致的微缩甜品屋，屋里的小人清楚可见。小小甜品师把一只点着蜡烛的迷你生日蛋糕推到窗边，示意女孩靠近。女孩慢慢伸进一根手指，小人将蛋糕轻轻放在她平稳的指腹上。女孩看着指尖上的生日蛋糕，惊喜地弯起眼睛，小心吹灭蜡烛。甜品屋的暖黄色串灯亮起来，小人在窗内开心地挥手。\n\n【运镜（最重要）】\n一个连续镜头，无剪辑。镜头放在模型屋前方，接近屋内小人的视线高度，正面略带侧角度拍摄，让屋内空间、窗边的小人和屋外女孩的巨大面孔同时进入画面。\n第一帧必须已经建立强烈的大小对比：女孩的完整脸部轮廓超出画面上沿，双眼和鼻尖清晰可辨，脸宽约占画面宽度的三分之二；微缩甜品屋位于下半部，小人站在窗内，身高只有女孩一只眼睛宽度左右。女孩从第一帧就在看屋内的小人。\n机位全程固定，不拉远揭晓，不切换人物特写。开头焦点偏向女孩的眼睛，随后缓慢转向下方窗内的小人和蛋糕；女孩的大脸始终留在背景中，柔和虚化但保持可辨识。使用适度景深，避免把小人或大脸虚化成无法辨认的色块。\n\n【人物造型】\n巨型女孩<人物>，韩系清甜长相，柔和的鹅蛋脸，圆润杏眼，鼻形精巧，淡淡蜜桃色腮红，水润浅粉色嘴唇。深栗色锁骨卷发，蓬松的空气刘海，两侧各夹一枚小巧的奶油黄色蝴蝶结发夹。\n穿浅草莓粉色针织开衫，内搭奶油白色荷叶边领上衣。手指干净纤细，短指甲，透明淡粉色美甲，没有复杂饰品。神情自然灵动，从好奇到惊喜，再到忍不住微笑，动作轻缓克制。\n小小甜品师为成年女性，黑棕色短发，戴奶油白色软厨师帽，穿薄荷绿连衣裙和浅杏色围裙。身体比例真实，动作轻快，服装全程不变。\n\n【场景】\n一座摆放在浅桃粉色桌面上的微缩甜品屋，约30厘米高。房屋正面有一扇敞开的宽大拱形售卖窗，窗框为奶油黄色，墙体为浅草莓粉，屋顶为柔和的薄荷绿。窗户开口足够宽，能看清小人的全身活动和屋内的主要陈设。\n室内铺着淡薰衣草紫与奶油白相间的棋盘格地砖，靠墙摆放一只迷你玻璃甜品柜，里面整齐排列着几枚马卡龙和奶油泡芙。小圆凳、花瓣形壁灯、蕾丝窗帘和浅蓝色餐具都具有精致的手工模型质感。\n窗边有一张与窗台齐平的浅奶油色小桌。桌上是一只装在薄纸托里的迷你草莓奶油蛋糕，蛋糕直径小于女孩的指腹宽度，顶端插着一根细小的粉色蜡烛。窗框内沿绕着一串尚未点亮的星星灯。\n模型屋后方是女孩靠近的巨大面孔，更远处为柔和的浅薰衣草紫背景，不出现杂乱的现实家具。\n\n【时间线】\n0–2秒｜大脸窥见小世界：第一帧就是女孩的大脸与模型屋内的小人同框。女孩趴在桌边，脸颊靠近屋顶，低头注视窗内，眼睛轻轻眨动。小小甜品师站在窗边的桌子旁，抬头与她对视，把一只手背在身后，像藏着小秘密。焦点从女孩的眼睛缓缓转向屋内。\n2–4秒｜窗边的生日惊喜：小人侧身让出位置，将桌上点着蜡烛的迷你蛋糕向窗边轻轻推近。烛火在微缩空间里轻轻晃动。她抬头，朝女孩做一个邀请接住蛋糕的手势。背景中女孩的眼睛微微睁大，露出惊喜的笑容。\n4–7秒｜把蛋糕交到指尖：女孩的一只手从画面右侧缓慢进入，仅将食指指尖伸到敞开的窗边，指腹向上，停在与桌面齐平的位置。指尖的体积与小人的上半身相近。小人双手托住蛋糕纸托，将蛋糕从桌面轻轻移到女孩的指腹中央，再松手退开半步。蛋糕保持平稳，蜡烛继续燃烧。\n7–9秒｜小心许愿：女孩的手指停在窗外，不再移动。她看着指尖上的小蛋糕，温柔地闭眼片刻，随后睁眼、轻轻抿起嘴唇，朝蜡烛吹出非常轻的一口气。烛火晃动后熄灭，升起一缕纤细的烟。窗边蕾丝帘角轻轻动一下，其他物件保持原位。\n9–12秒｜小房子的祝福：小小甜品师按下身旁墙上的开关，窗框内沿的星星串灯同时亮起柔和的暖黄色光。小人站在窗内，抬起双手朝女孩开心挥动。女孩微微歪头，眼睛弯起来，露出自然灿烂的笑容。最后停留在“大脸、小人、指尖蛋糕、发光的模型屋”同时可见的画面中。\n\n【视觉风格】\n真人实拍与精致微缩模型结合的梦幻广告质感，温柔、俏皮、细节丰富。整体采用马卡龙配色：草莓粉、薄荷绿、奶油黄、浅薰衣草紫和婴儿蓝，颜色柔和干净，有明确的色块层次，不过度饱和，也不泛灰。\n使用大面积柔和漫射光，人物肤色自然白皙、带淡淡蜜桃色血色，保留细微皮肤纹理。房屋具有真实的哑光木质、奶油色漆面、布料与玻璃质感，蛋糕有柔软奶油的细腻纹路。轻微胶片颗粒，高光柔和，阴影通透。整体可爱但不呈现卡通大头、塑料皮肤或游戏渲染感。\n\n【声音】\n（轻快温柔的八音盒旋律，搭配少量木琴与柔软拨弦；发现蛋糕时加入一声清亮的钟琴，星星灯亮起时旋律轻轻上扬。）\n〈小人在木质地板上的细碎脚步声〉〈蛋糕纸托轻轻摩擦桌面的声音〉〈女孩短促而惊喜的轻笑〉〈极轻的吹气声〉〈小开关清脆的咔嗒声〉\n无对白，无旁白。\n\n【保持一致】\n<人物>的脸型、五官、发型和妆容与 @图片1 一致。女孩从第一帧到最后一帧都是屋外的巨型人物，脸部始终保留在画面上半部；小小甜品师始终位于模型屋内，两者不会交换尺寸，也不会变身。大小比例全程固定。\n全片只有这两个人物。女孩的脸型、发型、发夹、服装和美甲保持一致。小人的长相、厨师帽和服装保持一致。模型屋的结构、配色、窗户位置与室内陈设不变化。\n始终只有一只蛋糕和一根蜡烛。蛋糕按照“桌面—小人双手—女孩指腹”的顺序连续移动，不凭空出现，不复制、不漂浮。女孩的手从画面右侧进入，手指结构自然，指尖不穿过窗框。吹气只让烛火熄灭与帘角轻动，不吹倒小人或掀翻道具。\n第一帧禁止空镜，禁止先拍完整房屋再拉远揭晓巨人。全片固定机位，单一连续镜头，无剪辑、无转场、无字幕、无水印。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/dfcedb9cd9df11f1978d00163e3aa580?versionUuid=e157a16cd9df11f1978d00163e3aa580",
+      "squareOrder": 15,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485600,
+      "name": "迷你小人",
+      "uuid": "eb3d4cd1d9df11f1978d00163e3aa580",
+      "versionUuid": "ecc39679d9df11f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/17_tiny-people_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<人物> 对应 {{Mixed 1}} ，使用照片中的脸型、五官、发型和妆容，保留自然肤色、真实皮肤与人物辨识度。不使用照片中的服装和背景。<人物>身高约8厘米，是正常人物整体等比例缩小，不是大头短腿的卡通人物。\n厨房、食材、餐具、烘焙工具和蛋糕全部保持正常生活尺寸，只有<人物>很迷你。全片只有<人物>一个主体，不出现其他人的手。\n\n【画面概述】\n一个15秒的微缩烘焙短片。马卡龙色的欧式厨房里，只有8厘米高的<人物>在正常尺寸的厨房操作台上，努力完成一只比自己大得多的草莓奶油蛋糕。\n<人物>站在巨大搅拌碗旁的平台上，双手推动打蛋器搅拌面糊；扶着碗柄使碗倾斜，把面糊倒入正常尺寸的蛋糕模具；利用台面上原有的滑轨，将模具送进正常尺寸的台式烤箱。蛋糕烤好后，<人物>站在蛋糕旁的小踏台上，用正常尺寸的小抹刀铺奶油，再双手抱起草莓块进行装饰。\n用六个镜头与时间跳切呈现完整制作流程，烘烤、冷却等等待过程通过剪辑省略。可爱感来自小小的主体认真操作巨大工具的动作与比例反差。\n\n【运镜（最重要）】\n全片15秒，六个镜头。以贴近操作台的低机位、主体高度的侧面中景和少量轻俯视镜头为主，让<人物>、正在接触的工具和周围巨大物件同时可见。\n<人物>在局部镜头中保持清晰，能够辨认五官和手部动作，但每个镜头都必须保留巨大的碗沿、打蛋器、蛋糕或水果作为比例参照，不能通过裁切把道具拍得像迷你工具。\n镜头切换保持<人物>与物件的实际尺寸不变。靠近拍摄可以让主体看得更清楚，但不能让主体在场景中突然长大。\n动作使用轻快的时间压缩，烘烤和冷却使用明确的时间跳切。没有魔法闪光，没有工具自动漂浮，没有正常大小的人类协助。\n\n【人物造型】\n<人物>的脸型、五官、发型和妆容与 @图片1 一致，不额外改变发色、头发长度或面部特征。\n穿浅草莓粉色短袖上衣、奶油白色直筒长裤，搭配薄荷绿色围裙和奶油白色平底鞋。服装跟随主体一起缩小，仍保留真实布料纹理。\n保持参考人物的自然体态，肩宽、腰身、手臂、腿长和手掌比例协调。头部不过大，腿部不缩短，呈现正常真人缩小后的样子。\n动作认真、有轻微用力感。推动大工具时双手配合，身体自然前倾，双脚保持支撑，不表现为毫不费力地举起巨大重物。\n\n【场景】\n清晨的欧式厨房，奶油白色瓷砖墙、浅薄荷绿色橱柜、黄铜把手和带白色蕾丝帘的窗户。柔和晨光从左侧照进来，操作台为浅奶油色石材，背景有浅蓝色陶瓷水果盘和淡紫色花瓶。\n操作台上的物件全部是正常尺寸：搅拌碗直径约24厘米、高约12厘米，碗沿高于<人物>头顶；金属打蛋器长约25厘米，是主体身高的三倍左右；蛋糕模具直径约20厘米，是主体身高的两倍多；牛奶瓶高约25厘米，像立在身旁的高塔。\n正常大小的草莓高约5厘米，接近<人物>肩部；鸡蛋长约6厘米，接近主体身高；面粉罐和台式烤箱比主体大得多。水果、碗、工具和家具都不缩小。\n搅拌碗安放在可倾斜的支架上，碗旁有稳固的阶梯踏台，方便<人物>接触碗沿与打蛋器。碗的倾倒方向正对蛋糕模具。模具放在与烤箱烤架齐平的烘焙滑板上，滑板沿固定导轨移动，不需要<人物>举起整盘面糊。\n成品是一只直径约20厘米、高约6厘米的单层蛋糕。蛋糕顶部接近<人物>肩膀，宽度远超过主体身高。用于装饰的草莓已经切块，每块约2至3厘米，需要<人物>双手捧着搬动。\n\n【时间线】\n0–3秒｜推动巨大的打蛋器：镜头一，侧面近景。<人物>站在搅拌碗旁的稳固踏台上，碗口在腰胸之间，巨大的碗壁向画面两侧延伸。正常尺寸的打蛋器斜靠在碗口支点上，柄端位于<人物>面前。<人物>双手抱住手柄，身体前倾，迈着小步推动手柄沿碗沿移动，带动金属线圈在面糊中搅拌。打蛋器长度约为主体身高的三倍，巨大牛奶瓶和接近主体肩高的草莓留在背景中，第一帧就清楚建立人小物大的关系。\n3–5秒｜让面糊流进大模具：镜头二，侧面中景。<人物>站在倾斜支架旁，双手拉下位置较低的长操作杆，使支架上的搅拌碗缓慢倾斜。<人物>没有抱起大碗，而是利用支点控制角度。浅黄色面糊从高于主体身体的碗口连续流出，落入前方直径20厘米的正常蛋糕模具。面糊流线清晰，<人物>站在流线侧面，抬头观察，双脚撑稳地面。\n5–7秒｜把大模具送进烤箱：镜头三，低机位侧拍。正常尺寸台式烤箱的门已经打开，烤箱入口远高于<人物>。<人物>站在模具后方，双手抵住烘焙滑板的横杆，身体前倾、双腿交替迈步，让装有面糊的模具沿导轨缓缓滑入烤箱。模具宽度超过主体身高的两倍，始终清晰可见。滑板到位后，<人物>在门侧用双手拉动辅助长柄，借助铰链缓缓合上烤箱门。\n7–9秒｜看见蛋糕烤好：镜头四，通过时间跳切进入烘烤完成后的状态。<人物>站在正常尺寸烤箱的玻璃门旁，金黄色蛋糕在里面膨起，整个蛋糕比主体大得多。<人物>抬头看着蛋糕，开心地拍一下双手。烤箱提示音响起，镜头接着跳切到蛋糕已经出炉、放在同一张操作台上冷却的状态，省略搬运与等待，不出现额外人物。\n9–12秒｜推着抹刀铺奶油：镜头五，蛋糕侧面近景。冷却脱模后的蛋糕放在正常尺寸底托上，直径约20厘米、高约6厘米。<人物>站在旁边低矮的稳固踏台上，双手握住一把长约15厘米的正常尺寸小抹刀，抹刀比主体的身体更长。蛋糕顶部已经放有从旁边奶油碗中取出的几团奶油。<人物>双手向前推送刀柄，借助刀面在蛋糕顶部滑动，将奶油缓缓摊开，身体跟着小步移动。镜头同时看见主体全身和宽阔的蛋糕表面，不能把蛋糕缩成手掌大小。\n12–15秒｜抱着草莓完成装饰：镜头六，正面斜侧中景。<人物>双手捧着一块约2至3厘米的草莓块，果块接近主体上半身大小，抱在胸前，走上蛋糕旁的踏台，微微俯身，将草莓块轻轻放在奶油上。其余几块草莓已经通过前后连续的动作剪辑摆好，这一块是最后的装饰。<人物>松手后直起身体，站在巨大蛋糕旁朝镜头微笑，一只手轻轻搭着底托边缘。最后呈现小小的真人主体与正常尺寸草莓奶油蛋糕的鲜明对比。\n\n【视觉风格】\n真人微缩实拍与精致烘焙广告结合，整体采用奶油白、草莓粉、薄荷绿、浅婴儿蓝和淡薰衣草紫的马卡龙配色。食物保留自然的草莓红、奶油白和烘烤金色。\n光线柔和通透，阴影自然，保留 @图片1 中主体的自然肤色与外貌辨识度。皮肤、布料、金属打蛋器、面糊、蛋糕气孔和奶油纹路清晰真实。<人物>与巨大物件具有一致的透视、光照与接触阴影。\n微缩效果来自大小关系，不来自卡通化身体。<人物>保持真人比例，场景不变成玩具厨房，工具不变成模型道具。\n\n【声音】\n（轻快温柔的木琴与拨弦配乐，随着制作步骤推进，结尾装饰完成时加入清亮的钟琴声。）\n〈打蛋器搅拌面糊的湿润声〉〈面糊流入模具的声音〉〈滑板沿导轨移动的轻响〉〈烤箱门合拢声〉〈烤箱提示音〉〈抹刀推开奶油的细微声音〉\n无对白，无旁白。\n\n【保持一致】\n只有<人物>缩小，厨房、食材、工具、模具和成品蛋糕全部保持正常生活尺寸。禁止出现迷你搅拌碗、迷你打蛋器、迷你烤箱或适合主体手掌大小的蛋糕。\n<人物>身高始终约8厘米，脸型、五官、发型和妆容与 @图片1 一致。身体整体等比例缩小，头身比和四肢长度协调，不做大头、短腿或粗短四肢。不同镜头不能改变主体与物件的实际大小。\n搅拌碗直径约24厘米，打蛋器长约25厘米，蛋糕直径约20厘米，完整草莓高约5厘米。每个镜头都通过接触动作或同框物件明确表现比例。\n<人物>不能直接举起整只大碗、整盘面糊或整个蛋糕，必须使用支点、滑轨和踏台完成操作。手掌、脚底、工具与物体之间保持真实接触，不穿透、不悬浮。\n始终制作同一只蛋糕，过程依次为搅拌、倒模、入炉、烤好、冷却后抹奶油、草莓装饰。烘烤、出炉搬运与冷却通过剪辑压缩，不用瞬间变熟或凭空变化替代。\n全片只有<人物>一个主体，无其他人的手，无分身，无字幕，无水印。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/eb3d4cd1d9df11f1978d00163e3aa580?versionUuid=ecc39679d9df11f1978d00163e3aa580",
+      "squareOrder": 16,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485601,
+      "name": "芭比变身",
+      "uuid": "f6943151d9df11f1978d00163e3aa580",
+      "versionUuid": "f8190ab5d9df11f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/18_barbie-transformation_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<人物> 对应 {{Mixed 1}} ，使用其中的脸型、五官、发型和妆容，保留自然肤色与外貌辨识度，不使用其中的服装和背景。 {{Mixed 2}} 作为服装参考，使用其中的服装款式、颜色、材质、层次、鞋子与可见配饰，不使用其中人物的脸型、五官、发型和背景。图片未展示的服装部分按整体风格自然补全。\n主体身份由 {{Mixed 1}} 决定，穿搭由 {{Mixed 2}} 决定。全片只有 一个主体，只展示一套穿搭，只完成一次真人变芭比。\n\n【画面概述】\n一个8秒的镜前自拍变身短片。真人状态的<人物>穿着 {{Mixed 2}} 中的服装，站在全身镜前，举着手机看向屏幕，随后朝镜子走近两小步，摆好自拍pose。\n<人物>按下手机快门，闪光灯咔嚓一闪，变成穿着完全相同服装的实体芭比娃娃。变身后，抬起空闲的手，对着镜子轻轻招手，再自然放下手，向后退两小步，展示完整的芭比穿搭。\n全片服装不变，主体实际身高不变，房间不变。变身后不恢复真人，不再换装。\n\n【运镜（最重要）】\n竖屏9:16，固定机位正对落地全身镜，一个连续镜头，不推拉、不切镜。通过<人物>走近和退后，自然改变镜中主体的画面大小。\n开场完整看见头顶和鞋子，<人物>占画面高度约70%。走近后呈现头部至大腿附近，脸部、手机和露出的手部清楚可见，突出真人与芭比的材质变化。\n退后时重新呈现完整全身。主体在画面中变大或变小只来自距离变化，不能通过身体缩放实现。\n右手始终竖直握住手机，手机位于脸侧，不遮挡五官，后置镜头朝向镜子。闪光从手机闪光灯位置发出，镜面反射关系正确。\n\n【人物造型】\n<人物>的脸型、五官、发型和妆容始终与 {{Mixed 1}} 一致。服装完全依据{{Mixed 2}}，不预设上衣、裤装或裙装，不额外添加参考图中没有的服装装饰。\n准确保留服装的领口、袖型、长度、剪裁、色彩组合、图案与叠穿关系。鞋子及可见配饰沿用参考图，服装自然适配<人物>的身形。\n若参考图中有包袋，采用适合其款式的肩背或斜挎方式，保持左手可以招手。右手始终握同一部手机。\n真人与芭比穿着同一套衣服，变身不改变服装款式、颜色、尺寸或材质，衣服仍保留布料、皮革、金属等真实细节。\n\n【场景】\n阳光充足的中古现代公寓，奶油白色墙面与柜体，蜂蜜色木地板，奶油白色粗织地毯。左侧落地窗配白纱帘，窗边摆奶油白色沙发，搭配深绿格纹与砖红色靠垫。\n后方是窄高叠书架与暖橙色球形灯，右侧露出圆角木餐桌、酒红色绒面椅和钴蓝色坐垫椅。玻璃茶几上整齐放着两本杂志。\n镜子前保留宽敞平整的木地板，走近和退后的路径没有家具阻挡。午后阳光从左侧照入，场景始终保持真实摄影质感。\n\n【时间线】\n0–1秒｜真人准备自拍：<人物>穿着 {{Mixed 2}} 对应的完整造型，站在镜前较远的位置，全身可见，清晰的皮肤和人类四肢。右手举手机，看向屏幕调整构图，左手自然放松，此时不闪光。\n1–2.7秒｜走近镜子摆pose：<人物>朝镜子走近两小步，停稳后，上身稍稍侧转，左手轻放腰侧，微微偏头看向手机屏幕。手机保持稳定，镜中自然形成更近的构图。\n2.7–3秒｜按快门并变身：<人物>右手食指轻按手机侧面的拍照键，伴随一声清晰的“咔嚓”，手机闪光灯亮起。闪光消退后，<人物>变成同一套服装的实体芭比娃娃，站位、姿势和手机位置连续匹配。\n3–4秒｜近距离展示芭比：芭比状态的<人物>短暂停留在自拍pose中，清楚展示模塑塑料脸、精致彩绘五官、柔亮植发与手部的玩具材质。服装与闪光前完全一致。\n4–5.2秒｜对镜打招呼：<人物>将左手抬到脸旁，掌心朝镜子，轻轻招手一次，露出微笑，然后放低左手。右手始终握住手机，全程保持芭比材质。\n5.2–7秒｜退后展示全身：<人物>保持面朝镜子，自然向后退两小步，重心随步伐转移，双脚稳定落地。镜中逐渐露出整套服装、鞋子与脚下地面，娃娃材质持续不变。\n7–8秒｜完整造型展示：芭比状态的<人物>站稳，双脚自然错开，左手轻搭腰侧，脸朝镜子，完整展示 {{Mixed 2}} 对应的穿搭。保持轻松微笑，不再拍照。\n\n【视觉风格】\n真人阶段保留 {{Mixed 1}} 中主体的真实皮肤、自然眼神和发型。闪光后，脸部与露出的皮肤同步变为细腻模塑塑料质感，眉眼和嘴唇呈精致彩绘效果，头发呈整齐柔亮的植发质感。\n露出的手腕或肘部可呈现自然的娃娃活动关节；被衣服覆盖的关节不额外露出，不为展示关节改变袖长或剪裁。即使服装遮住手臂，也必须通过脸部、眼睛、头发与双手清楚表现实体芭比效果。\n娃娃保留<人物>原有的脸型、眼形、鼻形和唇形，不换成另一张脸。衣服不变成塑料，环境不变成玩具屋。娃娃动作流畅轻巧，不机械抽动。\n\n【声音】\n轻快简洁的时尚电子配乐，搭配走近和退后的脚步声，以及唯一一次清晰的手机快门“咔嚓”声。无对白，无旁白。\n\n【保持一致】\n全片只有<人物>一个主体、一套参考服装、一次快门、一次闪光、一次真人变芭比。\n开始人物四肢也是正常人类四肢皮肤。\n动作顺序为“准备自拍—走近镜子—摆pose—按快门闪光—变芭比—招手—退后展示全身”。\n{{Mixed 1}} 只控制主体外貌，{{Mixed 2}} 只控制服装与配饰，不混合两张图片中的人物身份，不复制参考图背景。\n变身前后服装完全一致，不换装、不增减衣物。右手始终握同一部手机，左手完成pose与招手。\n<人物>不缩小、不摔倒、不滑行、不掉落手机，退后后仍保持芭比状态。镜像同步，背景不变。无剪辑、无字幕、无水印。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/f6943151d9df11f1978d00163e3aa580?versionUuid=f8190ab5d9df11f1978d00163e3aa580",
+      "squareOrder": 17,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485603,
+      "name": "水墨画风转变",
+      "uuid": "01f16fc7d9e011f1978d00163e3aa580",
+      "versionUuid": "0377faf7d9e011f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/19_ink-painting-transformation_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【首帧与转换顺序（最重要）】\n第一帧必须是完整的真人实景摄影：真实的木质门廊、木柱、花窗与竹编灯，像摄影机在江南民居现场拍摄。开头不出现宣纸纹理、水墨笔触、水彩晕染或插画背景。\n全片8秒，两个场景各4秒，顺序为“门廊近景—河边中景”。每个镜头前1.5秒保持完整实拍质感，随后0.7秒只将环境转换为彩色水墨画，最后1.8秒展示转换完成的效果。\n第二个镜头必须重新从完整实景开始，不能延续上一镜头的水墨画风。\n\n【参考素材】\n<人物> 对应 {{Mixed 1}}  ，沿用照片中的脸型、五官、发型和妆容，保留自然肤色与外貌辨识度。服装与背景按下文设置。\n全片只有<人物>一个主体，主体始终保持真实摄影质感，只有环境参与彩色水墨转换。\n\n【画面概述】\n一个8秒的环境画风转换短片。穿白色旗袍的<人物>先站在江南民居的木质门廊旁，再出现在安静的河岸步道上。\n两个场景分别从真实摄影转换为彩色水墨画。<人物>始终保持真实皮肤、发丝、衣料与自然动作，服装、鞋子和团扇不参与转换。\n不出现桥上场景。\n\n【人物造型】\n<人物>的脸型、五官、发型和妆容与 {{Mixed 1}}   一致，不额外改变发色、头发长度或面部特征。\n穿白色短袖旗袍，立领、盘扣，剪裁合体，裙长至小腿，面料不透，带细微的同色玉兰花纹。搭配浅米色平底鞋，右手拿一把米白色绢面团扇。\n两个镜头中的外貌、服装与团扇保持一致。白色旗袍保留真实织物纹理、褶皱与立体明暗，与背景的宣纸留白清楚区分。\n\n【场景】\n门廊：临水民居的朱褐色木柱、深色木格窗与灰瓦屋檐，廊下挂一盏米黄色竹编灯，画面边缘有少量绿叶。<人物>站在木柱旁，身后的门框与花窗层次清楚。真实阶段能看见自然木纹、墙面纹理、竹灯编织孔隙和柔和投影。\n河边：宽阔的青石步道，河道一侧有连续的低矮石栏。<人物>站在石栏内侧的平整步道上，与岸边留有距离。后方是青绿色河水、垂柳与对岸白墙灰瓦的民居，岸边点缀淡粉色花朵。真实阶段水面具有自然波纹和连续变化的倒影。\n两个场景均无其他人物或动物。环境转换前后，建筑、植物与陈设的位置和形状不变。\n\n【运镜】\n竖屏9:16，两个固定机位镜头，第4秒硬切换景。\n门廊近景：拍摄<人物>头部至胸口，面部清晰，画面两侧和后方保留木柱、花窗、竹灯与绿叶。背景保持适度清晰，让材质变化可见。\n河边中景：拍摄<人物>头部至膝盖附近，同时保留石栏、河面、柳枝与对岸建筑，明确表现主体站在石栏内侧。\n每个镜头内部不推拉、不变焦、不旋转。转换前后构图与透视一致，主体动作连续。\n\n【时间线】\n0–1.5秒｜真实门廊近景：<人物>站在真实木柱旁，将团扇轻放在胸前，低头看一眼扇面，再缓缓抬眼。木柱、花窗、竹灯与墙面均为真实摄影质感，没有纸纹、笔触或晕染。\n1.5–2.2秒｜门廊入画：木柱逐渐转为朱褐与浅赭色笔触，花窗转为深墨细线，墙面化为暖白宣纸留白，竹灯变成浅黄色淡彩，绿叶转为绿色水墨笔触。<人物>的脸、头发、旗袍和团扇保持真实。\n2.2–4秒｜彩墨门廊展示：<人物>看向镜头，轻轻摇动团扇一次，露出淡淡微笑。真实五官与彩色水墨门廊形成清楚对比，背景保持稳定。\n4–5.5秒｜真实河边中景：硬切到完整实拍河岸。<人物>站在石栏内侧，身体微侧，望向对岸。河水、石栏、柳树与民居全部恢复真实摄影质感，水面具有自然反射，没有绘画效果。\n5.5–6.2秒｜河边入画：河水转为青绿与浅蓝的层叠晕染，石栏变成灰墨笔触，对岸白墙化为宣纸留白，屋瓦以墨线勾勒，柳叶与花朵变成绿色笔触和淡粉色点染。<人物>自然转头，动作不中断。\n6.2–8秒｜彩墨河边收尾：<人物>转向镜头，将团扇轻收至腰前，保持放松站姿与自然微笑。最后停留在真实主体与彩色水墨河景同框的画面。\n\n【视觉风格】\n实拍阶段使用自然日光、真实材质与自然色彩，不带任何绘画效果。\n转换时，同一环境的摄影纹理逐渐被墨色、笔触和淡彩替代，结构与透视不变。\n转换后为中国彩色水墨淡彩画，以浓淡墨线组织建筑，以青绿、浅蓝、淡粉、朱褐、浅赭和暖白表现环境，具有自然渗化、叠染与适量留白。不是黑白水墨，也不是给实景简单加描边。\n<人物>全程保留参考照片中的自然肤色与外貌辨识度，发丝和衣料细节真实，轮廓自然，没有白边或发光描边。\n\n【声音】\n轻柔古筝与钢琴配乐，搭配自然水声、风吹叶片声和团扇轻动声。两次转换加入细微纸面沙沙声。无对白，无旁白。\n\n【保持一致】\n总时长8秒，仅两个镜头：0–4秒门廊近景，4–8秒河边中景。\n0–1.5秒和4–5.5秒必须是完整实拍环境，只在第1.5秒和第5.5秒开始转换。\n全片只有<人物>一个主体，外貌始终对应 @图片1，发型、服装和团扇不变。主体及随身物品不参与水墨转换。\n河边始终站在石栏内侧的平整步道上，不站在栏杆或岸边石沿上。物体不移位、不变形，遮挡关系正确。\n主体动作自然连续，不定格、不漂浮。无字幕，无水印。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/01f16fc7d9e011f1978d00163e3aa580?versionUuid=0377faf7d9e011f1978d00163e3aa580",
+      "squareOrder": 18,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485606,
+      "name": "无限影棚",
+      "uuid": "0d53d705d9e011f1978d00163e3aa580",
+      "versionUuid": "0edac455d9e011f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/20_infinite-studio_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n{{Mixed 1}} 是第一位战士：橄榄灰绿色的重装机甲巨人。\n{{Mixed 2}} 是第二位战士：白色瘦长的机械战士，披着破旧的白色斗篷，背后背着武器。\n{{Mixed 3}} 是第三位战士：深灰色的呼吸面罩战士，有一双红色眼灯，披着橄榄色破布披肩。\n{{Mixed 4}} 是第四位战士：黑色战士，有一双红色眼灯，披着土黄色破旧长披风，背着武器。\n四张图只用来参考每位战士的外形、材质、配色和装备。不使用图中的多视角排版、头部特写小图、文字标注，也不照搬图中的站姿。\n\n【画面概述】\n一支 15 秒的竖屏异世界战士亮相短片，比例 9:16，风格像游戏角色的出场动画，全片一镜到底，没有任何剪辑切换。\n\n四位战士在同一个纯白的无缝摄影棚里依次单独亮相：\n\n每位战士都有一段完整的亮相：先用力量感很强的动作出场，再做标志性动作，最后摆出招牌姿势。\n摆出招牌姿势的瞬间，人物动作放慢到约四分之一的速度，然后凝固定格约 0.5 秒。\n定格时镜头不停，继续绕着凝固的人物缓慢移动，像子弹时间一样。人物凝固，镜头在动，不是整个画面冻结。\n\n转场：\n\n定格结束后，镜头顺着刚才缓慢移动的方向，平稳地移动一小段距离。\n下一位战士从画面边缘进入画面，大小和上一位差不多，都是全身或中全景，不会在远处显得很小。\n每位战士亮相期间，画面里只有他一个人。只有在转场的过程中，画面里才短暂同时出现两位战士：一位离开画面，另一位从画面边缘进入。\n四位战士分别从不同方向入画：\n{{Mixed 1}} 从上方落下\n{{Mixed 2}} 从右侧翻入\n{{Mixed 3}} 从左侧冲入\n{{Mixed 4}} 从右下角滑入\n\n【运镜】\n\n一镜到底：全片镜头连续移动，从头到尾没有一刻静止，没有任何剪辑。\n幅度：整体运镜流畅、克制，移动距离适中，不做大幅度的升空、俯冲和翻转。\n亮相时：镜头在战士身边环绕、推近、跟随，保持中景到全身景别。\n人物定格时：镜头继续缓慢地环绕、滑移、升降，展示凝固瞬间的立体感。这段移动的方向，就是接下来转场要去的方向。\n转场时：镜头顺势加快一些，平稳地横移、环绕或摇动一小段距离，带一点轻微的动态模糊，为下一位战士让出入画的空间。\n速度：形成\"子弹时间缓移、顺势加快、迎接入画、亮相、子弹时间缓移\"的节奏。\n镜头震动：动作最用力的瞬间，镜头有轻微的震动。\n\n【人物造型】\n四位战士都是身形修长、比例夸张的异世界机械战士，外形严格按照对应的参考图：\n\n{{Mixed 1}} ：厚重圆润的橄榄灰绿色装甲，宽肩、粗壮的手臂、小小的头部。漆面磨损斑驳，带湿润的光泽，关节处露出深色机械结构，背部有排气口。\n{{Mixed 2}} ：白色瘦长机身，头盔像兽首，带角状的鳍和一根细天线。身上披着破旧的白色布斗篷，胸前挂着橄榄绿色战术挂包，背后背着橄榄绿色背包和一把深色武器。\n{{Mixed 3}} ：深灰色头盔，面部是呼吸面罩，两只圆形红色眼灯，粗大的软管绕在颈部。肩上披着破旧的橄榄色布披肩，下身是鼓鼓的橄榄色工装短裤，腿部是深灰色机械，背后有大背包和细天线。\n{{Mixed 4}} ：黑色哑光机身，两只圆形红色发光眼灯，面罩下垂着呼吸软管。胸前是战术挂包，背后是方块装备包和一把深色武器。一侧肩上搭着土黄色破旧长披风，边缘破碎，有污渍。\n四位战士都不露出真人的脸。\n\n【场景】\n一个开阔的纯白色无缝摄影棚，地面和背景自然衔接，看不到边界，没有任何道具和杂物。顶部柔和的大面积光加上侧面的主光，战士在白色地面上投出清晰修长的影子。\n\n【时间线】\n\n0–2.5 秒： {{Mixed 1}} 重装登场（画面里只有 {{Mixed 1}} ）\n镜头在正上方垂直俯拍空白的白色地面。地面中央一团深色影子迅速变大， {{Mixed 1}} 从镜头上方直坠下去，砸进影子里。它单膝跪地，一拳砸在地面上，重重落地，落点周围炸开一圈白色尘浪，画面猛地一震（第 1 秒）。\n镜头一边顺时针旋转，一边从头顶向前下方划出一道弧线，变成高角度的正面中全景。 {{Mixed 1}} 缓缓站起。\n第 2 秒，它两只拳头在胸前重重对撞，伴随着微微的颤抖，背部排气口喷出大量的白色蒸汽。对撞的瞬间，动作放慢到四分之一速度后凝固定格，蒸汽和尘土凝在空中。\n这时镜头不停，从它的正面缓缓向它的右侧环绕，穿过凝固的蒸汽。\n定格持续到第 2.5 秒。\n2.5–3.5 秒：转场到 {{Mixed 2}}\n镜头顺着环绕的势头，平稳地移动到 {{Mixed 1}} 的右后方。 {{Mixed 1}} 保持对撞的姿势，从画面左侧移出。\n与此同时， {{Mixed 2}} 从画面右侧跃入画面，在空中翻转半圈。\n3.5–6.5 秒： {{Mixed 2}} 拔刃亮相（画面里只有 {{Mixed 2}} ）\n{{Mixed 2}} 在画面中央单脚落地（第 4 秒），白色斗篷被甩开成一个大圆弧，在空中展开。镜头在它落地时轻轻一沉。\n落地后它顺势反手从背后抽出武器，在身前利落地转了一圈，然后横握在胸前（第 5 秒）。镜头同时绕它环绕约 30 度。\n第 6 秒，它把武器扛上肩头，半侧身回头看向镜头，斗篷向后还在半空中展开。动作放慢到四分之一速度后凝固定格。\n这时镜头不停，沿着那道凝固的斗篷圆弧，向左缓缓滑移。\n定格持续到第 6.5 秒。\n6.5–7.5 秒：转场到 {{Mixed 3}}\n镜头顺着向左滑移的势头，继续平稳地向左移动，同时慢慢降低到靠近地面的高度。 {{Mixed 2}} 保持扛着武器的姿势，从画面右侧移出。\n与此同时， {{Mixed 3}} 从画面左侧冲入画面。它像野兽一样弓着背，压低身体，扬起一路白色尘土。\n7.5–10.5 秒： {{Mixed 3}} 猛兽式扑近（画面里只有 {{Mixed 3}} ）\n{{Mixed 3}} 冲到画面中央，猛地转向镜头急停，双脚在地上滑出一小段，扬起白色尘土（第 8 秒）。镜头同时轻轻后退，停在它的中景位置。\n它双手撑在膝盖上低着头（第 8.5 秒），然后猛地抬头，两只红色眼灯同时亮起，面罩里喷出一股白色气雾（第 9 秒）。镜头趁势推近到胸口以上近景。\n第 10 秒，它张开双臂，弓起肩膀，摆出威吓的姿势，软管和披肩向后扬起。动作放慢到四分之一速度后凝固定格，气雾和尘土凝在空中。\n这时镜头不停，缓缓下沉，同时慢慢仰起，从下往上仰视凝固的红色眼灯和张开的双臂。\n定格持续到第 10.5 秒。\n10.5–11.5 秒：转场到 {{Mixed 4}}\n{{Mixed 3}} 解除定格，双腿一蹬，向上跃起，从画面上方跳出。\n镜头顺着仰起的势头，向上摇了一下，跟着它，然后顺势向右下方摇回，回到低角度。画面倾斜成斜构图。\n与此同时， {{Mixed 4}} 从画面右下角低身滑步入画。\n11.5–14.5 秒： {{Mixed 4}} 滑步收尾（画面里只有 {{Mixed 4}} ）\n{{Mixed 4}} 在画面中央停稳（第 11.5 秒），单膝微屈，一只手按在地上，土黄色披风在身后扬起又落下。\n镜头逐渐回正，以低角度仰拍向它缓慢推近。它缓缓站直，双臂向身体两侧展开，红色眼灯亮起，长披风被风吹起，大幅度飘动（第 12.5 秒）。\n第 13.5 秒，它从背后抽出武器，单手举起，枪口朝上斜指天空，披风在身后完全展开。动作放慢到四分之一速度后凝固定格，飘扬的披风和尘土凝在空中。\n这时镜头不停，以低角度绕着它缓缓环绕约 60 度。\n定格持续到第 14.5 秒。\n14.5–15 秒：收尾（画面里只有 {{Mixed 4}} ）\n镜头缓缓升高到高角度，俯视保持凝固姿势的 {{Mixed 4}} 。土黄色披风和修长的影子在纯白里格外醒目。\n\n【视觉风格】\n游戏角色出场 CG 的质感，结合高级时装大片式的白棚光，电影级真实材质，高清锐利。装甲的磨损、漆面的光泽、布料的纤维和破洞、软管的纹理都清晰可见。动作有重量感和惯性，落地、急停、甩动都有真实的物理反馈。人物定格时是子弹时间的效果：人物、尘土、蒸汽、布料全部凝固在空中，镜头在其中缓慢移动。色彩克制，只有红色眼灯和土黄色披风是画面里的亮色。画面中没有任何文字、字幕、UI 或水印。\n\n【音乐】\n一首 120 BPM 的暗黑工业电子配乐，混合预告片式的重型打击乐，低频厚重，有压迫感，动作、定格和转场都踩在节拍上。四位战士各有一层自己的音色，依次叠加，越来越满。\n\n全曲通用的规律：\n\n每次人物定格时，音乐会突然抽空，只剩一记重拍的混响尾音，加上一层缓缓流动的低频长音。\n转场开始时，音乐重新冲进来。\n每次定格的最后，会隐约响起下一位战士的音色，作为声音上的预告。\n\n各段落：\n\n0–2.5 秒（ {{Mixed 1}} ）：\n开头是一段低沉的脉冲低音，像心跳一样。影子变大时，有一段低频下坠声。\n第 1 秒落地时，一记极重的大鼓配合金属撞击。\n这一段加入一层失真的厚重低音贝斯，代表重装巨人。\n第 2 秒双拳对撞时，打出一记重拍，接着音乐抽空定格，尾音里隐约传来一声冷冽的金属拨弦，预告 {{Mixed 2}} 。\n2.5–3.5 秒（转场）：一段短促上扬的电子嗖声， {{Mixed 2}} 翻入画面时收住。\n3.5–6.5 秒（ {{Mixed 2}} ）：\n金属拨弦琶音正式进入，代表白色战士的利落。\n第 4 秒落地和第 5 秒横握武器时，各踩一记军鼓重拍。\n第 6 秒定格时音乐抽空，尾音里隐约传来一声带颗粒感的低吼，预告 {{Mixed 3}} 。\n6.5–7.5 秒（转场）：一段反向镲片渐强，从右声道移到左声道， {{Mixed 3}} 从左侧冲入时收住。\n7.5–10.5 秒（ {{Mixed 3}} ）：\n带颗粒感和故障感的咆哮低音正式进入，像野兽的低吼。\n鼓点变密，变成急促的连击。第 9 秒眼灯亮起时，有一记带回声的重拍。\n第 10 秒定格时音乐抽空，尾音里隐约传来一串快速的脚步声和披风抖动声，预告 {{Mixed 4}} 。\n10.5–11.5 秒（转场）：\n全曲最强的一段上扬，所有声音一起向上推高。\n在第 11.5 秒前的半拍，音乐突然全部静音，只剩一下呼吸声。\n11.5–14.5 秒（ {{Mixed 4}} ）：\n{{Mixed 4}} 滑步停稳的瞬间，音乐全部释放，进入全曲最满的段落：重型鼓组、所有低音层、金属琶音、宽阔的合成器长音合唱一起进入，气势最强。\n第 13.5 秒举起武器时，一记全曲最重的重拍，接着音乐抽空定格。\n14.5–15 秒（收尾）：\n最后一记重拍的长长混响尾音。\n一层低沉的持续长音慢慢淡出。\n\n【音效】\n\n转场：\n{{Mixed 2}} 翻入画面时，有一声破风声。\n{{Mixed 3}} 冲入画面时，有一串沉重的脚步声。\n{{Mixed 3}} 跃起、 {{Mixed 4}} 滑入时，有蹬地闷响和地面摩擦声。\n{{Mixed 1}} ：落地时一声低沉的巨响和地面震动声，双拳对撞时一声金属撞击声，排气口喷汽时有嘶嘶声。\n{{Mixed 2}} ：落地时有轻巧的金属落地声，拔出武器时一声清脆的金属滑出声，转动武器时有破风声，斗篷翻飞时有布料抽动的声音。\n{{Mixed 3}} ：急停时有地面摩擦声，眼灯亮起时一声短促的电子嗡鸣，面罩喷气时有粗重的呼吸气流声。\n{{Mixed 4}} ：展开双臂时披风猎猎作响，举起武器时有一声机械上膛声。\n人物定格时：所有音效都被拉长、压低，变成缓慢流动的低沉声音。\n没有人声和对白。\n\n【保持一致】\n每位战士的外形、配色、装备和材质与各自的参考图完全一致，不互相混淆，不新增参考图里没有的装备。武器只出现在 {{Mixed 2}} 和 {{Mixed 4}} 手中。每位战士亮相期间，画面里只有他一个人；只有在转场过程中，才会短暂同时出现两位战士。全片不出现四位战士同框的画面。下一位战士入画时，大小和上一位相近，不会在远处显得很小。人物定格时，镜头始终保持移动，全片镜头没有一刻静止。背景始终是纯白无缝摄影棚。全片一镜到底，画面始终保持 9:16 竖屏。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/0d53d705d9e011f1978d00163e3aa580?versionUuid=0edac455d9e011f1978d00163e3aa580",
+      "squareOrder": 19,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485608,
+      "name": "粒子变身",
+      "uuid": "18ac2c99d9e011f1978d00163e3aa580",
+      "versionUuid": "1a337df9d9e011f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/21_particle-transformation_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<小乞儿> 对应 {{Mixed 1}} ，使用脸型、五官、发型、身形，以及变身前的全套服装和道具（用旧布条绑的两个乱发髻、过大的破旧褐色粗麻长袍、补丁、草绳腰带、缺口粗陶碗和半个白馒头、左臂上系着的旧红绸带、赤脚）。不使用图中的白色背景和棚拍光线。变身后不保留图中脸上、手上和脚上的灰土。\n\n【画面概述】\n一个真人实拍质感的东方奇幻单镜头短片。黄昏时分，天宫边缘的白玉高台上，<小乞儿>捧着破碗站在云海前，对面站着另一个小孩<小伙伴>，<小伙伴>背对镜头，占据画面右下前景。<小乞儿>朝<小伙伴>调皮一笑，扬手一挥，大片金红色光粒子从他身上迸发开来，向四周扩散到大半个画面，一层半透明的星火光幕从他身上扫过。光幕扫过的地方，破衣烂衫和满脸灰土一起褪去，他站在原地变成了干干净净、金冠红袍的少年神仙，手里的破碗也变成了一只金色圆环。没有散去的粒子在他身后的云海里汇成一头巨大的琉璃火麒麟。他朝<小伙伴>挥手告别，跃上麒麟的背，麒麟腾空飞走，长长的身体从画面中段横扫而过，最后只剩<小伙伴>的背影和漫天飘散的金色光点。\n\n【运镜（最重要）】\n固定机位，过肩构图，机位在<小伙伴>右后方、与孩子头部同高、轻微仰拍。<小伙伴>的后脑和肩背占据画面右下前景，轻微虚焦。<小乞儿>在中景，位于画面中央偏左，全身入画，焦点在他身上；他左侧和身后的云海留出大片空间给粒子和麒麟。镜头全程不移动、不推拉、不摇移，只带极其轻微的呼吸感。\n站位锁定：从第一帧到跃上麒麟之前，<小乞儿>的双脚始终踩在白玉高台上同一个位置，不迈步、不转身、不移动，他在画面中的位置、大小和朝向始终不变，变身只改变他的服装、外貌整洁度和道具，不改变他站的地方。\n麒麟飞走时也不跟拍，让它的身体自己横扫过画面中段，<小伙伴>始终在最前景。一个连续镜头，无剪辑。\n\n【人物造型】\n<小乞儿>是一个七八岁的亚洲小男孩，长相、发型和身形与 {{Mixed 1}} 一致。\n变身前：与 {{Mixed 1}} 完全一致。头发用旧布条扎成两个乱蓬蓬的小发髻，碎发散落；脸颊和鼻梁上有灰土印；穿一件过大的破旧褐色粗麻长袍，下摆参差带毛边，缝着几块旧布补丁，腰间系草绳；赤脚沾灰；双手捧着缺口的粗陶碗，碗里有半个白馒头，碗底透出一圈微弱的暗红色光；左臂上系着一条褪色的旧红绸带。\n变身后：五官、脸型和身形不变，还是同一个孩子，但整个人焕然一新。脸上的灰土、污渍和斑点全部消失，皮肤白净细腻、红润透亮，带一层淡淡的柔光，眉眼更加清亮有神；手和脚也干干净净，没有任何灰土。头发变得乌黑顺滑，两个发髻梳得整整齐齐、圆润饱满，不再有散乱的碎发和旧布条，发髻上各箍一圈金环，头顶束一顶小巧的金冠，眉心一点朱砂红印。身穿红金色锦缎长袍，衣上绣着金色云纹，腰系金色腰带，手腕戴金色护腕，仍然赤足，脚踝戴金环。原本的旧红绸带变成一条很长、鲜亮的红色丝绸飘带，呈 S 形环绕在肩背周围缓缓飘动。右手握着一只金色圆环。\n<小伙伴>是一个和<小乞儿>差不多大的亚洲小孩，全程背对镜头，只露出后脑、头发和肩背，看不到脸。头顶扎一个小圆发髻，系着红头绳；穿一件洗旧的浅蓝灰色粗布短褂，布料有补丁和褶皱。全程站在原地，身体基本不动。\n\n【道具变化】\n破碗变金环：变身时，粗陶碗在<小乞儿>右手中被光粒子包裹，碗身的陶土像碎屑一样剥落、化成光点，碗口的一圈向外拉伸、变圆、变亮，成为一只直径约一尺的金色圆环。碗底那圈暗红色光纹变成环身上流动的火红色纹路，环的边缘不断散出细小的金色光点。半个馒头化成光点，融进金环里。\n\n【火麒麟造型】\n<火麒麟>是一头巨大的神兽，体型比<小乞儿>大十几倍。身体像半透明的琉璃，金色中透出火红色的光，鳞片上闪着细碎的光点；头生晶莹剔透的鹿角，鬃毛和尾巴是流动的金红色光丝；整体通透、发光、带神圣感，不是实体血肉质感。\n\n【粒子效果】\n粒子范围要大，参照烟花棒和星火的质感：成千上万颗细小明亮的金色、橙红色和粉红色光点，每颗光点带着短短的拖尾，密集地迸发、飞舞、闪烁，向他身体四周和身后的云海大范围扩散，覆盖的范围约是他身体宽度的三到四倍，占据大半个画面。\n粒子是半透明的光幕，从他身体的一侧扫向另一侧、从头顶扫到脚下，扫过时他的脸、身形和站姿始终清晰可见，不会被完全遮住，也不会消失。粒子扫过的地方，衣服当场一点点替换成新的，脸上和身上的灰土被一并抹去。粒子要细腻、通透、有层次，近处的大而亮，远处的小而密，不要变成烟雾、火团或大块光斑。\n\n【场景】\n天宫边缘的白玉高台，台面是带细微纹路的温润白玉石。高台之外是一望无际、蓬松厚实的金白色云海，云层边缘被夕阳照得发光。远处云海上漂浮着重檐飞角的古典宫殿楼阁和几座倒挂楼阁的浮空小岛。画面一侧有一棵参天古树，树冠开满层层叠叠的白色和淡粉色繁花，花瓣在空中缓缓飘落。天空上方是干净的深蓝色。\n\n【时间线】\n0-2秒｜破碗小乞儿：第一帧中<小乞儿>已经站在白玉高台上，背后是云海，<小伙伴>的背影在右下前景。<小乞儿>双手捧着破碗，看向<小伙伴>，露出调皮的笑，脸上带着灰土。左臂上的旧红绸带无风自动，碗底的暗红色光越来越亮。\n2-5秒｜粒子变身：<小乞儿>双脚站在原地不动，只有上半身动作：右手托住破碗，左手从胸前向左侧外挥出，像撒开一把东西。红绸带划过的轨迹迸发出大片金红色光粒子，像巨大的扇形星火向外喷涌，并向他身后的云海大范围扩散，占据大半个画面。一层半透明的星火光幕从他左肩扫向右侧、从头顶扫到脚下：光幕扫过脸时，脸上的灰土和污渍被当场抹去，露出白净透亮的皮肤；扫过头发时，乱发变得顺滑整齐，旧布条消失，发髻上亮起金环和金冠；扫过身体时，粗麻袍子和草绳变成红金锦袍和金腰带，红绸带伸长成鲜亮的飘带；扫过手脚时，灰土消失，手腕和脚踝亮起金环。整个过程中他的脸和身形一直看得见。同时右手中的破碗被光粒子包裹，陶土剥落、碗口拉伸成金色圆环。\n5-7秒｜变身完成：<小乞儿>仍站在原来的位置，变身完成，脸蛋干净白皙、带着淡淡柔光，右手握着金色圆环，环身上流动着火红色纹路。身上的粒子渐渐稀疏，没有散去的粒子向他身后的云海汇聚，形成一股巨大的金红色光流，在云中盘旋。\n7-9秒｜麒麟现身：光流在<小乞儿>身后和画面左侧凝聚成<火麒麟>，麒麟从云中昂起头，身体盘绕在他身后，鳞片上的光点闪烁。<小乞儿>仍站在原地，看向<小伙伴>，咧嘴一笑，举起手中的金环朝他挥了挥，告别。<小伙伴>站在原地，微微抬头看着他。\n9-11秒｜骑兽离去：<火麒麟>从他身后低下身子，把背送到他身边，<小乞儿>这时才第一次离开原地，轻轻一跃，侧身坐上麒麟的背，金环握在手中。麒麟腾空而起，向画面左上方飞去，带起翻涌的云雾。它长长的身体和尾巴从画面中段横扫而过，几乎遮住整个中景，<小伙伴>的背影始终在最前景。\n11-12秒｜空镜：麒麟的尾巴离开画面，白玉高台上只剩<小伙伴>的背影。他慢慢抬起一只手挥了挥，空中的金色光点缓缓飘落，云海翻动。\n\n【视觉风格】\n真人实拍的古装奇幻电影质感，搭配高端电影级视觉特效。真实的儿童演员，真实的皮肤纹理、发丝和布料质感，不要 3D 动画感，不要塑料感皮肤。黄昏金色侧逆光，从画面左后方斜射过来，人物发丝和衣服边缘有金色轮廓光，体积光穿过花树形成光束，云海表面有柔和薄雾。色调以暖金、柔白和天蓝为主，变身时的金红色光粒子是画面中最亮、最饱和的部分。变身前的粗麻、补丁、灰土脸和赤脚粗糙写实；变身后的白净脸庞、整齐发髻、锦缎、金饰、金环和琉璃麒麟华丽通透，两者形成强烈反差。\n\n【声音】\n(空灵的东方仙侠配乐，开头只有轻柔的古琴和风声，变身时鼓点和弦乐迅速上扬，麒麟现身时达到高潮，飞走后慢慢回落成悠长的余音) <高空持续的风声> <红绸带挥动的轻响> <光粒子迸发时密集细碎的噼啪声和叮铃声> <陶碗剥落时轻微的碎裂声，随后变成清亮的金属嗡鸣> <麒麟腾空时低沉的鸣叫和云雾翻涌声> <远处隐约的仙鹤鸣叫>\n\n【保持一致】\n镜头全程固定不动。<小乞儿>从第一帧到跃上麒麟之前一直站在同一个位置，在画面中的位置、大小和朝向不变，全程没有被粒子完全遮住或消失。<小乞儿>的脸型、五官和身形与 {{Mixed 1}} 一致，变身前后是同一个孩子，年龄和体型不变。变身前的服装、道具和脸上的灰土与 {{Mixed 1}} 一致；变身后从光幕扫过的那一刻起，直到骑麒麟飞出画面，他的脸、手和脚都必须干净白净，不能再出现任何灰土、污渍或斑点，头发整齐不再凌乱。破碗变成金环后一直握在他右手中，直到骑麒麟离开。<小伙伴>全程背对镜头、站在右下前景原位，看不到脸，服装不变。画面中只有<小乞儿>、<小伙伴>和<火麒麟>，没有其他人物。白玉高台、云海和远处楼阁的位置全程不变。单一连续镜头，无剪辑。无文字，无水印，无字幕，无logo。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/18ac2c99d9e011f1978d00163e3aa580?versionUuid=1a337df9d9e011f1978d00163e3aa580",
+      "squareOrder": 20,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485610,
+      "name": "巨构充气产品",
+      "uuid": "240b6595d9e011f1978d00163e3aa580",
+      "versionUuid": "2591b7f1d9e011f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/22_giant-inflatable-product_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<产品> 对应 @图片1，外观与图片完全一致，包括造型、比例、颜色、材质、所有部件和产品上原有的标志图案。不使用图中的背景和灯光。\n\n【规格】\n5秒，一镜到底，无剪辑。画面全程无字幕。\n\n【摄影】\nARRI Alexa 35摄影机拍摄，24mm广角镜头，低机位。电影级调色：晴天自然光，色彩真实克制、略微降低饱和，高光过渡柔和不溢出，暗部保留细节，蓝天和玻璃幕墙偏青，产品保留它本身的颜色，带细腻的胶片颗粒。光影真实，巨物在地面投下准确的阴影，与环境的透视、光线和反射完全融合，像实拍的电影广告镜头，不像CG合成。\n\n【产品】\n<产品>按真实比例放大到约四五层楼高，直接立在地面上。充满后的外观与 @图片1 完全一致。\n\n【场景】\n晴朗的白天，现代化城市的CBD十字路口，两侧是高耸的玻璃幕墙摩天大楼，幕墙上倒映着蓝天白云。路面是深灰色柏油，铺着白色斑马线，远处有零星的行人，路上有正常行驶的汽车。\n\n【镜头与动作】\n0-1秒：低机位从路口一侧向前看，画面左侧前景有一辆银色轿车驶过。路口中央的地面上摊着一大团瘪塌的充气物，像一个泄了气的巨型充气玩偶，表面是皱巴巴的充气布料，颜色与<产品>一致，层层叠叠地堆在一起。一辆灰色轿车从它旁边开过。\n1-3.5秒：充气物突然开始鼓起，像被快速打气一样从下往上一层层膨胀，褶皱被撑开、抚平，体积迅速变大，形状逐渐变成<产品>：先撑起底部和主体，再鼓起侧面和顶部的各个部件，最后连细小的部件也一一撑开成型。膨胀过程中整体轻微地左右晃动、上下弹动，带有充气物特有的弹性。随着表面被完全撑开，材质从充气布料逐渐变成<产品>真实的材质和质感，产品上原有的标志图案也随之清晰平整地显现出来。\n3.5-5秒：<产品>充满后轻轻弹了一下，稳稳立在路口中央，巍然耸立在两侧的摩天大楼之间。镜头在整个过程中缓慢向前推进，并随着产品的长高逐渐向上仰，最后以低角度仰视完整的巨型<产品>，产品正面朝向镜头。路上的车辆照常从它旁边驶过，远处的行人停下脚步抬头看。\n\n【音频】\n(轻快带节奏感的电子配乐)\n<城市街道的车流声和环境声> <充气时持续上扬的呼呼打气声> <充满时一声饱满的“嘭”> <产品落稳时轻微的回弹声>\n全程无人物对白。\n\n【一致性】\n<产品>充满后的造型、颜色、比例、部件和标志图案与 @图片1 完全一致，从充满开始保持不变。场景、光线和建筑全程不变。单一连续镜头，无剪辑。\n\n【禁止】\n不要字幕。除<产品>本身原有的标志图案外，不要出现任何文字、字母或品牌标志，建筑和路面上也不要有文字。不要改变<产品>的造型、颜色和部件，不要增加或缺少部件。产品不要漂浮离地，不要穿模，阴影方向要与阳光一致。不要卡通或CG合成感，不要高饱和的艳丽色彩，不要切镜。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/240b6595d9e011f1978d00163e3aa580?versionUuid=2591b7f1d9e011f1978d00163e3aa580",
+      "squareOrder": 21,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485612,
+      "name": "礼盒产品弹出",
+      "uuid": "2f75b67bd9e011f1978d00163e3aa580",
+      "versionUuid": "31002ba0d9e011f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/23_gift-box-reveal_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<产品> 对应 @图片1，是一整套装在包装礼盒里的产品。外观与图片完全一致，包括礼盒的造型、颜色、材质，盒内每件物品的造型、颜色、摆放位置，以及产品上原有的标志、文字和图案。不使用图中的背景和灯光。\n所有物品都装在礼盒里面，礼盒外面没有任何东西。\n\n【礼盒内物品与位置】\n礼盒是磁吸翻盖硬盒，盒盖向后打开立起。盒内物品的位置固定如下，全部在礼盒的四面盒壁之内：\n左后方：一张竖立的广告卡片，靠着盒壁。\n中后方：一本竖立的粉色小册子。\n右后方：一面爱心形的手持镜，立在盒内。\n右侧中部：亮粉色的漆皮化妆包，平放在盒内，包身的下半部分在盒子里面，上半部分略微高出盒沿，但整个包都在礼盒的四面盒壁以内，不伸出盒子。\n前排：三个黑色的小包装盒，从左到右排成一排，放在盒子前部的内侧。\n物品之间垫着粉色的薄纸。\n\n【规格】\n5秒，一镜到底，无剪辑。画面全程无字幕。\n\n【摄影】\nARRI Alexa 35摄影机拍摄，电影级调色。整体是柔和朦胧的粉调复古色彩：低对比、低饱和，暗部微微发灰抬起，没有死黑，高光柔和不溢出，带细腻的胶片颗粒和真实的运动模糊。空气中弥漫着一层淡淡的薄雾，远处的景物被雾气晕染得越来越淡、越来越粉。色调以蜜桃粉、淡橘、薰衣草紫为主，点缀褪色的砖红和薄荷绿，安静、怀旧、梦幻。光影、透视和反射与真实环境完全融合，像实拍的电影广告镜头，不像CG合成。\n\n【场景】\n清晨或黄昏时分，一座复古美式老城的街道，笔直地延伸向远方。天空是从地平线的淡橘色向上过渡到蜜桃粉和淡紫色的柔和渐变，没有明显的太阳，光线均匀柔和。街道两侧是三四层高的老式建筑：一侧是红砖外墙的公寓楼，挂着黑色铸铁消防梯；另一侧是刷成褪色粉色和薄荷绿的低矮店铺，带遮阳棚和橱窗，有的店铺亮着暖红色的霓虹灯招牌，招牌上没有可读的文字。街边停着一排五六十年代的复古老爷车，颜色是褪色的樱桃红、薄荷绿和奶白色。人行道上立着老式的弧形路灯，头顶横跨着交错的电线。街道尽头的远处，是一片被晨雾笼罩的高楼天际线，几座细高的摩天大楼剪影在粉色雾气中若隐若现。镜头位于横跨街道的一座老式铁架人行天桥上，画面下方前景是一段刷着褪色漆的铁栏杆。\n\n【货车与礼盒】\n一辆体型很大的复古白色敞篷大卡车，车头是圆润厚重的五六十年代造型，比路边停着的老爷车大出好几倍，几乎占满一条车道。车头后面是一个又长又宽、没有顶棚的开放式货斗，四周是低矮的木质栏板。\n货斗里从一开始就满满当当地堆着上百个合着盖子的礼盒，层层叠叠、高高地码成一座小山，堆起来的高度是车头的两倍还多，顶端几乎快要碰到天桥的高度。礼盒堆得满满的，有几个在最顶上摇摇欲坠，还有一些从栏板边缘挤出来一点。\n画面中所有的礼盒，都是<产品>的包装礼盒在合上盖子时的样子，造型、颜色、材质与 @图片1 中的礼盒一致。礼盒在飞行中始终是合着盖子的，里面的物品不会掉出来。\n\n【镜头与动作】\n0-1.5秒：高位俯拍，镜头站在天桥上，沿着笔直的老街往远处看。巨大的敞篷卡车从街道远处的雾气中迎面驶来，越来越近，车身越来越大，从高处能清楚看到货斗里堆成小山的礼盒，随着车身的颠簸整体晃动，顶上的几个礼盒微微跳动。\n1.5-2.5秒：卡车开到天桥正下方、礼盒小山的顶端几乎擦着天桥经过的那一瞬间，货斗里的礼盒像被巨大的弹簧弹起一样，一齐从货斗中弹射出来，冲向天空。上百个礼盒成群地向上喷涌，越过天桥的铁栏杆，朝镜头方向和天空中散开，铺天盖地，货斗瞬间被清空。\n2.5-4秒：上百个合着盖子的礼盒在空中翻滚、旋转，从镜头两侧和上方密密麻麻地掠过，有的离镜头很近、带运动模糊，有的飞向高空，层次分明，几乎遮住半边天空，背景是虚化的老街、复古汽车和粉色雾气中的天际线。镜头随着礼盒涌来轻微后退并略微上仰。画面中央有一个礼盒缓缓飞到镜头正前方，转成正面朝向镜头、盒口朝上的姿态后，盒盖才向后慢慢翻开立起。开盖时盒内的物品稳稳待在原位，不会被甩出来。\n4-5秒：打开的礼盒停在画面正中央，正对镜头，盒口朝上，盒盖立在后方。盒内的所有物品按【礼盒内物品与位置】的描述，整整齐齐地陈列在礼盒里面，化妆包在盒内右侧，没有任何物品在礼盒外面。产品被柔和的粉色天光照亮，产品上原有的标志和文字清晰可见。周围的其他礼盒继续在空中慢慢翻滚漂浮。画面定格在这个产品展示构图上。\n\n【音频】\n(怀旧梦幻的复古电子配乐，带一点黑胶质感，礼盒弹出时节拍加强)\n<清晨街道远处的车流声和风声> <大卡车驶来的低沉引擎声和礼盒在货斗里碰撞晃动的声音> <礼盒弹出时一大串密集的“嘭嘭嘭”弹射声> <礼盒成群从镜头边掠过的呼呼声> <盒盖打开时一声清脆的“咔嗒”>\n全程无人物对白。\n\n【一致性】\n<产品>的礼盒和所有物品与 @图片1 完全一致，造型、颜色、数量和摆放位置不变。所有物品始终在礼盒内部，开盖前后位置不变。货斗里的礼盒和飞舞的礼盒款式、颜色一致。场景、光线和粉调色彩全程不变。单一连续镜头，无剪辑。\n\n【禁止】\n不要字幕。保留<产品>上原有的标志、文字和图案，除此之外，卡车、汽车、建筑、招牌和路面上不要出现任何可读的文字、字母或品牌标志。不要改变<产品>的造型和颜色，不要增加或缺少物品，不要改变物品的摆放。化妆包和任何物品都不要放在礼盒外面、礼盒前方或挂在盒沿外侧，开盖时物品不要被甩出盒子。礼盒不要变成翻折式的瓦楞纸快递盒。卡车不要有顶棚或封闭车厢，礼盒不要凭空出现，礼盒小山不要撞到天桥。不要高对比、高饱和的艳丽色彩，不要卡通或CG合成感，不要切镜。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/2f75b67bd9e011f1978d00163e3aa580?versionUuid=31002ba0d9e011f1978d00163e3aa580",
+      "squareOrder": 22,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485613,
+      "name": "反重力换装",
+      "uuid": "3addf147d9e011f1978d00163e3aa580",
+      "versionUuid": "3c663e0cd9e011f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/24_anti-gravity-outfit-change_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<人物> 为女主，对应 @图片1，使用其脸型、五官、妆容和发型发色。不使用参考图中的背景、灯光、姿势和服装。\n<造型1> 对应 @图片2，是女主的第一套服装造型，包括衣服、鞋子、包和配饰，外观与图片完全一致。\n<造型2> 对应 @图片3，是女主的第二套服装造型，包括衣服、鞋子、包和配饰，外观与图片完全一致。\n只使用 @图片2、@图片3 中的服装，不使用其中的人物长相、背景和姿势。\n\n【规格】\n5秒，固定机位，一镜到底。期间用飞过镜头的时尚杂志遮挡画面，完成一次换装。画面全程无字幕、无文字。\n\n【摄影】\n时尚大片质感，ARRI Alexa 35摄影机拍摄，电影级调色：午后柔和的自然阳光，色彩真实细腻，高光柔和，暗部通透，带细腻的胶片颗粒。像高级时装杂志的动态封面，画面干净，构图考究。\n\n【场景】\n巴黎风格的老城街道，背景是一栋米白色石材外墙的奥斯曼式建筑，带高大的落地窗和黑色铸铁小阳台。画面右侧立着一根黑色的复古铸铁路灯，灯柱上有雕花。前景是浅灰色石板人行道，阳光斜照，地面有柔和的树影。\n\n【人物】\n<人物>：长相和发型与 @图片1 一致。\n0-2秒穿<造型1>，2.5秒之后穿<造型2>。\n\n【镜头与动作】\n0-0.8秒：<人物>穿着<造型1>，站在路灯旁的人行道上，一只手扶着路灯杆，面朝镜头，神情淡定。突然一阵强风从画面左侧呼啸着吹来，她的长发和衣服被猛地吹向右边，地上的落叶和尘土被卷起。\n0.8-2秒：强风越来越猛，<人物>紧紧握住路灯杆，双脚离地，整个身体被风吹起，在空中横着伸直，与地面平行地悬浮着，像一面被风吹展的旗子。她只靠一只手抓着灯杆，表情却轻松从容，像在展示超能力，眼神冷酷地看向镜头。长发和衣服都被风吹得剧烈向右飘动。\n2-2.5秒：一叠时尚杂志被风从画面左侧卷过来，书页哗啦啦地翻动，一本接一本地从镜头前扑过，遮住整个画面。杂志封面上只有模特图片，没有任何文字。\n2.5-5秒：杂志飞走，<人物>仍然以同样的姿势横在空中抓着路灯，但已经换成了<造型2>，衣服的下摆和边缘被风吹得翻飞。她换了一个姿态，另一只手轻轻搭在领口，下巴微抬，然后回头看向镜头，表情自信又慵懒，长发在风中飞舞，直到画面结束。\n\n【镜头】\n固定机位，平视的全身景别，人物占满画面的主体，不要拍成远景，不要留出大面积的建筑和街道。\n站立时：人物从头顶到脚底完整入画，头顶和脚底离画面上下边缘只留一点点松量。\n被吹起横向悬浮后：人物从抓着灯杆的手到脚尖完整入画，身体两端离画面左右边缘只留一点点松量，被风吹起的长发和衣摆也在画面内。\n路灯只露出人物抓握位置附近的一段灯柱，背景的建筑只作为人物身后的衬底。全程镜头不动，只有飞过镜头的杂志带来遮挡。\n\n【音频】\n(节奏感强的时尚电子配乐)\n<强风呼啸声贯穿全程> <落叶和尘土被卷起的沙沙声> <杂志书页哗啦啦的翻动声>\n全程无人物对白。\n\n【一致性】\n<人物>的长相和发型全程与 @图片1 一致，两套造型分别与 @图片2、@图片3 完全一致。被风吹起后，她全程只用一只手抓着路灯，身体横着悬浮在空中，位置和姿势基本不变。场景、光线、机位和景别全程不变。只换装一次。\n\n【禁止】\n不要字幕，不要任何文字，杂志封面上不要出现刊名、文字或品牌标志，画面中不要出现水印。不要把 @图片2、@图片3 中模特的长相用到女主身上。<人物>被吹起后不要松开路灯，不要掉落到地面。不要拍成远景，人物在画面中不要太小，头和脚不要被画面边缘切掉。不要人脸变形，不要多余的手指和肢体，不要切镜。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/3addf147d9e011f1978d00163e3aa580?versionUuid=3c663e0cd9e011f1978d00163e3aa580",
+      "squareOrder": 23,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485614,
+      "name": "房间弹出",
+      "uuid": "46438426d9e011f1978d00163e3aa580",
+      "versionUuid": "47c87291d9e011f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/25_room-pop-up_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材（可选）】\n<房间> 对应 @图片1，是最终布置完成的房间参考图。\n如果上传了 @图片1：最终房间的空间结构、家具款式、颜色、材质、摆放位置、装饰物品、灯光氛围、拍摄角度和画面质感，全部以 @图片1 为准，下方的【默认房间】【默认摄影】【默认镜头】描述不再生效。\n如果没有上传 @图片1：按下方的【默认房间】【默认摄影】【默认镜头】描述生成。\n\n【规格】\n6秒，固定机位，一镜到底，无剪辑。画面全程无字幕、无文字。\n\n【默认摄影】\n真实的家居实拍质感，像在傍晚用相机随手拍下的居家照片，不是精修的样板间效果图。自然的暖色调，色彩真实不过分饱和，画面略带柔和的颗粒感，细节自然。光线来自两处：一是窗外斜射进来的金色夕阳，在白墙上投下几块明亮的暖橙色长方形光斑；二是房间里几盏暖光灯，柔和的灯光让房间显得温暖、安静、有生活气息。阴影柔和真实，家具落地后的投影准确。\n\n【默认房间】\n一间宽敞明亮的客厅，白色墙面和天花板，暖色原木地板，画面右侧是一扇大窗户，夕阳从窗户照进来。\n最终布置为中古混搭风格：\n前景是一张米白色的灯芯绒L形组合沙发，造型圆润厚实，上面放着一个蓝白色抽象图案的抱枕和一条同款的毯子，右侧扶手上搭着一条黑白斑点图案的毯子。\n沙发前铺着一块黑白相间的条纹地毯，上面是一张玻璃台面的茶几，底座是黑色的雕塑感弧形木腿，桌面上叠放着几本画册和一盆小绿植。\n正面墙前立着一个原木和金属结合的开放式置物架，上面错落地摆着雕塑小摆件、书本、一盏黑色的蘑菇台灯、一盏方形暖光小灯和一个红色花瓶，架子上方挂着一幅黄色调的抽象装饰画。\n置物架前是一把墨绿色丝绒的复古单人转椅，旁边一个原木小边几上放着一盏亮橙色的蘑菇台灯。\n右侧靠墙立着一面高高的拱形落地镜，旁边是一大盆种在黑色盆里的龟背竹，下方地上放着一个发着暖白光的球形落地灯。\n天花板中央垂下一盏奶白色的灯笼形吊灯。\n\n【默认镜头】\n固定机位，从房间一角的较高位置斜着俯视整个客厅，前景是沙发所在的区域，能看到左墙、正面墙和右侧的窗户。全程镜头不动。\n\n【纸箱】\n一个巨大的牛皮纸色搬家纸箱，接近一个成年人的腰部到胸口高度，长宽都在一米以上，像装大件家具用的那种瓦楞纸箱，在房间里非常显眼。纸箱上没有任何图案和文字，封箱处贴着一条浅色胶带。\n\n【整体节奏与弹出感】\n全片的核心是“蹦”和“弹”：所有东西都是被一股弹簧般的力量从纸箱里猛地弹射出来的，像打开了一个塞满东西的惊喜盒子、弹簧玩偶跳出来那样，动作干脆、有爆发力、带弹性，节奏轻快俏皮。\n所有东西都从纸箱里出来，不能凭空出现。小物件是正常大小；大件家具在箱子里是折叠压缩的，被弹出的同一瞬间在空中“啪”地一下弹开成完整的样子，像折叠弹簧帐篷或立体弹出书那样瞬间撑开，不是慢慢展开。\n每件东西落地时都带明显的回弹：落下、压扁一点、弹起一下、再稳稳落定。\n\n【镜头与动作】\n以下动作中的“最终房间”，指 @图片1 中的房间；没有上传 @图片1 时，指【默认房间】。\n0-1秒：房间的墙面、地面、窗户和光线与最终房间一致，但房间里空无一物，只有中央的地板上放着【纸箱】。纸箱轻轻抖动了两下，像里面有东西憋不住了。\n1-1.5秒：“嘭”的一声，封箱胶带崩断，盒盖猛地向上弹飞，箱子里的东西像被压紧的弹簧一样一齐向上弹射出来。\n1.5-3.5秒：所有东西一波接一波地从箱口高高蹦出，在空中划出弧线，弹向房间各处：\n第一波是小物件：书本、摆件、花瓶、台灯、绿植、抱枕、毯子，像爆米花一样从箱口噼里啪啦地蹦出来，在空中翻着跟头飞向各自的位置。\n第二波是大件家具：折叠着的家具被一件件猛地弹出箱口，在升到最高点的瞬间“啪”地一下弹开成完整的形状，再落向自己的位置：茶几弹出时桌腿“咔”地全部弹开；置物架像立体书一样“啪”地撑开所有搁板；椅子弹开椅背和扶手；落地镜“啪”地打开；卷着的地毯被弹出后在空中一甩，“唰”地展开平铺落地；吊灯被弹到天花板上，灯罩“噗”地撑开挂好。\n最后一个从箱子里弹出的是体积最大的组合沙发，它从箱口猛地冲出来，在镜头前方的空中“嘭”地弹开，坐垫和靠背像充气一样瞬间鼓起，重重地落在前景。\n3.5-5秒：所有家具落地时都“咚”地弹一下再落稳，小摆件弹落到架子和桌面上又轻轻蹦一下才停住，装饰画弹到墙上挂好，绿植落进盆里叶片“哗”地一抖舒展开，所有灯具依次“叮”地亮起。空了的纸箱“噗”地瘪下去，被弹到画面边缘。\n5-6秒：最后几个抱枕和毯子从高处弹落下来，在沙发上软软地弹了两下，静止下来。所有灯都亮着，房间布置完成，画面与最终房间完全一致。\n\n【音频】\n(轻快俏皮的配乐，节奏感强，像弹跳的拨弦和打击乐)\n<纸箱抖动的窸窣声> <胶带崩断和箱盖弹飞的“嘭”> <小物件蹦出时爆米花般噼里啪啦的弹跳声> <大件家具弹开时一连串清脆的“啪、咔”声> <家具落地时带回弹的“咚”声> <灯一盏盏亮起的“叮”> <抱枕落在沙发上软软的弹跳声>\n全程无人物对白。\n\n【一致性】\n房间的结构、墙面、窗户和光线全程不变。家具落定后的位置和造型与最终房间完全一致。单一连续镜头，无剪辑。\n\n【禁止】\n不要字幕，不要任何文字，纸箱、屏幕画面、装饰画和书本封面上不要出现可读的文字或品牌标志。家具和物品不要凭空出现，不要像变魔术一样从小变大，所有东西都必须从纸箱里弹出来。大件家具不要缓慢地展开，要瞬间弹开。家具不要穿模，不要飞出画面后消失，落地后不要再移动。不要人物出现。不要精修CG效果图感，不要过度饱和的色彩，不要切镜。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/46438426d9e011f1978d00163e3aa580?versionUuid=47c87291d9e011f1978d00163e3aa580",
+      "squareOrder": 24,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485616,
+      "name": "服装解构",
+      "uuid": "519e0173d9e011f1978d00163e3aa580",
+      "versionUuid": "53275dfbd9e011f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/26_clothing-deconstruction_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【产品素材】\n<产品图> 对应 {{Mixed 1}} ，使用服装的款式、颜色、面料、剪裁、领口、袖型、下摆、拉链与可见品牌细节，不使用图片中的人物或背景。\n全片围绕同一件服装展开，没有人物、手、人台、衣架或可见吊线，服装内部空置。\n产品具有的帽子、口袋、拉链与其他配件按原有结构呈现，没有的结构不额外添加。\n\n【画面概述】\n一个10秒的无人物影棚服装短片。深色摄影棚中，构成一件服装的布料裁片分散铺展在地面附近，少量透明水珠缓缓悬起。\n气流托起裁片，衣身、袖片与领部组件逐渐向中央聚拢，组成完整服装。成衣悬浮在柔光中央，缓慢旋转，展示正面、侧面与背部轮廓。\n镜头随后切到胸前近景，展示面料、门襟与缝线，再沿衣服下摆开口进入内部，从内侧向领口仰望。画面停留在衣料内面、接缝与领口透光的构图中结束。\n\n【场景与灯光】\n黑色至深炭灰色的无缝摄影棚，地面为细腻哑光材质，与背景自然衔接。画面中没有家具、展示台或装饰物。\n左上方大面积柔光照亮布面，侧后方窄轮廓光勾勒裁片边缘。地面中央有柔光区域，裁片与服装下方保留自然投影。\n少量透明水珠分布在开场裁片之间，侧光形成细小高光。水珠疏密自然，不组成密集雨幕，也不遮挡产品。\n准确保留 @图片1 的产品颜色与面料光泽，不统一改成金属或塑料质感。\n\n【裁片聚合】\n开场只有构成同一件服装的有限裁片，衣身、袖片与领部组件分别位于合理位置，不出现多件完整服装。\n气流先掀起布料边缘，再托起整块裁片。衣身主体首先立起，左右袖片从两侧旋转靠近，领部组件在上方对齐，各部分沿裁片边缘连续合拢。\n布料在移动过程中柔软弯曲，接合后的边缘成为正常缝线。前襟由展开逐渐收拢，形成完整服装。\n裁片不互相穿透，不凭空复制，不融化成液体。组装完成后保持完整衣形，不再分散。\n\n【运镜】\n横屏16:9，镜头运动由低至高、由整体至细节。\n开场贴近地面，在前景布料边缘与水珠之间缓慢推进，浅景深突出折边厚度、布面纹理与水珠高光。\n裁片升起时，镜头顺势抬高并略微拉开，清楚展示聚合过程与成衣轮廓。\n完整服装采用正面偏侧全景，随后展示侧面和背面。胸前近景略带仰角，镜头缓缓靠近门襟与领部。\n最后沿下摆的真实开口进入空置内部，朝领口方向推进，不能穿透实体布料。\n\n【时间线】\n0–1秒｜裁片与水珠：低机位极近景。布料裁片分散在深灰色地面附近，前景一段折起的布边清晰，远处裁片柔和虚化。几颗透明水珠贴近地面缓慢升起，侧光照亮布边和水珠轮廓。\n1–2秒｜气流托起：镜头贴地向前移动，一块裁片从近处轻轻掠过。周围裁片的边缘陆续抬起，布面出现自然波纹，水珠分散浮动。衣身、袖片和领部组件仍能分别辨认。\n2–3.3秒｜聚合成衣：镜头抬高并拉开。衣身主体在画面中央立起，左右袖片从两侧旋转靠拢，领部组件在上方对齐。所有裁片沿对应结构接合，前襟逐渐收拢，形成与 {{Mixed 1}}  一致的完整服装。地面投影从零散形状逐渐变为完整衣形。\n3.3–5.5秒｜悬浮旋转：成衣悬浮于柔光中央，领口、袖口与下摆内部空置。袖子自然展开少许，衣摆轻轻摆动。产品从正面偏侧角度平稳转向侧面，再短暂展示背面剪裁，光线沿布面和边缘移动。\n5.5–7.8秒｜胸前细节：切到略带仰角的胸前与领部近景。镜头缓缓靠近，侧光掠过面料细纹、肩部缝线和门襟。产品有拉链时，清楚展示原有链带与拉头；没有拉链时，呈现实际门襟结构。衣料随气流轻微起伏，产品细节稳定清晰。\n7.8–10秒｜衣服内部：镜头沿下摆开口进入空置衣内，朝领口方向缓慢推进。衣料内面围绕画面四周，领口形成上方明亮的开口。接缝沿衣身结构自然延伸，布面保持轻微起伏。最后停留在内面、接缝与领口透光同框的画面，不再切回外部。\n\n【材质与结构】\n外部面料的颜色、纹理、反光和垂坠感与 {{Mixed 1}}  一致。布料边缘具有真实厚度，缝线清晰，形变符合材料特性。\n内部可见的内衬、接缝和压胶细节按产品实际结构呈现。未提供内部细节时，只展示与外部裁片对应的普通内面和接缝，不增加复杂膜层、发光纹路或分子结构。\n服装内部没有身体、皮肤、骨架或支撑模型。悬浮时保持自然衣形，不出现人体胸腰曲线。\n\n【视觉风格】\n真实商业服装摄影结合超现实裁片聚合动画。深色背景、柔和主光与克制的轮廓光形成清楚的产品层次。\n布料折痕、边缘、缝线与水珠折射细腻自然。裁片移动柔韧而有重量，不像硬纸板翻转，也不呈现液化效果。\n开场水珠只是空间中的透明点缀，不增加后续降雨、布面凝珠或防水演示。\n整体节奏从布料局部、聚合成衣、完整轮廓，逐渐推进至胸前和内部结构。\n\n【声音】\n低调的电子氛围配乐，随裁片升起逐渐增强，聚合成衣时出现克制的低频重拍，进入衣服内部后声音趋于安静。\n〈轻柔气流声〉〈布料翻动与摩擦声〉〈裁片接合时简洁的转场音效〉\n无对白，无旁白。\n\n【保持一致】\n总时长10秒，顺序固定为“裁片与水珠—裁片升起—聚合成衣—悬浮旋转—胸前近景—内部展示”。\n全片只有同一件<产品图>，颜色、款式、面料和配件保持一致。裁片结构与最终成衣对应，聚合后不再分裂。\n没有人物、手、人台、衣架或吊线，袖子不做拟人动作，内部始终空置。\n镜头通过真实开口进入衣服，不穿透布料。内外接缝位置对应，结构连续。\n不添加额外拉链拉合、后续水滴测试或产品片尾。无片名，无新增品牌名称，无字幕，无水印。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/519e0173d9e011f1978d00163e3aa580?versionUuid=53275dfbd9e011f1978d00163e3aa580",
+      "squareOrder": 25,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485617,
+      "name": "隐身产品",
+      "uuid": "5d050a43d9e011f1978d00163e3aa580",
+      "versionUuid": "5e8ad02dd9e011f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/27_invisible-product_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【主体锁定】\n<产品图> 对应 {{Mixed 1}} ，只提取鞋子本体，组成正确的左右一双，保留款式、颜色、材质、鞋底与配件。\n这是一双空鞋的定格产品时尚TVC，不是人物穿鞋的广告。第一帧到最后一帧，鞋口都敞开，内衬可见，鞋口上方直接是环境背景。\n全片没有人，也没有裤腿、袜子、脚踝、腿、透明人体或任何连接鞋口的物体。输入图片中的人物与衣物全部舍弃。地面没有人形投影。\n\n【画面与时长】\n竖屏9:16，总时长10秒，五个镜头：道路行走、无人自行车骑行、石台迈步、下台阶、草地展示。\n真实公园环境，柔和日光，产品颜色准确。只有鞋子自主运动，场景不变成卡通。\n\n【构图】\n运动镜头采用略高于鞋口的轻俯视角度，完整展示两只鞋、空置鞋口及上方背景。不要使用从画面顶部截断裤腿的穿搭构图。\n鞋口上方必须留出清楚的背景空间，不能用裁切、模糊或遮挡隐藏连接物。\n鞋子保持清晰，镜头运动平稳，剪辑直接。\n\n【运动规则】\n空鞋左右交替前进：一只落地，另一只抬跟、前掌蹬地、低幅向前摆动，再后跟落地、全掌放平。\n只移动鞋子本身。鞋底自然弯曲，鞋口保持空置。不要并排弹跳、贴地滑行或长出肢体。\n自行车左右脚踏相差180度。两只空鞋分别保持前掌接触对应踏板，鞋尖朝前，随脚踏转动时鞋身大致水平，不倒挂、不脱离、不穿过车架。\n\n【时间线】\n0–1.8秒｜道路行走：灰色公园道路，背景为绿篱和树木。第一帧清楚展示两只独立空鞋，鞋口内部可见。镜头轻俯视缓慢后移，两只鞋左右交替，各向前迈一步，落地与蹬地清楚，鞋口上方始终是连续背景。\n1.8–4秒｜无人骑车：切到深绿色城市自行车侧前方。两只空鞋已经放在左右脚踏上，自行车自行平稳前进，曲柄转动一圈。构图同时展示空鞋、脚踏、车架与空置车座，鞋口到车座之间完全空着，没有裤管或腿。车轮、链条与踩踏方向一致。省略上下车过程。\n4–5.7秒｜石台迈步：切到浅灰色低矮石台，两只空鞋已位于台面。镜头轻俯视侧拍，一只鞋向前迈出并落稳，另一只跟上。背景为树木与层叠石阶，鞋底接触台面，鞋口内部保持可见。\n5.7–7.5秒｜下一级台阶：两只空鞋从上一级走到下一级。前鞋先向前下方移动，落稳后，后鞋再跟随。只完成一次清楚的交替下阶动作，不连续跳跃。镜头保留整只鞋和上下两级台面，所有落脚点明确。\n7.5–10秒｜草地展示：切到小白花草地的轻俯视近景。两只空鞋一前一后错位摆放，鞋口敞开，内衬与鞋垫清晰可见。鞋子静止，草叶轻动，完整展示鞋面、侧面和鞋底边缘直到结束。\n\n【材质与光线】\n鞋面纹理、缝线和鞋底细节对应 @图片1，运动时只产生自然褶皱，不拉伸、不融化、不换款。\n鞋底接触地面或踏板时具有正确阴影。背景为灰色石材、自然绿植与柔和日光，不抢产品。\n\n【声音】\n轻快拨弦配乐，搭配脚步轻响、自行车链条声和自然风声。无对白，无旁白。\n\n【必须保持】\n每一镜头都是两只独立空鞋，不是穿着裤子的人。鞋口以上没有任何身体、衣物或支撑结构。\n同一双鞋贯穿全片，不增加数量，不交换左右结构。自行车无人乘坐，车座空置，车把无手。\n最后2.5秒保持产品静物展示。无片名，无新增文字，无字幕，无水印。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/5d050a43d9e011f1978d00163e3aa580?versionUuid=5e8ad02dd9e011f1978d00163e3aa580",
+      "squareOrder": 26,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485619,
+      "name": "雷霆开场",
+      "uuid": "685ed9fbd9e011f1978d00163e3aa580",
+      "versionUuid": "69e6ec3ed9e011f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/28_thunder-opening_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<人物图> 对应 {{Mixed 1}} ，使用照片中的脸型、五官、发型和妆容，保留真实人物辨识度，不使用照片背景。\n参考视频中“燃烧的导火索特写—镜头拉远揭示大炮—人物从炮口发射—空中跟拍”的节奏，制作一个夸张、幽默、有冲击力的电影特效开场。\n全片只有<人物图>一个人物，不保留参考视频中的文字、软件界面或水印。\n\n【画面概述】\n一个8秒的超现实开场短片。第一帧紧贴地面，对准正在燃烧的导火索，明亮火星沿着绳索快速向前推进。\n镜头沿导火索快速后拉并抬高，逐渐揭示一门红金配色的巨大马戏团道具炮。<人物图>已经位于炮筒内，脸从炮口露出，朝前方看去，神情带着期待与惊讶。\n导火索燃尽，伴随一声雷霆般的炮响，炮口喷出短促亮光与蓬松烟团，<人物图>被完整弹射出去。镜头切到空中侧面跟拍，人物像一枚人形炮弹，身体舒展地飞过蓝天，衣摆和头发被风向后吹起，最后加速冲出画面。\n整体为明确的奇幻喜剧特效，人物没有受伤，服装保持完整。\n\n【人物造型】\n<人物图> 对应 {{Mixed 1}} ，沿用照片中的脸型、五官、发型和妆容，保留真实人物辨识度，不使用照片中的服装。\n穿钴蓝色短款飞行夹克，内搭亮黄色圆领T恤，下穿米白色直筒工装长裤，搭配蓝白拼色运动鞋。夹克采用轻薄面料，领口与袖口简洁利落，裤装只有少量平整口袋，不添加复杂文字或标识。\n夹克前襟自然敞开，露出黄色内搭，形成鲜明的黄蓝撞色。人物从炮口露出时，脸部与蓝色衣领清晰可见；发射后，夹克下摆、袖口与裤脚随气流向后摆动，增强飞行速度感。\n不戴帽子、墨镜或面罩，确保面部清晰。炮口内、发射瞬间和空中飞行始终保持同一套服装，衣物完整，不变色、不破损，不出现烧灼痕迹。\n\n【场景】\n晴朗白天的复古马戏团场地，地面为暖米色细沙，后方有奶油白与砖红色相间的帐篷、三角旗串和少量木质围栏。天空为清透的青蓝色，点缀柔软白云。\n画面中心是一门架在稳固炮架上的巨大舞台道具炮，炮身为略带旧化纹理的砖红色，配黄铜色金属箍和装饰铆钉。炮口宽大，朝画面右上方倾斜约三十度。\n一根粗绳状导火索从炮身后侧延伸至前景地面，形成清楚的弯曲路径。它的燃烧方向始终从前景末端朝炮身推进。\n场景中不出现其他人物、武器或战斗元素，整体是色彩鲜明的奇幻表演空间。\n\n【运镜（最重要）】\n横屏16:9，突出参考视频的横向发射与飞行构图。\n开场为导火索极近特写，画面只看见燃烧端、绳索纤维、细沙与火星，不能第一帧就把整门大炮展示出来。\n随后镜头沿导火索朝炮身方向移动，同时快速拉远并抬高，从微小火星揭示完整大炮与炮口中的人物。移动路径流畅，导火索与炮身的连接关系清楚。\n发射前保留短暂停顿，让观众看清人物的脸和大炮朝向。发射时只有一次短促的镜头震动。\n人物发射后切到侧面空中跟拍，保持从画面左侧向右侧飞行，不突然反向。脸部与上半身清晰，背景云层快速后移。\n不强行一镜到底穿过炮筒，不让镜头进入人物身体。\n\n【时间线】\n0–1.4秒｜导火索燃烧：极近特写。第一帧导火索末端已经点燃，橙金色火星沿绳索向炮身方向快速推进，纤维边缘发亮，少量细烟向上飘起。地面沙粒清晰，远处背景完全虚化。\n1.4–3秒｜拉远揭示大炮：镜头沿导火索快速移动，同时拉远、抬高。先看见炮架和红金炮身，再看到朝右上方倾斜的宽大炮口。<人物图>的脸从炮口露出，身体仍在筒内，微微睁大眼睛看向前方。导火索的火星继续向炮身接近。\n3–3.5秒｜发射前停顿：镜头短暂停在大炮前侧方，人物面部清晰可辨。<人物图>略微收紧表情，身体保持在炮口的位置。导火索最后一小段燃尽，音乐短暂收住，形成一瞬间的期待。\n3.5–4.2秒｜雷霆发射：一声有力的炮响，炮口出现短促暖白亮光与蓬松灰白烟团。<人物图>沿炮筒轴线向右上方快速弹出，头部和肩膀先离开炮口，躯干、双腿与鞋子紧接着完整出现。炮架轻轻后震一次，扬起少量地面浮尘，人物不被长时间烟雾遮住。\n4.2–6.8秒｜空中飞行：切到侧面跟拍。<人物图>头朝右、脚朝左，身体自然伸展，双腿向后并拢，双臂贴近身体两侧，像一枚轻快的人形炮弹飞过蓝天。衣摆、裤脚和头发朝后摆动。人物先露出短暂惊讶，随后转为兴奋的笑容，脸部身份保持稳定。\n6.8–8秒｜冲出画面：跟拍镜头逐渐放慢，人物继续向右前方加速，身体完整掠过镜头并冲出画面右侧。留下快速流动的云层与逐渐消散的风声，形成干净利落的开场收尾，不展示坠落或撞击。\n\n【视觉风格】\n复古马戏团色彩与真实电影特效结合。砖红色炮身、黄铜色装饰、暖米色沙地与青蓝天空形成鲜明但不过度饱和的色彩对比。\n导火索纤维、火星、沙粒、金属表面和人物衣料具有真实细节。发射烟团蓬松、有层次，不是覆盖整个画面的灰色遮罩。\n人物飞行保持真实摄影质感，脸部不因速度而变形。运动模糊主要出现在背景和衣料边缘，主体五官清晰。\n“雷霆感”由炮响、短促闪光、发射速度和镜头震动表现，不额外加入满屏闪电或无关魔法效果。\n\n【声音】\n开场清晰的导火索燃烧声，伴随节奏逐渐加快的鼓点。\n〈火星燃烧的滋滋声〉〈拉远时逐渐增强的低频蓄势音〉〈发射前极短的停顿〉〈一次雷霆般的炮响〉〈人物飞行时快速掠过的风声〉\n无对白，无旁白。\n\n【保持一致】\n严格按照“导火索特写—拉远展示大炮与人物—导火索燃尽—人物发射—空中飞行”的顺序，不提前出现空中人物。\n全片只有<人物图>一个主体，外貌始终对应 {{Mixed 1}} 。炮口中的人物与空中人物连续一致，不复制、不换脸。\n人物必须从炮口沿炮筒方向完整射出，不能从炮身侧面出现，也不能直接跳切成空中人物而缺少发射动作。\n大炮、导火索与炮架的位置关系保持稳定，只有一次发射。人物服装完整，无受伤、无烧灼、无碰撞。\n不添加字幕、片名、品牌标识、水印或播放器界面。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/685ed9fbd9e011f1978d00163e3aa580?versionUuid=69e6ec3ed9e011f1978d00163e3aa580",
+      "squareOrder": 27,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485621,
+      "name": "望远镜放大",
+      "uuid": "73b43ec4d9e011f1978d00163e3aa580",
+      "versionUuid": "7538022fd9e011f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/29_telescope-zoom_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<人物图> 对应 {{Mixed 1}} ，沿用照片中的脸型、五官、发型和自然肤色，保留人物辨识度，不使用照片中的服装和背景。\n全片只有一个小女孩，怀里抱着一只兔子娃娃。所有服装、鞋子、玩具和室内物品均无logo或品牌文字。\n\n【画面概述】\n一个12秒的温馨电影短片。傍晚，摄影机从住宅楼外迅速发现一扇亮着粉色暖光的窗户，连续两次快速放大，像拍摄者突然注意到窗内的小秘密，又忍不住放大一次看清楚。\n镜头放大后，小女孩才低头将双脚先后穿进摆在地上的妈妈高跟鞋。她抱着兔子，小心走两步，认真模仿妈妈的姿态。\n随后她抬头发现窗外镜头，短暂愣住，害羞地笑一下，抱紧兔子，用空闲的手把窗帘拉上。\n全程保持真实手持摄影感，没有完全锁死的固定画面。\n\n【摄影节奏（最重要）】\n竖屏9:16，一个连续镜头。摄影机始终位于楼外，通过快速变焦放大窗户，不穿过玻璃，不切入室内。\n第一帧刚建立住宅楼远景就立即开始放大，远景停留不超过0.2秒。第一下快速变焦锁定目标窗户，短暂修正构图后，紧接着第二下更明显的放大。\n两次放大必须有清楚的节奏差：放大一次，极短停顿，再放大一次。不是一条匀速推进，也不是靠剪辑跳到近景。\n第二次放大后，窗户基本填满画面，完整看见女孩头顶、双脚、地上的两只鞋以及周围地板。\n从开头到窗帘闭合，全程保留轻微手持左右漂移、呼吸式上下起伏和细小构图修正。快速变焦时可有短暂的轻微过冲与重新对焦，随后清晰，但不能变成三脚架般完全静止。\n手持感克制、真实，不剧烈抖动，不遮挡穿鞋动作。\n\n【人物与兔子】\n<人物图>保持自然儿童外观与身体比例，不添加成人妆容。\n穿奶油白色圆领上衣和浅樱花粉色背带裙。开场双脚尚未穿鞋，站在室内平整木地板上。\n右臂抱着一只奶油白色长耳兔毛绒娃娃，兔子脖子系浅粉色蝴蝶结，大小适合单臂抱稳。左手保持空闲，可以扶住身旁矮柜和拉窗帘。\n兔子始终是同一只，不变形、不消失，不在动作中突然换手。\n\n【妈妈的成人高跟鞋（重点）】\n地上并排放着一双正常成人尺码的暗红色皮质高跟鞋，约38码，鞋身明显长于女孩的脚。\n鞋型为简洁的尖头浅口单鞋，封闭鞋头，后方有清楚可见的约6厘米高鞋跟。没有脚背搭扣、魔术贴、蝴蝶结或儿童鞋装饰。\n不是儿童玛丽珍鞋，不是小皮鞋，不是与女孩脚掌合脚的缩小款。鞋长、鞋口宽度和鞋跟高度始终保持成人尺寸。\n女孩穿入后，小脚与宽大的鞋口之间有明显余量，鞋跟后侧留有空隙。鞋子不自动收缩贴脚，不新增绑带。\n开始时两只鞋都摆在脚前，镜头第二次放大结束之前，任何一只脚都不能已经穿在鞋里。\n\n【粉色房间】\n可爱的粉色儿童卧室，低饱和樱花粉墙面、奶油白色护墙板和浅木色地板。\n后方是一张奶油白色小床，铺粉白格纹床品，床头放云朵形靠垫。床边亮着一盏花瓣形暖光台灯，侧面圆角书架上摆图画书、积木和少量毛绒玩具。\n女孩身旁有一张稳固的低矮柜子，左手能够自然扶住柜边。柜子不遮挡双脚与穿鞋过程。\n脚下行走区域保持平整、没有地毯或杂物。大幅封闭玻璃窗中央没有横框遮住人物。\n灰粉色不透明窗帘收在画面右侧，沿顶部轨道向左拉动后能够完全遮住窗户。\n\n【时间线】\n0–0.2秒｜远景即刻发现：冷蓝色住宅楼外景，多排窗户同时可见，其中一扇透出温暖粉杏色灯光。画面已经带有细微手持晃动，不长时间停留。\n0.2–0.7秒｜第一次突然放大：快速变焦到目标窗户附近，周围楼体迅速退出画面。手持构图出现轻微偏移，随后迅速修正，开始看清粉色房间。\n0.7–1.3秒｜再次放大看清楚：极短停顿后第二次快速放大，让窗框基本填满画面。清楚看见女孩抱着兔子站在地板上，两只成人高跟鞋并排摆在她脚前，双脚尚未穿进去。对焦落在女孩与鞋子上，之后继续保留细微手持漂移。\n1.3–3.8秒｜放大后才穿鞋：女孩低头看着地上的大鞋，右臂抱稳兔子，左手轻扶矮柜。她先把一只脚的脚尖伸进对应鞋口，再将脚掌落下；站稳后，把另一只脚穿进第二只鞋。两次穿入动作依次清楚发生，脚、鞋口与地面始终可见，没有瞬间换成穿好鞋的状态。\n3.8–5.6秒｜抱着兔子走两步：女孩松开扶柜的左手，低头确认鞋子位置，在平整地板上小心走两短步。成人鞋明显偏大，步伐稍显笨拙但稳定，鞋跟发出轻响。她停住，抱着兔子微微侧身，认真模仿妈妈摆姿势。\n5.6–7秒｜发现窗外镜头：女孩抬头与镜头对视，动作一顿，眼睛微微睁大，随后抿嘴笑，把右臂里的兔子抱紧。镜头因拍摄者的轻微反应产生一次很小的手持偏移，再修正回人物。\n7–9.8秒｜害羞地拉上窗帘：女孩小步移动到画面右侧窗帘旁，保持鞋子落稳。右臂始终抱着兔子，左手抓住窗帘边缘，从右向左连续拉动。布帘逐渐遮住房间、兔子和女孩，直到窗户完全关闭。\n9.8–12秒｜窗外停留：灰粉色窗帘轻轻晃动后平复，室内暖光透出柔和层次，看不见人物轮廓。摄影机仍保留细微手持漂移，像拍摄者站在窗外看着刚刚合上的窗帘，随后结束。\n\n【电影质感】\n楼外为柔和暮蓝色，室内为暖杏色灯光与粉色陈设，形成温暖的冷暖对比。\n光源来自花瓣台灯和室内柔和照明，人物脸侧、白色上衣与兔子绒毛具有细腻高光。粉色来自环境本身，不用粉色灯光染红皮肤。\n保留自然暗部、柔和高光、细微胶片颗粒与真实镜头质感。玻璃有少量反射，不遮住人物脸部或脚下动作。\n两次快速变焦有短促运动模糊，之后画面恢复清晰。人物不磨皮成塑料，不呈现卡通效果。\n\n【声音】\n轻微的傍晚城市环境声，两次快速变焦分别配一声克制的空气掠过声。\n室内配乐为轻巧温柔的钢琴与拨弦，发现镜头时短暂停顿，窗帘闭合后轻轻收束。\n〈脚穿入皮鞋时的细微摩擦声〉〈成人鞋跟落在木地板上的轻响〉〈兔子与衣料摩擦声〉〈窗帘轨道滑动声〉\n无对白，无旁白。\n\n【保持一致】\n总时长12秒，开场1.3秒内完成两次快速放大，不长时间停留远景，不使用全程匀速推进。\n全程手持摄影，包括放大后观察、穿鞋、发现镜头和窗帘闭合后的画面，不出现完全静止的机位。\n必须在第二次放大完成后，女孩才依次把双脚穿进鞋里。开场不穿鞋，不省略穿入动作。\n高跟鞋始终是偏大的成人尖头浅口鞋，不变成儿童搭扣鞋，不自动缩小，不增加脚背绑带。\n全片只有<人物图>一个人物和一只兔子，没有手提包。人物外貌对应 {{Mixed 1}} ，服装与道具保持一致。\n摄影机始终在楼外，窗玻璃始终关闭。女孩在室内平整地板上活动，不站窗台，不摔倒。窗帘合上后不透出身体轮廓。\n无logo，无品牌文字，无片名，无字幕，无水印。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/73b43ec4d9e011f1978d00163e3aa580?versionUuid=7538022fd9e011f1978d00163e3aa580",
+      "squareOrder": 28,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "versionId": 23485623,
+      "name": "异次元登台",
+      "uuid": "7f0b22a7d9e011f1978d00163e3aa580",
+      "versionUuid": "808fc7dcd9e011f1978d00163e3aa580",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/30_interdimensional-entrance_v2.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [
+        69,
+        66,
+        67,
+        83
+      ],
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "【参考素材】\n<人物图> 对应 {{Mixed 1}} ，沿用照片中的脸型、五官、发型和妆容，保留人物辨识度，不使用照片中的服装和背景。\n全片主角始终是同一个人，场景与服装随音乐节拍切换，人物位置、步态和动作连续衔接，全程双手空着。\n\n【画面概述】\n一个10秒的高能登场短片。人物从白天音乐节后台自信走出，踏上延伸舞台，镜头由正面连续绕到背后跟随。\n场景按“舞台—古罗马竞技场—月球—日本木桥—舞台”的顺序变化，每个异世界只出现一次，不重复快闪。\n人物持续向前迈步，逐渐展开双臂，最后回到舞台，站稳张开双臂，两侧白色舞台烟柱升起。\n\n【人物造型】\n后台与音乐节：红色短款皮夹克、黑色上衣、深灰色宽松长裤、红黑拼色运动鞋，搭配简洁银色项链。\n古罗马竞技场：暗红色短袍、古铜色胸甲、分层皮革裙甲、系带皮靴与短披风，不戴头盔。\n月球：银白色太空服、深灰色关节拼接、生命维持背包、透明面罩与太空靴。\n日本木桥：靛蓝色和服、米白色领口、暗红色腰带与便于行走的鞋履。\n人物身份始终一致，服装只在场景变化的瞬间改变，不缓慢融化。全程没有话筒、铁锤或其他手持物。\n\n【人物动作】\n步伐松弛、自信，重心自然转移，肩膀随音乐轻摆，膝盖轻轻踩拍，呈现边走边律动的登场状态。\n从正常摆臂逐渐过渡到抬起右手、展开双臂，不增加复杂舞蹈，不转身、不倒退。\n场景变化前后保持同一动作阶段：抬起的脚继续落下，展开的手臂继续展开，不重置姿势，不交换左右脚。\n月球与日本木桥段保持背对摄影机，沿原方向继续行走。\n\n【场景】\n后台：白天音乐节的黑色遮阳棚、金属灯架与设备箱，两侧有佩戴耳机和工作证的工作人员，中央通道畅通，出口直接连接日光下的主舞台。\n音乐节：宽阔的延伸舞台，两侧是挥手欢呼的观众，蓝天、露天灯架与扬声器清晰可见，人物位于步道中央，日光主导照明。\n古罗马竞技场：巨大的椭圆形竞技场，宽阔沙地通向场地中央，多层石质拱廊与看台环绕四周，观众穿古罗马长袍与披肩，暗红旗帜高悬，暖金色阳光穿过薄薄扬尘。\n月球：灰白色平缓月面，岩石与陨石坑分布在路线两侧。人物前方黑色天空中悬着巨大的蓝色地球，完整球体直径约占画面宽度的一半，位于画面上半部中央。蓝色海洋、陆地和白色云层清晰，球体不被头盔遮挡，贯穿整个月球段。\n日本木桥：宽阔朱红色木桥，两侧栏杆沿纵深延伸，人物始终位于桥面中央。桥下青绿色河水，两岸樱花与松树，远处日式建筑沐浴暖阳，少量花瓣随风飘过。\n各场景的路线朝向、消失点与人物落脚位置对应，脚下地面高度连续。\n\n【运镜与转场（最重要）】\n竖屏9:16，电影感手持跟拍，保留轻微呼吸起伏，主体清晰、居中，大小稳定。\n开场正面倒退跟拍，展示人物外貌，连续拍到人物跨过后台出口。人物走上舞台后，摄影机沿人物左侧平滑绕到背后，完整经过正面、侧面与后侧面，不直接切成背影。\n绕拍过程中人物沿原路线直走，不能让人物转身代替摄影机移动。随后保持背后略低机位跟随，不再改变镜头方向。\n场景变化采用动作匹配硬切，准确落在音乐重拍上。变化前后人物的画面位置、大小、朝向和动作接续，只有服装与环境瞬间替换。\n不使用叠化、淡入淡出、双重曝光、旋涡、传送门或全屏白闪，不出现两个场景重叠。\n每个异世界完整停留一段时间，不插入重复快闪，不提前闪回舞台。\n\n【时间线】\n0–2.5秒｜后台登场：正面手持倒退跟拍。人物穿红色皮夹克，双手空着，从后台自信走出，向侧边工作人员轻轻点头，面部清楚。摄影机连续退过出口，人物随后走上白天舞台。镜头再从人物左侧平滑绕向背后，人物继续直走。延伸舞台与两侧观众展开，人物抬起右手示意，右脚准备落地。\n2.5–4.2秒｜古罗马竞技场：右脚落地瞬间，舞台变成古罗马竞技场，服装同步变成胸甲、暗红短袍与披风。人物落脚位置不变，继续向前迈步，右手自然放低。镜头从背后跟随，石质拱廊、环形看台与古罗马装束的观众展现宏大尺度。\n4.2–6.2秒｜月球：下一次落脚时切到灰白色月面，人物同步换成太空服，背影与行进方向不变。巨大地球立即出现在人物前方天空，并持续清晰可见。人物继续向前，双臂缓缓向两侧展开，镜头同时保留背包、月面与完整地球，不切人物正面或地球特写。\n6.2–8秒｜日本木桥：下一步落地时切到朱红木桥，太空服同步变成靛蓝和服。人物仍背对摄影机，沿两侧栏杆之间向前走，接续展开双臂的动作，衣袖与衣摆自然摆动。镜头保持相同距离、高度和方向，让木桥、河水与樱花充分呈现。\n8–9秒｜回到白天舞台：木桥直接变回最初的音乐节舞台，人物恢复红色皮夹克，已经位于长步道更靠前的位置。人物接续原来的迈步，完成最后一步后自然减速站稳，双臂继续向两侧打开，观众在两侧挥手欢呼。\n9–10秒｜高能收尾：人物双臂完全张开，两侧白色舞台烟柱同时升起，在日光下形成有体积感的烟雾，不遮挡主体。摄影机轻微靠近，保持背后视角，停留在人物、烟柱、蓝天与观众同框的登场姿态。\n\n【视觉与声音】\n真人电影摄影质感，皮肤、发丝、衣料与运动模糊自然。舞台采用明亮日光，古罗马为暖金与古铜色，月球为冷灰白、深黑与地球的蓝白色，日本木桥为朱红、青绿与柔粉色。\n环境光与脚下接触阴影随场景同步变化，人物始终融入环境。\n强节拍嘻哈电子配乐贯穿全片，四次场景变化落在清晰重拍上，不加入密集快闪鼓点。配合后台脚步、观众欢呼、竞技场回响、头盔内呼吸、木桥脚步与结尾烟柱喷发声。\n无对白，无旁白，无可辨认歌词。\n\n【保持一致】\n总时长10秒，人物外貌对应 {{Mixed 1}} ，不换脸、不分身，全程空手。\n场景顺序固定：舞台→古罗马竞技场→月球→日本木桥→舞台。每个异世界只出现一次，结尾只返回舞台一次，没有重复快闪。\n后台与刚上台时保持现代服装，进入古罗马竞技场时才同步换装。\n开场绕拍连续完成，随后保持背后跟拍，人物持续向前，直到结尾自然站稳。\n动作、人物大小、画面位置与路线连续，不重置步态，不漂浮、不穿透。\n无片名，无品牌标识，无字幕，无水印，无黑边，无播放器界面。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/7f0b22a7d9e011f1978d00163e3aa580?versionUuid=808fc7dcd9e011f1978d00163e3aa580",
+      "squareOrder": 29,
+      "author": "vibe fckuing",
+      "commercial": true
+    },
+    {
+      "uuid": "b5c79c1af2454a9f83419d36fc3d53b9",
+      "versionId": 23064310,
+      "versionUuid": "3268ddd2b46449ee9e5ea8f24ed61966",
+      "name": "子弹时间",
+      "coverUrl": "https://libtv-res.liblib.art/tool/cinematic/47.webp",
+      "previewUrl": "",
+      "supportedBaseTypes": [69, 66, 67],
+      "recipeSource": "local",
+      "versionIntro": {
+        "promptConfig": {
+          "systemPrompt": "从正常速度进入子弹时间效果。在主体动作最有张力的瞬间大幅放慢主体和环境的时间流速，保持该瞬间的姿态与空间关系。摄影机沿平滑弧线绕过主体，主体清晰、大小稳定，背景与前景产生自然视差。保留场景里已有的衣料、飞散颗粒和光影，随着时间放慢呈现细节。镜头移动保持连续，逐渐恢复原来的动作速度。保留用户的主体、场景和动作，避免跳切、凭空增加物体或变形。",
+          "referenceImages": [],
+          "prefix": "",
+          "suffix": ""
+        },
+        "templateInfo": [],
+        "effectPrompt": "",
+        "subType": "framing",
+        "type": "camera"
+      },
+      "sourceUrl": "https://www.liblib.art/modelinfo/b5c79c1af2454a9f83419d36fc3d53b9?versionUuid=3268ddd2b46449ee9e5ea8f24ed61966",
+      "squareOrder": 71,
+      "author": "汪往旺",
+      "displayUseCount": 685,
+      "commercial": true
     }
   ],
   "unavailable": [
@@ -1458,7 +2529,7 @@
       "uuid": "b5c79c1af2454a9f83419d36fc3d53b9",
       "versionId": 23064310,
       "name": "子弹时间",
-      "reason": "public model detail returned code 500"
+      "reason": "公开模型详情返回 code 500，消息为「模型违规」。运行时使用本地配方。"
     }
   ]
 }

@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { registerFloatingLayer, unregisterFloatingLayer, useFloatingLayerParentId } from "../features/create/floatingLayerFamily";
 import { placeFloatingLayer } from "./floatingLayer";
 import { Icon } from "./Icon";
 import "./CanvasSelect.css";
@@ -20,6 +21,7 @@ export interface CanvasSelectOption {
   readonly label: string;
   readonly icon?: ReactNode;
   readonly disabled?: boolean;
+  readonly description?: string | undefined;
 }
 
 function nextEnabledOption(options: readonly CanvasSelectOption[], current: number, step: number): number {
@@ -58,12 +60,30 @@ export function CanvasSelect({
   selectedIcon,
   preferAbove = false,
   triggerValue,
+  menuClassName,
+  menuTitle,
+  menuWidth,
+  menuGap,
+  menuAlign,
+  menuMaxHeight = 320,
+  highlightOnPointerOpen = true,
+  showOptionDescriptions = false,
+  searchable = false,
 }: {
   readonly ariaLabel: string;
   readonly value: string;
   readonly options: readonly CanvasSelectOption[];
   readonly preferAbove?: boolean;
   readonly triggerValue?: Pick<CanvasSelectOption, "label" | "icon"> | undefined;
+  readonly menuClassName?: string | undefined;
+  readonly menuTitle?: string;
+  readonly menuWidth?: number | undefined;
+  readonly menuGap?: number | undefined;
+  readonly menuAlign?: "start" | "center" | "end" | undefined;
+  readonly menuMaxHeight?: number;
+  readonly highlightOnPointerOpen?: boolean;
+  readonly showOptionDescriptions?: boolean;
+  readonly searchable?: boolean;
   readonly onChange: (value: string) => void;
   readonly disabled?: boolean | undefined;
   readonly required?: boolean | undefined;
@@ -78,9 +98,14 @@ export function CanvasSelect({
 }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const listId = useId();
+  const parentLayerId = useFloatingLayerParentId();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  const [query, setQuery] = useState("");
+  const search = searchable ? query.trim().toLocaleLowerCase() : "";
+  const visibleOptions = search ? options.filter(option => option.label.toLocaleLowerCase().includes(search)) : options;
   /*
    * 菜单的实际高度。CSS 的 `top` 锚定的是**顶边**，拿高度上限当高度算，
    * 菜单会整体上浮「上限 − 实际高度」px，与触发器之间裂开一条缝。
@@ -101,12 +126,12 @@ export function CanvasSelect({
 
   const commit = useCallback(
     (index: number) => {
-      const option = options[index];
+      const option = visibleOptions[index];
       if (option == null || option.disabled) return;
       if (option.value !== value) onChange(option.value);
       close();
     },
-    [close, onChange, options, value],
+    [close, onChange, visibleOptions, value],
   );
 
   useLayoutEffect(() => {
@@ -132,8 +157,11 @@ export function CanvasSelect({
       const trigger = triggerRef.current;
       if (menu == null || trigger == null) return;
       const box = placeFloatingLayer(trigger, {
-        minWidth: 200,
-        maxHeight: 320,
+        minWidth: menuWidth ?? 200,
+        maxWidth: menuWidth,
+        maxHeight: menuMaxHeight,
+        gap: menuGap,
+        align: menuAlign,
         /*
          * 画布节点的菜单**自动**选方向：下方够就朝下（贴着节点卡片），
          * 不够才朝上。创作台的浮坞贴底，才需要强制向上。
@@ -147,7 +175,6 @@ export function CanvasSelect({
       menu.style.maxHeight = `${box.maxHeight}px`;
     };
     apply();
-    listRef.current?.focus();
     window.addEventListener("resize", apply);
     // capture：卡片容器内部滚动也要跟随，否则菜单会停在旧位置。
     window.addEventListener("scroll", apply, true);
@@ -177,7 +204,17 @@ export function CanvasSelect({
       window.removeEventListener("mousedown", handleMousedown, true);
       observer?.disconnect();
     };
-  }, [open, measuredHeight, preferAbove]);
+  }, [open, measuredHeight, preferAbove, menuWidth, menuMaxHeight, menuGap, menuAlign]);
+
+  useLayoutEffect(() => {
+    if (open) (searchable ? searchRef.current : listRef.current)?.focus();
+  }, [open, searchable]);
+
+  useLayoutEffect(() => {
+    if (!open || !parentLayerId || !listRef.current) return;
+    registerFloatingLayer(listId, parentLayerId, listRef.current);
+    return () => unregisterFloatingLayer(listId);
+  }, [listId, open, parentLayerId]);
 
   useEffect(() => {
     if (!open) return;
@@ -192,10 +229,12 @@ export function CanvasSelect({
   }, [active, open, optionId]);
 
   /** 打开那一刻的选中项决定高亮起点；此后 options/value 变化不重置浏览位置。 */
-  const openMenu = useCallback(() => {
-    setActive(options[selectedIndex]?.disabled ? nextEnabledOption(options, -1, 1) : selectedIndex);
+  const openMenu = useCallback((pointer = false) => {
+    setQuery("");
+    if (pointer && !highlightOnPointerOpen) setActive(-1);
+    else setActive(options[selectedIndex]?.disabled ? nextEnabledOption(options, -1, 1) : selectedIndex);
     setOpen(true);
-  }, [options, selectedIndex]);
+  }, [highlightOnPointerOpen, options, selectedIndex]);
 
   const handleTriggerKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (disabled) return;
@@ -212,24 +251,25 @@ export function CanvasSelect({
   };
 
   const handleListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setActive((current) => nextEnabledOption(options, current, 1));
+      setActive((current) => nextEnabledOption(visibleOptions, current, 1));
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
-      setActive((current) => nextEnabledOption(options, current, -1));
+      setActive((current) => nextEnabledOption(visibleOptions, Math.max(0, current), -1));
       return;
     }
-    if (event.key === "Home") {
+    if (event.key === "Home" && event.target !== searchRef.current) {
       event.preventDefault();
-      setActive(nextEnabledOption(options, -1, 1));
+      setActive(nextEnabledOption(visibleOptions, -1, 1));
       return;
     }
-    if (event.key === "End") {
+    if (event.key === "End" && event.target !== searchRef.current) {
       event.preventDefault();
-      setActive(nextEnabledOption(options, 0, -1));
+      setActive(nextEnabledOption(visibleOptions, 0, -1));
       return;
     }
     if (event.key === "Enter") {
@@ -243,6 +283,31 @@ export function CanvasSelect({
       close();
     }
   };
+
+  const activeDescendant = visibleOptions[active] ? optionId(active) : undefined;
+  const menuOptions = visibleOptions.length === 0 ? (
+    <div className="canvas-select__empty">{search ? "没有匹配的选项" : "没有可选项"}</div>
+  ) : visibleOptions.map((option, index) => (
+    <div
+      key={option.value}
+      role="option"
+      id={optionId(index)}
+      aria-selected={option.value === value}
+      aria-disabled={option.disabled || undefined}
+      aria-description={showOptionDescriptions ? undefined : option.description}
+      data-tooltip={showOptionDescriptions ? undefined : option.description}
+      data-value={option.value}
+      className={`canvas-select__option${index === active ? " is-active" : ""}${option.value === value ? " is-selected" : ""}`}
+      onMouseEnter={() => { if (!option.disabled) setActive(index); }}
+      onClick={() => commit(index)}
+    >
+      {option.icon}
+      <span className="canvas-select__option-label">{option.label}
+        {showOptionDescriptions && option.description ? <small className="canvas-select__option-description">{option.description}</small> : null}
+      </span>
+      {option.value === value ? (selectedIcon ?? <Icon name="check" aria-hidden="true" size="xs" />) : null}
+    </div>
+  ));
 
   return (
     <>
@@ -263,9 +328,9 @@ export function CanvasSelect({
         data-value={value}
         className={`canvas-select${className ? ` ${className}` : ""}`}
         disabled={disabled}
-        onClick={() => {
+        onClick={(event) => {
           if (open) close();
-          else openMenu();
+          else openMenu(event.detail > 0);
         }}
         onKeyDown={handleTriggerKeyDown}
       >
@@ -277,38 +342,22 @@ export function CanvasSelect({
         ? createPortal(
             <div
               ref={listRef}
-              id={listId}
-              role="listbox"
-              aria-label={ariaLabel}
-              aria-activedescendant={optionId(active)}
+              id={searchable ? undefined : listId}
+              role={searchable ? undefined : "listbox"}
+              aria-label={searchable ? undefined : ariaLabel}
+              aria-activedescendant={searchable ? undefined : activeDescendant}
               tabIndex={-1}
-              className="canvas-select__menu"
+              className={`canvas-select__menu${menuClassName ? ` ${menuClassName}` : ""}`}
               onKeyDown={handleListKeyDown}
             >
-              {options.length === 0 ? (
-                <div className="canvas-select__empty">没有可选项</div>
-              ) : (
-                options.map((option, index) => (
-                  <div
-                    key={option.value}
-                    role="option"
-                    id={optionId(index)}
-                    aria-selected={option.value === value}
-                    aria-disabled={option.disabled || undefined}
-                    // 选项值原样挂在 DOM 上：测试按值选项，不必把值翻译成展示文案。
-                    data-value={option.value}
-                    className={`canvas-select__option${index === active ? " is-active" : ""}${option.value === value ? " is-selected" : ""}`}
-                    onMouseEnter={() => { if (!option.disabled) setActive(index); }}
-                    onClick={() => commit(index)}
-                  >
-                    {option.icon}
-                    <span className="canvas-select__option-label">{option.label}</span>
-                    {option.value === value ? (
-                      selectedIcon ?? <Icon name="check" aria-hidden="true" size="xs" />
-                    ) : null}
-                  </div>
-                ))
-              )}
+              {menuTitle ? <div className="canvas-select__menu-heading" aria-hidden="true">{menuTitle}</div> : null}
+              {searchable ? <>
+                <input ref={searchRef} type="search" role="combobox" aria-expanded="true" aria-controls={listId}
+                  aria-activedescendant={activeDescendant} aria-label={`${ariaLabel} 搜索`} placeholder="搜索"
+                  className="canvas-select__search" value={query}
+                  onChange={event => { setQuery(event.currentTarget.value); setActive(0); }} />
+                <div id={listId} role="listbox" aria-label={ariaLabel}>{menuOptions}</div>
+              </> : menuOptions}
             </div>,
             // 原生 modal dialog 外部会被浏览器置为 inert，菜单必须留在该对话框里。
             triggerRef.current?.closest("dialog") ?? document.body,

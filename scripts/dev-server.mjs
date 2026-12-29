@@ -1,195 +1,237 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 /**
- * dev server 入口：复用已在运行的、或启动一个属于本项目的。
- *
- * 为什么不是直接 `vite`：`vite.config.ts` 固定 `port: 1420 + strictPort`，这个端口只有一个
- * 主人。任何遗留的 vite（上一次会话被强杀、后台任务拉起后没人回收、或
- * `scripts/devserver-daemon.mjs` 起的常驻服务）都会让 `pnpm tauri dev` 的 beforeDevCommand
- * 以 `Port 1420 is already in use` 失败。而 beforeDevCommand 与 cargo 是并行跑的：cargo 那半
- * 边已经把窗口启起来了，于是现象很迷惑 —— 终端报端口被占用、CLI 退出码 1，屏幕上却仍有一个
- * 能用的窗口（它加载的正是那个遗留 server 的页面）。这个窗口已经脱离 CLI：Ctrl+C 关不掉它，
- * 遗留 server 一旦消失它就白屏。
- *
- * 因此这里按「先复用、再接管、最后报错」三段处理：
- * 1. 端口上已有能正常服务本项目的 dev server → 直接复用它并退出 0，不再起第二个 vite；
- * 2. 端口上是本项目的 vite 但不响应页面（残留僵死）→ 结束它，再起一个；
- * 3. 端口被别的程序占用 → 打印 PID 与命令行并以非零码退出，不杀非本项目的进程。
- *
- * 输出重定向交给 shell 而不是 Node 管道：受限环境（无法打开命名管道）下同样可用。
+ * Bun 默认监听 1420，独立开发窗口可使用 CANVAS_DEV_PORT。
+ * 健康的项目服务直接复用。项目服务无响应时先确认进程归属，再释放端口。
+ * 陌生进程占用端口时报告 PID 和命令行，由开发者决定如何处理。
+ * Windows 桌面入口并行准备 FFmpeg 和 Bun 前端，确认就绪后再启动 Tauri CLI。
  */
 
-import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { devGatewaySignature, devGatewaySignatureHeader } from "./bunDevServer";
 
-const PORT = Number(process.env.PORT ?? 1420);
+const DEFAULT_PORT = 1420;
+const PORT = Number(process.env.CANVAS_DEV_PORT ?? process.env.PORT ?? DEFAULT_PORT);
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const VITE_BIN = join(ROOT, "node_modules", "vite", "bin", "vite.js");
+const FRONTEND = join(ROOT, "scripts", "frontend.ts");
+const GATEWAY_SIGNATURE = devGatewaySignature(ROOT);
+const TAURI_BIN = join(ROOT, "node_modules", "@tauri-apps", "cli", "tauri.js");
 const IS_WINDOWS = process.platform === "win32";
-/**
- * 复用探针的预算。
- *
- * 单次请求很短，但要给冷启动留足时间：vite 首次预打包依赖时会把页面请求排在优化之后，
- * 本仓库的依赖图（react / tiptap / xyflow）冷启动可以到十几秒。预算太短会把一个「正在
- * 热身」的 dev server 误判成僵死，然后把它杀掉重来 —— 那正是这个脚本要消除的折腾。
- */
+// 心跳与 HTML 编译独立，开窗口前只等待服务监听。
 const PROBE_ATTEMPT_TIMEOUT_MS = 4_000;
 const PROBE_BUDGET_MS = 20_000;
 const PROBE_INTERVAL_MS = 500;
 
-/** 在 shell 里跑一条命令并把 stdout 收进临时文件（不经过 Node 管道）。 */
 function capture(command) {
-  const directory = mkdtempSync(join(tmpdir(), "dev-server-"));
-  const file = join(directory, "out.txt");
-  const redirect = IS_WINDOWS ? `> "${file}" 2>nul` : `> "${file}" 2>/dev/null`;
   try {
-    spawnSync(`${command} ${redirect}`, { shell: true, stdio: "inherit", windowsHide: true });
-    return readFileSync(file, "utf8").trim();
+    const result = Bun.spawnSync(command, { stdout: "pipe", stderr: "ignore", windowsHide: true });
+    return result.success ? result.stdout.toString().trim() : "";
   } catch {
     return "";
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
   }
 }
 
 /** 监听该端口的进程 id；端口空闲时返回 null。 */
 function listeningPid(port) {
   if (IS_WINDOWS) {
-    const output = capture(
-      `powershell -NoLogo -NoProfile -NonInteractive -Command "Get-NetTCPConnection -State Listen -LocalPort ${port} -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty OwningProcess"`,
-    );
-    const pid = Number(output);
-    return Number.isInteger(pid) && pid > 0 ? pid : null;
+    for (const line of capture(["netstat.exe", "-ano"]).split(/\r?\n/)) {
+      const [protocol, local, remote, , owner] = line.trim().split(/\s+/);
+      if (protocol !== "TCP" || !local?.endsWith(`:${port}`)) continue;
+      // Windows represents a listener's remote endpoint as an unspecified address and port 0.
+      if (remote !== "0.0.0.0:0" && remote !== "[::]:0") continue;
+      const pid = Number(owner);
+      if (Number.isInteger(pid) && pid > 0) return pid;
+    }
+    return null;
   }
-  const pid = Number(capture(`lsof -ti tcp:${port} -sTCP:LISTEN | head -n 1`));
+  const pid = Number(capture(["lsof", "-ti", `tcp:${port}`, "-sTCP:LISTEN"]).split("\n", 1)[0]);
   return Number.isInteger(pid) && pid > 0 ? pid : null;
 }
 
 /** 进程命令行；查不到返回空串。 */
 function commandLineOf(pid) {
   if (IS_WINDOWS) {
-    return capture(
-      `powershell -NoLogo -NoProfile -NonInteractive -Command "(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine"`,
-    );
+    return capture([
+      "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+      `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`,
+    ]);
   }
-  return capture(`ps -p ${pid} -o args=`);
+  return capture(["ps", "-p", String(pid), "-o", "args="]);
 }
 
-/** 是否是本项目的 vite dev server（而不是别的程序的合法占用）。 */
 function isOurDevServer(commandLine) {
   const normalized = commandLine.replace(/\\/g, "/").toLowerCase();
-  if (!normalized.includes("vite")) return false;
-  const mentionsPort =
-    normalized.includes(`--port ${PORT}`) || normalized.includes(`--port=${PORT}`);
-  const mentionsProject = normalized.includes(ROOT.replace(/\\/g, "/").toLowerCase());
-  // 端口或项目路径认出一个即可：`pnpm dev`、tauri 的 beforeDevCommand 与 daemon 三种启动形态都覆盖。
-  return mentionsPort || mentionsProject;
+  const scriptPath = FRONTEND.replace(/\\/g, "/").toLowerCase();
+  return normalized.includes(scriptPath);
 }
 
-/**
- * 该端口是否正在服务本项目（index.html 引用本项目的入口模块）。
- *
- * 依次试 IPv4 与 IPv6 回环：`vite.config.ts` 用的是 `host: false`（Node 解析 localhost 到
- * IPv6），只试 127.0.0.1 会把一个健康的 server 判成无响应。`localhost` 本身不可靠（Node 会
- * 先连 IPv4 并长时间挂住），因此只用两个字面量地址。
- */
-async function servingThisProject() {
-  // IPv6 优先：本仓库的 vite（`host: false`）实际只监听 ::1，先试它能省掉一次必然失败的请求。
-  const urls = [`http://[::1]:${PORT}/`, `http://127.0.0.1:${PORT}/`];
+async function servingThisProject(child) {
+  // Match WebView2's localhost address on Windows to avoid a failed first connection.
+  const host = process.env.TAURI_DEV_HOST || (IS_WINDOWS ? "::1" : "127.0.0.1");
+  const address = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  const url = `http://${address}:${PORT}`;
   const deadline = Date.now() + PROBE_BUDGET_MS;
   while (Date.now() < deadline) {
-    for (const url of urls) {
-      try {
-        const response = await fetch(url, {
-          signal: AbortSignal.timeout(PROBE_ATTEMPT_TIMEOUT_MS),
-        });
-        if (!response.ok) continue;
-        const html = await response.text();
-        if (html.includes("/src/main.tsx")) return url;
-      } catch {
-        // 端口不通/超时/优化中：留给下一轮重试。
+    if (child && (child.exitCode != null || child.signalCode != null)) return null;
+    try {
+      const response = await fetch(`${url}/__canvas-dev`, { signal: AbortSignal.timeout(PROBE_ATTEMPT_TIMEOUT_MS) });
+      if (response.ok && await response.text() === "infinite-canvas bun") {
+        return {
+          url,
+          stale: response.headers.get(devGatewaySignatureHeader) !== GATEWAY_SIGNATURE,
+        };
       }
-      if (Date.now() >= deadline) break;
+    } catch {
+      // 端口尚未监听，等待进程就绪。
     }
-    await new Promise((done) => setTimeout(done, PROBE_INTERVAL_MS));
+    await Bun.sleep(PROBE_INTERVAL_MS);
   }
   return null;
 }
 
 function killProcessTree(pid) {
   if (IS_WINDOWS) {
-    spawnSync(`taskkill /PID ${pid} /T /F`, { shell: true, stdio: "inherit", windowsHide: true });
+    Bun.spawnSync(["taskkill.exe", "/PID", String(pid), "/T", "/F"], {
+      stdout: "inherit",
+      stderr: "inherit",
+      windowsHide: true,
+    });
     return;
   }
-  spawnSync(`kill -TERM -${pid} 2>/dev/null || kill -TERM ${pid}`, {
-    shell: true,
-    stdio: "inherit",
-  });
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      // The process may already have exited.
+    }
+  }
 }
 
-function waitForPortFree(timeoutMs = 5_000) {
+async function waitForPortFree(timeoutMs = 5_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (listeningPid(PORT) == null) return true;
-    spawnSync(IS_WINDOWS ? "ping -n 1 127.0.0.1 > nul" : "sleep 0.1", {
-      shell: true,
-      stdio: "ignore",
-      windowsHide: true,
-    });
+    await Bun.sleep(100);
   }
   return listeningPid(PORT) == null;
 }
 
-function startVite() {
-  console.log(`[dev-server] 启动 vite（端口 ${PORT}）`);
-  const child = spawn(process.execPath, [VITE_BIN], {
+function startBun(args) {
+  const child = Bun.spawn([process.execPath, ...args], {
     cwd: ROOT,
-    stdio: "inherit",
+    stdin: "inherit",
+    stdout: "inherit",
+    stderr: "inherit",
     windowsHide: true,
   });
-  // 交互式 Ctrl+C 由控制台同组广播，这里补上被显式终止时带走子进程的路径。
-  const stopChild = () => {
-    if (child.exitCode == null && child.signalCode == null) child.kill();
+  return {
+    child,
+    exited: child.exited.then((code) => child.signalCode == null ? code : 1),
+    stop() {
+      if (child.exitCode == null && child.signalCode == null) child.kill();
+    },
   };
-  process.on("SIGINT", stopChild);
-  process.on("SIGTERM", stopChild);
-  process.on("exit", stopChild);
-  child.on("exit", (code, signal) => process.exit(code ?? (signal != null ? 1 : 0)));
 }
 
-async function main() {
+async function acquireFrontend() {
   const pid = listeningPid(PORT);
   if (pid != null) {
     const commandLine = commandLineOf(pid);
     if (!isOurDevServer(commandLine)) {
-      console.error(
+      throw new Error(
         `[dev-server] 端口 ${PORT} 被其他程序占用（PID ${pid}）：${commandLine || "命令行不可读"}`,
       );
-      console.error("[dev-server] 不自动结束非本项目的进程；请先自行处理该进程，再重试。");
-      return 1;
     }
-    const url = await servingThisProject();
-    if (url != null) {
+    const status = await servingThisProject();
+    if (status != null && !status.stale) {
       console.log(
-        `[dev-server] 复用已在运行的 dev server（PID ${pid}，${url}）；本窗口不再另起 vite。`,
+        `[dev-server] 复用 Bun 前端（PID ${pid}，${status.url}）。`,
       );
-      console.log("[dev-server] 需要自己独占端口时，先停掉它：pnpm dev:daemon:stop");
-      return 0;
+      console.log("[dev-server] 需要自己独占端口时，先运行 bun run dev:daemon:stop。");
+      return null;
     }
     console.log(
-      `[dev-server] 端口 ${PORT} 上的本项目 dev server 无响应（PID ${pid}），先清理再启动。`,
+      status?.stale
+        ? `[dev-server] 端口 ${PORT} 上的本项目 dev server 网关代码已过期（PID ${pid}），先清理再重启。`
+        : `[dev-server] 端口 ${PORT} 上的本项目 dev server 无响应（PID ${pid}），先清理再启动。`,
     );
-    killProcessTree(pid);
-    if (!waitForPortFree()) {
-      console.error(`[dev-server] 端口 ${PORT} 未能释放，请手动处理后再启动。`);
-      return 1;
+    if (listeningPid(PORT) === pid && isOurDevServer(commandLineOf(pid))) killProcessTree(pid);
+    if (!(await waitForPortFree())) {
+      throw new Error(`[dev-server] 端口 ${PORT} 未能释放，请手动处理后再启动。`);
     }
   }
-  startVite();
-  // startVite 自己负责进程退出码；这里的返回值只在启动前失败时使用。
-  return 0;
+  console.log(`[dev-server] 启动 Bun 前端（端口 ${PORT}）`);
+  return startBun([FRONTEND, "dev"]);
 }
 
-process.exitCode = await main();
+async function waitForFrontend(frontend) {
+  if (await servingThisProject(frontend.child)) return;
+  throw new Error(`[dev-server] Bun 前端未能在端口 ${PORT} 上启动。`);
+}
+
+async function runTauri(args) {
+  const devConfig = PORT === DEFAULT_PORT ? {} : { devUrl: `http://localhost:${PORT}` };
+  if (!IS_WINDOWS) {
+    const config = PORT === DEFAULT_PORT ? [] : ["--config", JSON.stringify({ build: devConfig })];
+    return startBun([TAURI_BIN, "dev", ...config, ...args]).exited;
+  }
+
+  // Tauri can begin as soon as the frontend and native resources are ready.
+  const ffmpeg = startBun([join(ROOT, "scripts", "prepare-ffmpeg.mjs")]);
+  let frontend;
+  let interrupted = false;
+  const stopInputs = () => {
+    interrupted = true;
+    ffmpeg.stop();
+    frontend?.stop();
+  };
+  process.on("SIGINT", stopInputs);
+  process.on("SIGTERM", stopInputs);
+  process.on("exit", stopInputs);
+  try {
+    frontend = await acquireFrontend();
+    const prepared = await ffmpeg.exited;
+    if (interrupted || prepared !== 0) return interrupted ? 130 : prepared;
+    if (frontend) await waitForFrontend(frontend);
+    if (interrupted) return 130;
+
+    const config = JSON.stringify({ build: { ...devConfig, beforeDevCommand: "" } });
+    const tauri = startBun([TAURI_BIN, "dev", "--no-dev-server-wait", "--config", config, ...args]);
+    if (!frontend) return await tauri.exited;
+    return await Promise.race([
+      tauri.exited,
+      frontend.exited.then((code) => {
+        if (tauri.child.exitCode == null && tauri.child.signalCode == null && tauri.child.pid) {
+          killProcessTree(tauri.child.pid);
+        }
+        return interrupted ? 130 : code || 1;
+      }),
+    ]);
+  } finally {
+    stopInputs();
+  }
+}
+
+async function main() {
+  if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
+    throw new Error(`无效的开发端口：${process.env.CANVAS_DEV_PORT ?? process.env.PORT}`);
+  }
+  const [, , mode, ...args] = process.argv;
+  if (mode === "--tauri") return runTauri(args);
+
+  const frontend = await acquireFrontend();
+  if (!frontend) return 0;
+  process.on("SIGINT", frontend.stop);
+  process.on("SIGTERM", frontend.stop);
+  process.on("exit", frontend.stop);
+  return frontend.exited;
+}
+
+try {
+  process.exitCode = await main();
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
+}

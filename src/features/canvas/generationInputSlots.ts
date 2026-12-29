@@ -3,16 +3,16 @@ import type { CanvasNodeEntry } from "./canvasStore";
 
 type GenerationMediaConsumerEntry = {
   readonly type: "gen";
-  readonly data: Extract<GenNodeData, { kind: "image" | "video" }>;
+  readonly data: Extract<GenNodeData, { kind: "image" | "video" | "prompt" }>;
 };
 
 /**
- * 图片/视频生成节点才维护媒体槽位账本。提示词节点只转发文本与继承素材，不占位置。
+ * 维护有序参考素材的节点。作为上游时，提示词节点仍转发其文本与参考素材。
  */
 export function isGenerationMediaConsumer(
   entry: CanvasNodeEntry,
 ): entry is GenerationMediaConsumerEntry {
-  return entry.type === "gen" && (entry.data.kind === "image" || entry.data.kind === "video");
+  return entry.type === "gen" && entry.data.kind !== "audio";
 }
 
 /**
@@ -90,33 +90,39 @@ export function adoptMissingGenerationInputSlots(
 }
 
 /**
- * 把一个已连的直连素材移到另一个素材原来的序号，中间素材依次让位。
- * null 空位仍留在原槽位，后续新连线继续按原规则填回空位。
+ * 按解析后的素材清单移动引用。多条引用可以共用一条连线，排序用各自的素材 key。
+ * 空槽和暂未产出素材的直连槽保留，首次参与排序的上游素材追加到槽位表。
  */
 export function reorderGenerationInputSlots(
   slots: readonly (string | null)[],
   connectedKeysInOrder: readonly string[],
+  visibleKeysInOrder: readonly string[],
   sourceKey: string,
   targetKey: string,
 ): readonly (string | null)[] {
-  if (sourceKey === targetKey) return slots;
-  const connected = new Set(connectedKeysInOrder);
-  if (!connected.has(sourceKey) || !connected.has(targetKey)) return slots;
+  const from = visibleKeysInOrder.indexOf(sourceKey);
+  const to = visibleKeysInOrder.indexOf(targetKey);
+  if (from < 0 || to < 0 || from === to) return slots;
+
+  const visible = new Set(visibleKeysInOrder);
+  const connected = new Set([...connectedKeysInOrder, ...visibleKeysInOrder]);
   const healed = adoptMissingGenerationInputSlots(slots, connectedKeysInOrder);
   const seen = new Set<string>();
-  const normalized = healed.map((slot) => {
+  const occupied: number[] = [];
+  const next = healed.map((slot, index) => {
     if (slot === null || !connected.has(slot) || seen.has(slot)) return null;
     seen.add(slot);
+    if (visible.has(slot)) occupied.push(index);
     return slot;
   });
-  const occupied = normalized.flatMap((slot, index) => (slot === null ? [] : [index]));
-  const order = occupied.map((index) => normalized[index]!);
-  const from = order.indexOf(sourceKey);
-  const to = order.indexOf(targetKey);
-  if (from < 0 || to < 0) return slots;
+  for (const key of visibleKeysInOrder) {
+    if (seen.has(key)) continue;
+    occupied.push(next.length);
+    next.push(key);
+  }
+  const order = [...visibleKeysInOrder];
   order.splice(from, 1);
   order.splice(to, 0, sourceKey);
-  const next = [...normalized];
   occupied.forEach((index, position) => {
     next[index] = order[position]!;
   });
@@ -130,12 +136,16 @@ export function withGenerationInputSlots(
   slots: readonly (string | null)[],
 ): CanvasNodeEntry {
   if (!isGenerationMediaConsumer(entry)) return entry;
-  if (entry.data.config.inputSlots === slots) return entry;
+  const data = entry.data;
+  if (data.config.inputSlots === slots) return entry;
+  if (data.kind === "prompt") {
+    return { type: "gen", data: { ...data, config: { ...data.config, inputSlots: slots } } };
+  }
   return {
     type: "gen",
     data: {
-      ...entry.data,
-      config: { ...entry.data.config, inputSlots: slots },
+      ...data,
+      config: { ...data.config, inputSlots: slots },
     },
   };
 }

@@ -10,13 +10,76 @@ fn region_png(media: &ResolvedMedia) -> BackendResult<image::ImageReader<Cursor<
     Ok(image::ImageReader::with_format(Cursor::new(bytes), image::ImageFormat::Png))
 }
 
+pub(super) fn upscale_image_input(resolved: &ResolvedGeneration) -> BackendResult<&ResolvedMedia> {
+    match (resolved.images.as_slice(), resolved.videos.as_slice(), resolved.audios.as_slice()) {
+        ([image], [], []) => Ok(image),
+        _ => Err(BackendError::validation("图片高清需要且只能使用一张图片，请调整参考素材。", Value::Null)),
+    }
+}
+
+pub(super) fn upscale_output_dimensions(bytes: &[u8], scale: u32) -> BackendResult<(u32, u32)> {
+    use super::super::canvas_image::{TOPAZ_MAX_OUTPUT_SIDE, UPSCALE_MAX_PIXELS};
+    let (width, height) = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()
+        .and_then(|reader| reader.into_dimensions().map_err(std::io::Error::other))
+        .map_err(|_| BackendError::validation("无法读取原图尺寸，请换用 JPEG、PNG、WebP、BMP 或 TIFF 图片。", Value::Null))?;
+    let width = width.saturating_mul(scale);
+    let height = height.saturating_mul(scale);
+    if width == 0 || height == 0 || width.max(height) > TOPAZ_MAX_OUTPUT_SIDE
+        || u64::from(width) * u64::from(height) > UPSCALE_MAX_PIXELS {
+        return Err(BackendError::validation(
+            format!("放大 {scale} 倍后的尺寸为 {width} × {height}，超出高清尺寸上限。请降低倍率或更换原图。"),
+            json!({ "outputWidth": width, "outputHeight": height, "maxOutputPixels": UPSCALE_MAX_PIXELS }),
+        ));
+    }
+    Ok((width, height))
+}
+
 impl ProviderRuntime {
     pub(super) async fn build_atlascloud_canvas_media_tool(
         &self, task: &TaskExecutionRecord, attempt_id: &str,
         context: &ResolvedProviderContext, resolved: &ResolvedGeneration,
     ) -> BackendResult<Value> {
-        use super::super::canvas_feature_generation::{IMAGE_BACKGROUND, IMAGE_LAYERS, VIDEO_UPSCALER};
+        use super::super::canvas_feature_generation::{
+            ACTION_COPY, ACTION_COPY_FAST, ACTION_COPY_MASTER, DIGITAL_HUMAN, DIGITAL_HUMAN_BASIC,
+            IMAGE_BACKGROUND, IMAGE_LAYERS, VIDEO_LIP_SYNC, VIDEO_UPSCALER,
+        };
         let model = task.remote_model_id_snapshot.as_deref().unwrap_or_default();
+        if model == VIDEO_LIP_SYNC {
+            let ([], [video], [speech]) = (resolved.images.as_slice(), resolved.videos.as_slice(), resolved.audios.as_slice()) else {
+                return Err(BackendError::validation("重新配音需要一段原视频和一段驱动音频。", Value::Null));
+            };
+            let video_url = self.upload_atlascloud_media(task, attempt_id, context, video).await?;
+            let audio_url = self.upload_atlascloud_media(task, attempt_id, context, speech).await?;
+            return Ok(json!({ "model": model, "video_url": video_url, "audio_url": audio_url }));
+        }
+        if matches!(model, DIGITAL_HUMAN | DIGITAL_HUMAN_BASIC) {
+            let ([portrait], [], [speech]) = (resolved.images.as_slice(), resolved.videos.as_slice(), resolved.audios.as_slice()) else {
+                return Err(BackendError::validation("数字人需要一张人物图片和一段驱动音频。", Value::Null));
+            };
+            let image_url = self.upload_atlascloud_media(task, attempt_id, context, portrait).await?;
+            let audio_url = self.upload_atlascloud_media(task, attempt_id, context, speech).await?;
+            if model == DIGITAL_HUMAN_BASIC {
+                return Ok(json!({ "model": model, "image": image_url, "audio": audio_url }));
+            }
+            let mut body = Map::from_iter([("model".into(), json!(model)), ("image_url".into(), json!(image_url)), ("audio_url".into(), json!(audio_url))]);
+            if !resolved.rendered_prompt.trim().is_empty() {
+                body.insert("prompt".into(), json!(resolved.rendered_prompt.trim()));
+            }
+            insert_atlascloud_declared_parameters(&mut body, resolved, false)?;
+            return Ok(Value::Object(body));
+        }
+        if matches!(model, ACTION_COPY | ACTION_COPY_MASTER | ACTION_COPY_FAST) {
+            let ([portrait], [motion], []) = (resolved.images.as_slice(), resolved.videos.as_slice(), resolved.audios.as_slice()) else {
+                return Err(BackendError::validation("动作模仿需要一张角色图片和一段动作视频。", Value::Null));
+            };
+            let image = self.upload_atlascloud_media(task, attempt_id, context, portrait).await?;
+            let video = self.upload_atlascloud_media(task, attempt_id, context, motion).await?;
+            return Ok(if model == ACTION_COPY {
+                json!({ "model": model, "image": image, "video": video, "mode": "wan-pro" })
+            } else {
+                json!({ "model": model, "image": image, "video": video, "character_orientation": "video" })
+            });
+        }
         let (field, media) = match (model, resolved.images.as_slice(), resolved.videos.as_slice(), resolved.audios.as_slice()) {
             (VIDEO_UPSCALER, [], [video], []) => ("video", video),
             (IMAGE_BACKGROUND | IMAGE_LAYERS, [image], [], []) => ("image", image),
@@ -35,10 +98,16 @@ impl ProviderRuntime {
         &self, task: &TaskExecutionRecord, attempt_id: &str,
         context: &ResolvedProviderContext, resolved: &ResolvedGeneration,
     ) -> BackendResult<Value> {
-        if resolved.images.len() != 1 || !resolved.videos.is_empty() || !resolved.audios.is_empty() {
-            return Err(BackendError::validation("图片高清需要且只能使用一张图片，请调整参考素材。", json!({"images":resolved.images.len()})));
+        let image = upscale_image_input(resolved)?;
+        let scale = match resolved.parameters["outscale"].as_f64() {
+            Some(2.0) | None => 2,
+            Some(4.0) => 4,
+            _ => return Err(BackendError::validation("Atlas Cloud 支持 2 倍和 4 倍放大。", Value::Null)),
+        };
+        if let Some(bytes) = &image.bytes {
+            upscale_output_dimensions(bytes, scale)?;
         }
-        let image_url = self.upload_atlascloud_media(task, attempt_id, context, &resolved.images[0]).await?;
+        let image_url = self.upload_atlascloud_media(task, attempt_id, context, image).await?;
         let mut body = Map::new();
         body.insert("model".into(), json!(super::super::model_schema::ATLASCLOUD_UPSCALER_MODEL));
         body.insert("image".into(), json!(image_url));
@@ -88,7 +157,7 @@ impl ProviderRuntime {
         }))
     }
 
-    async fn upload_atlascloud_media(
+    pub(super) async fn upload_atlascloud_media(
         &self, task: &TaskExecutionRecord, attempt_id: &str,
         context: &ResolvedProviderContext, media: &ResolvedMedia,
     ) -> BackendResult<String> {
@@ -104,11 +173,12 @@ impl ProviderRuntime {
                 "bodyType":"multipart","file":{"field":"file","fileName":media.file_name,"mimeType":media.mime_type,"byteSize":media.byte_size,"sha256":media.sha256}}),
         })?;
         let part = multipart::Part::bytes(bytes.clone()).file_name(media.file_name.clone()).mime_str(&media.mime_type)?;
-        let request = self.client.post(url).bearer_auth(&context.api_key).multipart(multipart::Form::new().part("file", part));
-        let response = self.send_captured(&task.id, &call_id, "POST /api/v1/model/uploadMedia", request).await?;
+        let request = self.client().post(url).bearer_auth(&context.api_key).multipart(multipart::Form::new().part("file", part));
+        let response = self.send_captured(task, &call_id, "POST /api/v1/model/uploadMedia", request, "upload").await?;
         require_success(&response)?;
         let value: Value = serde_json::from_str(&response.body)?;
-        value.get("url").or_else(|| value.pointer("/data/url")).and_then(Value::as_str)
+        value.get("url").or_else(|| value.pointer("/data/url"))
+            .or_else(|| value.pointer("/data/download_url")).and_then(Value::as_str)
             .filter(|url| url.starts_with("https://")).map(str::to_owned)
             .ok_or_else(|| BackendError::protocol("Atlas Cloud 素材上传未返回可用地址", value))
     }

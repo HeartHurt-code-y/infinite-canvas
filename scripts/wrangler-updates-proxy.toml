@@ -1,0 +1,4 @@
+name = "infinite-canvas-updates-proxy"
+main = "cf-worker-github-releases.mjs"
+compatibility_date = "2026-01-01"
+workers_dev = true

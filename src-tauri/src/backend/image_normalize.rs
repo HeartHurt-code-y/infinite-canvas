@@ -13,11 +13,11 @@
 //!    长边居中裁到窗口比例再缩放。这是唯一会丢画面的路径，且只对超长条图生效。
 
 use std::{
-    io::{BufWriter, Write as _},
+    io::{BufWriter, Cursor, Write as _},
     path::{Path, PathBuf},
 };
 
-use image::{DynamicImage, GenericImageView as _, ImageFormat, ImageReader, Limits};
+use image::{DynamicImage, GenericImageView as _, ImageDecoder as _, ImageFormat, ImageReader, Limits};
 use tauri_plugin_log::log::{info, warn};
 use uuid::Uuid;
 
@@ -233,6 +233,104 @@ fn decode_image(source: &Path) -> Result<DynamicImage, String> {
         .map_err(|error| format!("识别格式失败：{error}"))?;
     reader.limits(decode_limits());
     reader.decode().map_err(|error| error.to_string())
+}
+
+const MAX_KLING_REFERENCE_BYTES: usize = 30_000_000;
+
+pub(super) struct NormalizedKlingReference {
+    pub bytes: Vec<u8>,
+    pub mime_type: &'static str,
+    pub source_dimensions: (u32, u32),
+    pub dimensions: (u32, u32),
+    pub changed: bool,
+}
+
+/// Kling accepts JPEG/PNG of at least 300 px per side with an aspect ratio of 2:5–5:2.
+/// https://kling.ai/document-api/api/image/4-0/long-image-generation
+pub(super) fn normalize_kling_reference(bytes: Vec<u8>) -> Result<NormalizedKlingReference, String> {
+    fn reader(bytes: &[u8]) -> Result<ImageReader<Cursor<&[u8]>>, String> {
+        let mut reader = ImageReader::new(Cursor::new(bytes))
+            .with_guessed_format().map_err(|error| error.to_string())?;
+        reader.limits(decode_limits());
+        Ok(reader)
+    }
+    fn padded_edges(width: u32, height: u32) -> (u32, u32) {
+        let minimum = |other: u32| (u64::from(other) * 2).div_ceil(5) as u32;
+        (width.max(minimum(height)), height.max(minimum(width)))
+    }
+
+    let reader = reader(&bytes)?;
+    let format = reader.format();
+    let mut decoder = reader.into_decoder().map_err(|error| error.to_string())?;
+    let source_dimensions = decoder.dimensions();
+    let (width, height) = source_dimensions;
+    if width == 0 || height == 0 {
+        return Err("图片宽高必须大于零。".into());
+    }
+    if u64::from(width) * u64::from(height) > MAX_DECODE_PIXELS {
+        return Err("参考图像素总量过大，请缩小原图后重新上传。".into());
+    }
+    let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    // Validate the pixels even when the header already appears to meet the contract.
+    let mut image = DynamicImage::from_decoder(decoder).map_err(|error| error.to_string())?;
+    let supported_mime = match format {
+        Some(ImageFormat::Jpeg) => Some("image/jpeg"),
+        Some(ImageFormat::Png) => Some("image/png"),
+        _ => None,
+    };
+    if let Some(mime_type) = supported_mime
+        && width.min(height) >= MIN_ASSET_EDGE_PX
+        && source_dimensions == padded_edges(width, height)
+        && bytes.len() <= MAX_KLING_REFERENCE_BYTES
+        && orientation == image::metadata::Orientation::NoTransforms
+    {
+        return Ok(NormalizedKlingReference {
+            bytes, mime_type, source_dimensions, dimensions: source_dimensions, changed: false,
+        });
+    }
+
+    image.apply_orientation(orientation);
+    let (width, height) = image.dimensions();
+    let (frame_width, frame_height) = padded_edges(width, height);
+    // Leave room for lossless PNG encoding even if every pixel has an alpha channel.
+    let pixel_budget = MAX_KLING_REFERENCE_BYTES as f64 / 5.0;
+    let scale_limit = (pixel_budget / (f64::from(frame_width) * f64::from(frame_height))).sqrt();
+    let min_scale = f64::from(MIN_ASSET_EDGE_PX) / f64::from(frame_width.min(frame_height));
+    let scale = 1.0_f64.min(scale_limit).max(min_scale);
+    let scaled = |edge: u32| (f64::from(edge) * scale).round().max(1.0) as u32;
+    let resized_width = scaled(width);
+    let resized_height = scaled(height);
+    if (resized_width, resized_height) != (width, height) {
+        image = image.resize_exact(resized_width, resized_height, image::imageops::FilterType::Lanczos3);
+    }
+    let (width, height) = padded_edges(resized_width, resized_height);
+    let width = width.max(MIN_ASSET_EDGE_PX);
+    let height = height.max(MIN_ASSET_EDGE_PX);
+    let has_alpha = image.color().has_alpha();
+    if (width, height) != (resized_width, resized_height) {
+        let fill = image::Rgba(if has_alpha { [255, 255, 255, 0] } else { [255, 255, 255, 255] });
+        let mut canvas = image::RgbaImage::from_pixel(width, height, fill);
+        image::imageops::replace(&mut canvas, &image.into_rgba8(),
+            i64::from((width - resized_width) / 2), i64::from((height - resized_height) / 2));
+        image = DynamicImage::ImageRgba8(canvas);
+    }
+
+    let mut output = Cursor::new(Vec::new());
+    let mime_type = if has_alpha || format == Some(ImageFormat::Png) {
+        let png = if has_alpha { DynamicImage::ImageRgba8(image.into_rgba8()) }
+            else { DynamicImage::ImageRgb8(image.into_rgb8()) };
+        png.write_to(&mut output, ImageFormat::Png).map_err(|error| error.to_string())?;
+        "image/png"
+    } else {
+        image.into_rgb8().write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(
+            &mut output, JPEG_REENCODE_QUALITY)).map_err(|error| error.to_string())?;
+        "image/jpeg"
+    };
+    let bytes = output.into_inner();
+    if bytes.len() > MAX_KLING_REFERENCE_BYTES {
+        return Err("调整后的参考图仍超过 30 MB，请缩小原图后重新上传。".into());
+    }
+    Ok(NormalizedKlingReference { bytes, mime_type, source_dimensions, dimensions: (width, height), changed: true })
 }
 
 /// 解码上限按「边长 × 边长 ≤ 1 亿像素」放宽到单边 10 万像素：

@@ -8,9 +8,14 @@ use reqwest::Method;
 use serde_json::{Map, Value, json};
 use url::Url;
 
-use super::error::{BackendError, BackendResult};
+use super::{error::{BackendError, BackendResult}, types::{GenerationOperation, GenerationTaskStatus}};
 
 pub const MOYU_ADAPTER_ID: &str = "moyu_v1";
+
+pub(crate) fn is_dreamina_video_gateway(adapter_id: &str, model_id: Option<&str>) -> bool {
+    adapter_id == MOYU_ADAPTER_ID
+        && model_id.is_some_and(|id| id.trim().eq_ignore_ascii_case("dreamina-seedance-2.5"))
+}
 /// 火山引擎方舟（Ark）素材资产库适配器：OpenAPI Action 风格 + V4 签名（AK/SK）。
 pub const ARK_ADAPTER_ID: &str = "volcengine_ark_v1";
 /// 阿里云百炼（华北2 北京 Model Studio / MaaS）。
@@ -26,9 +31,36 @@ pub const FZY_ADAPTER_ID: &str = "fzy_ai_v1";
 /// `POST /api/v1/model/generateVideo`，轮询统一 `GET /api/v1/model/prediction/{id}`；
 /// 平台所有回答套一层 `data` 信封，与 OpenAI 兼容网关的 `/v1/images/*` 完全不同。
 pub const ATLASCLOUD_ADAPTER_ID: &str = "atlascloud_v1";
+pub const TOPAZ_ADAPTER_ID: &str = "topaz_labs_v1";
+pub const ELEVENLABS_ADAPTER_ID: &str = "elevenlabs_v1";
+pub const ELEVENLABS_BASE_URL: &str = "https://api.elevenlabs.io";
+pub const MEDIAKIT_ADAPTER_ID: &str = "volcengine_mediakit_v1";
 pub const DOUBAO_VOICE_BASE_URL: &str = "https://openspeech.bytedance.com";
 
-pub const SUPPORTED_ADAPTER_IDS: [&str; 7] = [
+pub(super) fn ark_can_cancel_video(
+    adapter_id: &str,
+    base_url: &str,
+    operation: GenerationOperation,
+    status: GenerationTaskStatus,
+    remote_id: Option<&str>,
+) -> bool {
+    adapter_id == ARK_ADAPTER_ID
+        && operation == GenerationOperation::VideoGeneration
+        && status == GenerationTaskStatus::Queued
+        && remote_id.is_some_and(|id| !id.is_empty()
+            && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')))
+        && Url::parse(base_url).is_ok_and(|url| {
+            url.scheme() == "https"
+                && url.port_or_known_default() == Some(443)
+                && match url.host_str() {
+                    Some("ark.cn-beijing.volces.com") => matches!(url.path().trim_end_matches('/'), "/api/v3" | "/api/plan/v3"),
+                    Some("ark.cn-beijing.volcengineapi.com") => true, // Normalized to the official inference endpoint.
+                    _ => false,
+                }
+        })
+}
+
+pub const SUPPORTED_ADAPTER_IDS: [&str; 10] = [
     MOYU_ADAPTER_ID,
     ARK_ADAPTER_ID,
     BAILIAN_ADAPTER_ID,
@@ -36,6 +68,9 @@ pub const SUPPORTED_ADAPTER_IDS: [&str; 7] = [
     GRSAI_ADAPTER_ID,
     FZY_ADAPTER_ID,
     ATLASCLOUD_ADAPTER_ID,
+    MEDIAKIT_ADAPTER_ID,
+    TOPAZ_ADAPTER_ID,
+    ELEVENLABS_ADAPTER_ID,
 ];
 
 /// 华北2（北京）百炼 MaaS 主机后缀。业务空间 ID 作为子域拼进完整 Base URL。
@@ -60,6 +95,9 @@ pub enum ProviderAdapterKind {
     Grsai,
     FzyAi,
     AtlasCloud,
+    MediaKit,
+    Topaz,
+    ElevenLabs,
 }
 
 impl ProviderAdapterKind {
@@ -72,6 +110,9 @@ impl ProviderAdapterKind {
             GRSAI_ADAPTER_ID => Some(Self::Grsai),
             FZY_ADAPTER_ID => Some(Self::FzyAi),
             ATLASCLOUD_ADAPTER_ID => Some(Self::AtlasCloud),
+            MEDIAKIT_ADAPTER_ID => Some(Self::MediaKit),
+            TOPAZ_ADAPTER_ID => Some(Self::Topaz),
+            ELEVENLABS_ADAPTER_ID => Some(Self::ElevenLabs),
             _ => None,
         }
     }
@@ -97,8 +138,9 @@ impl ProviderAdapterKind {
             Self::AliyunBailian => BAILIAN_MODELS_PATH,
             // Grsai、Atlas Cloud 与豆包语音一样没有目录接口：`list_models` 直接返回
             // 文档列明的固定模型清单，不走这个路径。
-            Self::Grsai | Self::DoubaoVoice | Self::AtlasCloud => "",
+            Self::Grsai | Self::DoubaoVoice | Self::AtlasCloud | Self::MediaKit | Self::Topaz => "",
             Self::Moyu | Self::FzyAi => GATEWAY_MODELS_PATH,
+            Self::ElevenLabs => "/v2/voices",
         }
     }
 
@@ -109,12 +151,13 @@ impl ProviderAdapterKind {
                 ("page_size", "1".into()),
                 ("language", "zh-CN".into()),
             ],
+            Self::ElevenLabs => vec![("page_size", "1".into())],
             Self::Moyu
             | Self::VolcengineArk
             | Self::DoubaoVoice
             | Self::Grsai
             | Self::FzyAi
-            | Self::AtlasCloud => Vec::new(),
+            | Self::AtlasCloud | Self::MediaKit | Self::Topaz => Vec::new(),
         }
     }
 
@@ -130,7 +173,7 @@ impl ProviderAdapterKind {
             | Self::DoubaoVoice
             | Self::Grsai
             | Self::FzyAi
-            | Self::AtlasCloud => Vec::new(),
+            | Self::AtlasCloud | Self::MediaKit | Self::Topaz | Self::ElevenLabs => Vec::new(),
         }
     }
 
@@ -160,6 +203,9 @@ impl ProviderAdapterKind {
                 | Self::Grsai
                 | Self::FzyAi
                 | Self::AtlasCloud
+                | Self::MediaKit
+                | Self::Topaz
+                | Self::ElevenLabs
         )
     }
 
@@ -206,10 +252,19 @@ impl ProviderAdapterKind {
                 }
                 Ok(DOUBAO_VOICE_BASE_URL.into())
             }
+            Self::ElevenLabs => {
+                if base_url.trim_end_matches('/') != ELEVENLABS_BASE_URL {
+                    return Err(BackendError::validation(
+                        "ElevenLabs 连接使用官方地址 https://api.elevenlabs.io",
+                        json!({ "adapterId": ELEVENLABS_ADAPTER_ID }),
+                    ));
+                }
+                Ok(ELEVENLABS_BASE_URL.into())
+            }
             // Grsai 有全球 / 国内两个官方节点，也常见自建中转：像 OpenAI 兼容网关一样
             // 保留用户填写的 Base URL，不做主机白名单。Atlas Cloud 同理（文档只给
             // `https://api.atlascloud.ai`，但也允许自建网关）。
-            Self::Grsai | Self::Moyu | Self::FzyAi | Self::AtlasCloud => Ok(base_url),
+            Self::Grsai | Self::Moyu | Self::FzyAi | Self::AtlasCloud | Self::MediaKit | Self::Topaz => Ok(base_url),
         }
     }
 }

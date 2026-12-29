@@ -12,6 +12,7 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 import { temporal, type TemporalState } from "zundo";
 import {
   EMPTY_CANVAS_GROUPS,
+  containCanvasGroupMembers,
   decodeCanvasGroups,
   dissolveCanvasGroup,
   expandCanvasGroupPositionChanges,
@@ -25,7 +26,11 @@ import {
   type CanvasInputResolver,
 } from "../workspace/canvasInputs";
 import { decodePromptContentDocument, type PromptContentDocumentV1 } from "../../lib/promptContent";
+import { assetGroupBounds, assetGroupIdFromFlowId } from "../workspace/assetGroups";
+import { canvasLibraryResourceTargets } from "../workspace/canvasLibraryResources";
 import { decodeDirectorScene, type DirectorScene } from "../workspace/directorScene";
+import { emptyScriptGenerator } from "../workspace/scriptGeneratorModel";
+import { decodeShotBreakdown, breakdownActive, type ShotBreakdownNodeData } from "../workspace/shotBreakdown";
 
 /** 画布里各提示词节点的 canonical 文档快照（按节点 key 索引）。 */
 export type PromptContentDocumentMap = Readonly<Record<string, PromptContentDocumentV1>>;
@@ -64,15 +69,17 @@ export interface CanvasNodeSize {
 
 /** React Flow 高频变化进入画布状态前使用的最小、可批处理表示。 */
 export type CanvasStoreNodeChange =
-  | { readonly type: "position"; readonly key: string; readonly position: CanvasPan }
+  | { readonly type: "position"; readonly key: string; readonly position: CanvasPan; readonly parentRelative?: boolean }
+  | { readonly type: "parent"; readonly key: string; readonly parentId: string | null }
   | { readonly type: "dimensions"; readonly key: string; readonly measured: CanvasNodeSize }
+  | { readonly type: "aspectRatio"; readonly key: string; readonly aspectRatio: number }
   | { readonly type: "select"; readonly key: string; readonly selected: boolean };
 
 /**
  * 画布六类节点的类型标签，即 nodesById 内每个条目的判别字段。
  * 标签沿用旧版平行数组的集合名；gen 一类内部仍以 data.kind 区分图片/视频/提示词。
  */
-export type CanvasNodeType = "asset" | "gen" | "screenplay" | "videoClip" | "director" | "result" | "output";
+export type CanvasNodeType = "asset" | "gen" | "screenplay" | "videoClip" | "director" | "shotBreakdown" | "result" | "output";
 
 export interface DirectorNodeData {
   readonly key: string;
@@ -81,8 +88,8 @@ export interface DirectorNodeData {
   readonly x: number;
   readonly y: number;
   readonly measured?: CanvasNodeSize;
-  readonly assetGroupId?: string;
-  readonly rating?: number;
+  readonly parentId?: string;
+  readonly createdAtMs?: number;
   readonly scene: DirectorScene;
   readonly prompt: string;
   readonly panoramaKey: string | null;
@@ -96,6 +103,7 @@ export interface CanvasNodesByType {
   screenplay: ScreenplayNodeData;
   videoClip: VideoClipNodeData;
   director: DirectorNodeData;
+  shotBreakdown: ShotBreakdownNodeData;
   result: ResultNodeData;
   output: OutputNodeData;
 }
@@ -108,6 +116,14 @@ export type CanvasNodeEntry = {
   };
 }[CanvasNodeType];
 
+interface CanvasSubgraphOptions {
+  readonly selectNodeKey?: string | null;
+  readonly groups?: CanvasGroups;
+  /** Replace an unchanged, unconnected entry in the same undo step as the new nodes and edges. */
+  readonly replaceUnconnectedNode?: CanvasNodeEntry;
+  readonly replaceNodes?: readonly CanvasNodeEntry[];
+}
+
 /** 画布全部节点的唯一存储：key → 节点条目。六类节点不再各自持有平行数组。 */
 export type CanvasNodesById = Readonly<Record<string, CanvasNodeEntry>>;
 
@@ -116,6 +132,7 @@ export type CanvasNodeData = CanvasNodeEntry["data"];
 
 /** 画布文档 V1：持久化 I/O 留给调用方，module 只负责纯快照与恢复。 */
 export interface CanvasDocumentV1 {
+  readonly shotBreakdownNodes?: readonly ShotBreakdownNodeData[];
   readonly version: 1;
   readonly assetNodes: readonly AssetNodeData[];
   readonly genNodes: readonly GenNodeData[];
@@ -134,6 +151,7 @@ export interface CanvasDocumentV1 {
 
 /** V2 不再持久化浏览器 HTML；提示内容使用可验证的 canonical document。 */
 export interface CanvasDocumentV2 {
+  readonly shotBreakdownNodes?: readonly ShotBreakdownNodeData[];
   readonly version: 2;
   readonly groups?: CanvasGroups;
   readonly assetNodes: readonly AssetNodeData[];
@@ -155,6 +173,7 @@ export type CanvasDocument = CanvasDocumentV1 | CanvasDocumentV2;
 export type PersistedPromptContent = PromptContentDocumentV1 | string;
 
 export interface CanvasNodeLists {
+  readonly shotBreakdown: readonly ShotBreakdownNodeData[];
   readonly asset: readonly AssetNodeData[];
   readonly gen: readonly GenNodeData[];
   readonly screenplay: readonly ScreenplayNodeData[];
@@ -165,6 +184,7 @@ export interface CanvasNodeLists {
 }
 
 export interface CanvasNodesByKey {
+  readonly shotBreakdown: ReadonlyMap<string, ShotBreakdownNodeData>;
   readonly asset: ReadonlyMap<string, AssetNodeData>;
   readonly gen: ReadonlyMap<string, GenNodeData>;
   readonly screenplay: ReadonlyMap<string, ScreenplayNodeData>;
@@ -230,16 +250,17 @@ export interface CanvasCommands {
   readonly groupNodes: (keys: readonly string[], groupId: string, layout?: {
     readonly group: CanvasGroup;
     readonly positions: readonly CanvasStoreNodeChange[];
+    readonly replaceGroups?: readonly string[];
   }) => CanvasWriteResult;
   readonly dissolveGroup: (groupId: string) => CanvasWriteResult;
   readonly updateGroup: (
     groupId: string,
-    patch: Partial<Pick<CanvasGroup, "name" | "collapsed">>,
+    patch: Partial<Pick<CanvasGroup, "name" | "color" | "frame" | "purpose" | "childNodeIds" | "standaloneStoryboardImageGrid">>,
   ) => CanvasWriteResult;
   readonly insertSubgraph: (
     nodes: readonly CanvasNodeEntry[],
     edges: readonly AssetEdgeData[],
-    options?: { readonly selectNodeKey?: string | null; readonly groups?: CanvasGroups },
+    options?: CanvasSubgraphOptions,
   ) => CanvasWriteResult;
   readonly addNode: <K extends CanvasNodeType>(
     type: K,
@@ -271,9 +292,9 @@ export interface CanvasCommands {
     type: K,
     update: (node: CanvasNodesByType[K]) => CanvasNodesByType[K],
   ) => number;
-  readonly removeNode: (key: string) => CanvasNodeEntry | null;
+  readonly removeNode: (key: string, reconcile?: CanvasReferenceRemovalReconciler) => CanvasNodeEntry | null;
   readonly connect: (fromKey: string, toKey: string) => CanvasConnectResult;
-  readonly disconnect: (edgeId: string) => CanvasWriteResult;
+  readonly disconnect: (edgeId: string, reconcile?: CanvasReferenceRemovalReconciler) => CanvasWriteResult;
   readonly reorderGenerationInput: (
     nodeKey: string,
     sourceKey: string,
@@ -307,6 +328,9 @@ export interface CanvasStateModule {
   readonly getHistory: () => CanvasHistorySummary;
   readonly subscribe: (listener: () => void) => () => void;
 }
+
+export type CanvasReferenceRemovalReconciler = (next: CanvasStoreState) =>
+  Partial<Pick<CanvasStoreState, "nodesById" | "promptDocuments">>;
 
 export interface CanvasStoreState {
   readonly groups: CanvasGroups;
@@ -344,6 +368,10 @@ export interface CanvasStoreState {
    * 更新提示词快照。**必须在**对应的 `nodesById` 写入**之后**调用（见上）。
    */
   readonly setPromptDocuments: (documents: PromptContentDocumentMap) => void;
+  readonly commitPromptReferenceChange: (
+    graph: CanvasConnectionGraph,
+    documents: PromptContentDocumentMap,
+  ) => void;
   readonly zoom: number;
   readonly pan: CanvasPan;
   readonly selectedNodeKey: string | null;
@@ -351,7 +379,7 @@ export interface CanvasStoreState {
   readonly insertSubgraph: (
     nodes: readonly CanvasNodeEntry[],
     edges: readonly AssetEdgeData[],
-    options?: { readonly selectNodeKey?: string | null; readonly groups?: CanvasGroups },
+    options?: CanvasSubgraphOptions,
   ) => CanvasWriteResult;
   readonly addNode: <K extends CanvasNodeType>(
     type: K,
@@ -383,9 +411,9 @@ export interface CanvasStoreState {
     type: K,
     update: (node: CanvasNodesByType[K]) => CanvasNodesByType[K],
   ) => number;
-  readonly removeNode: (key: string) => CanvasNodeEntry | null;
+  readonly removeNode: (key: string, reconcile?: CanvasReferenceRemovalReconciler) => CanvasNodeEntry | null;
   readonly connect: (fromKey: string, toKey: string) => CanvasConnectResult;
-  readonly disconnect: (edgeId: string) => CanvasWriteResult;
+  readonly disconnect: (edgeId: string, reconcile?: CanvasReferenceRemovalReconciler) => CanvasWriteResult;
   readonly reorderGenerationInput: (
     nodeKey: string,
     sourceKey: string,
@@ -452,6 +480,7 @@ const CANVAS_NODE_TYPES: readonly CanvasNodeType[] = [
   "screenplay",
   "videoClip",
   "director",
+  "shotBreakdown",
   "result",
   "output",
 ];
@@ -483,7 +512,7 @@ function sameConnectionData(
       first.videoUrl === second.videoUrl &&
       first.libraryResource === second.libraryResource &&
       first.libraryPickOrder === second.libraryPickOrder &&
-      first.assetGroupId === second.assetGroupId
+      first.parentId === second.parentId
     );
   }
   if (type === "output") {
@@ -501,7 +530,7 @@ function sameConnectionData(
       first.textContent === second.textContent &&
       first.customName === second.customName &&
       first.libraryPickOrder === second.libraryPickOrder &&
-      first.assetGroupId === second.assetGroupId
+      first.parentId === second.parentId
     );
   }
   if (type === "gen") {
@@ -522,6 +551,7 @@ function sameConnectionData(
     const second = next as VideoClipNodeData;
     return first.config === second.config;
   }
+  if (type === "shotBreakdown") return (previous as ShotBreakdownNodeData).name === (next as ShotBreakdownNodeData).name;
   // 其余节点的自有连线载荷仅取自独立保存的产物。
   return true;
 }
@@ -594,6 +624,7 @@ function canvasNodeLists(nodesById: CanvasNodesById): CanvasNodeLists {
     screenplay: typeNodes(nodesById, "screenplay"),
     videoClip: typeNodes(nodesById, "videoClip"),
     director: typeNodes(nodesById, "director"),
+    shotBreakdown: typeNodes(nodesById, "shotBreakdown"),
     result: typeNodes(nodesById, "result"),
     output: typeNodes(nodesById, "output"),
   };
@@ -615,6 +646,7 @@ function canvasNodesByKey(nodesById: CanvasNodesById): CanvasNodesByKey {
     screenplay: connectionTypeNodesByKey(nodesById, "screenplay"),
     videoClip: connectionTypeNodesByKey(nodesById, "videoClip"),
     director: connectionTypeNodesByKey(nodesById, "director"),
+    shotBreakdown: connectionTypeNodesByKey(nodesById, "shotBreakdown"),
     result: connectionTypeNodesByKey(nodesById, "result"),
     output: connectionTypeNodesByKey(nodesById, "output"),
   };
@@ -756,14 +788,18 @@ function replaceTypeNodes(
   nextNodes: readonly CanvasNodeData[],
 ): CanvasNodesById {
   const next: Record<string, CanvasNodeEntry> = {};
+  const needsCreationTime = (node: CanvasNodeData) => !nodesById[node.key] && node.createdAtMs == null;
+  const createdAtMs = Date.now();
+  const nodes = nextNodes.some(needsCreationTime) ? nextNodes.map(node =>
+    needsCreationTime(node) ? { ...node, createdAtMs } : node) : nextNodes;
   for (const [key, entry] of Object.entries(nodesById)) {
     if (entry.type !== type) next[key] = entry;
   }
-  for (const data of nextNodes) {
+  for (const data of nodes) {
     // type 与 nextNodes 的元素类型由调用方的 K 绑定，成对写入保持判别一致。
     next[data.key] = { type, data } as CanvasNodeEntry;
   }
-  cacheTypeReplacement(nodesById, next, type, nextNodes);
+  cacheTypeReplacement(nodesById, next, type, nodes);
   return next;
 }
 
@@ -799,6 +835,14 @@ function applyCanvasStoreNodeChanges(
     if (change.type === "position") {
       if (data.x === change.position.x && data.y === change.position.y) continue;
       nextData = withNodePosition(data, change.position);
+    } else if (change.type === "parent") {
+      if (data.parentId === (change.parentId ?? undefined)) continue;
+      const { parentId: _parent, ...rest } = data;
+      nextData = (change.parentId == null ? rest : { ...rest, parentId: change.parentId }) as CanvasNodeData;
+    } else if (change.type === "aspectRatio") {
+      if ((entry.type !== "asset" && entry.type !== "output") || !Number.isFinite(change.aspectRatio) || change.aspectRatio <= 0) continue;
+      if (Math.abs((entry.data.aspectRatio ?? 0) - change.aspectRatio) < 0.0001) continue;
+      nextData = { ...entry.data, aspectRatio: change.aspectRatio };
     } else {
       const current = data.measured;
       if (
@@ -852,6 +896,7 @@ function snapshotCanvasV2(
     screenplayNodes: nodes.screenplay,
     videoClipNodes: nodes.videoClip,
     ...(nodes.director.length ? { directorNodes: nodes.director } : {}),
+    ...(nodes.shotBreakdown.length ? { shotBreakdownNodes: nodes.shotBreakdown } : {}),
     resultNodes: nodes.result,
     outputNodes: nodes.output.map(persistedOutputNode),
     assetEdges: state.assetEdges,
@@ -905,6 +950,7 @@ function normalizeCanvasDocument(
     ["screenplay", Array.isArray(value["screenplayNodes"]) ? value["screenplayNodes"] : []],
     ["videoClip", Array.isArray(value["videoClipNodes"]) ? value["videoClipNodes"] : []],
     ["director", Array.isArray(value["directorNodes"]) ? value["directorNodes"] : []],
+    ["shotBreakdown", Array.isArray(value["shotBreakdownNodes"]) ? value["shotBreakdownNodes"] : []],
     ["result", value["resultNodes"] as readonly unknown[]],
     ["output", Array.isArray(value["outputNodes"]) ? value["outputNodes"] : []],
   ];
@@ -921,6 +967,10 @@ function normalizeCanvasDocument(
         issues.push("节点 key 重复: " + key);
         continue;
       }
+      const { assetGroupId: legacyParentId, ...nodeRecord } = rawNode;
+      if (typeof nodeRecord["parentId"] !== "string" && typeof legacyParentId === "string") {
+        nodeRecord["parentId"] = legacyParentId;
+      }
       const directorScene = type === "director" ? decodeDirectorScene(rawNode["scene"]) : null;
       if (type === "director" && !directorScene) {
         issues.push("导演台场景格式无法读取：" + key);
@@ -928,16 +978,30 @@ function normalizeCanvasDocument(
       }
       const data =
         type === "output"
-          ? ({ ...rawNode, previewSrc: null } as unknown as CanvasNodeData)
+          ? ({ ...nodeRecord, previewSrc: null } as unknown as CanvasNodeData)
           : type === "director" ? ({
-            ...rawNode, kind: "director",
+            ...nodeRecord, kind: "director",
             name: typeof rawNode["name"] === "string" && rawNode["name"].trim() ? rawNode["name"] : "导演台",
             prompt: typeof rawNode["prompt"] === "string" ? rawNode["prompt"] : "",
             scene: directorScene!,
             panoramaKey: typeof rawNode["panoramaKey"] === "string" ? rawNode["panoramaKey"] : null,
             previewUrl: typeof rawNode["previewUrl"] === "string" ? rawNode["previewUrl"] : null,
           } as unknown as DirectorNodeData)
-          : (rawNode as unknown as CanvasNodeData);
+          : type === "shotBreakdown" ? decodeShotBreakdown(nodeRecord)
+          : (nodeRecord as unknown as CanvasNodeData);
+      if (type === "screenplay") {
+        const screenplay = data as ScreenplayNodeData;
+        if (screenplay.config && !screenplay.config.scriptGenerator) {
+          nodesById[key] = { type, data: {
+            ...screenplay,
+            config: {
+              ...screenplay.config,
+              scriptGenerator: emptyScriptGenerator("legacy", screenplay.config.currentDocument),
+            },
+          } };
+          continue;
+        }
+      }
       nodesById[key] = { type, data } as CanvasNodeEntry;
     }
   }
@@ -1015,6 +1079,18 @@ function normalizeCanvasDocument(
 }
 
 export function isSupportedConnection(source: CanvasNodeEntry, target: CanvasNodeEntry): boolean {
+  if (target.type === "gen" && target.data.kind === "video" && target.data.config.videoSwitch) {
+    return (source.type === "asset" && !source.data.libraryResource &&
+        (source.data.kind === "video" || source.data.kind === "image")) ||
+      (source.type === "output" && (source.data.mediaType === "video" || source.data.mediaType === "image")) ||
+      (source.type === "gen" && (source.data.kind === "image" || source.data.kind === "video"));
+  }
+  if (target.type === "shotBreakdown") {
+    return (source.type === "asset" && source.data.kind === "video" && !source.data.libraryResource) ||
+      (source.type === "gen" && source.data.kind === "video") ||
+      (source.type === "output" && source.data.mediaType === "video");
+  }
+  if (source.type === "shotBreakdown") return target.type === "output";
   if (target.type === "director") {
     return (source.type === "asset" && source.data.kind === "image" && !source.data.libraryResource) ||
       (source.type === "gen" && source.data.kind === "image") ||
@@ -1025,11 +1101,76 @@ export function isSupportedConnection(source: CanvasNodeEntry, target: CanvasNod
   }
   if (target.type === "asset" && target.data.libraryResource) return false;
   if (source.type === "asset" && source.data.libraryResource) {
-    return target.type === "gen" && (source.data.libraryResource.kind === "style"
-      ? target.data.kind === "image" && target.data.config.imageMode !== "upscale"
-      : target.data.kind === "video");
+    return target.type === "gen" && (target.data.kind === "video" ||
+      (target.data.kind === "image" && target.data.config.imageMode !== "upscale")) &&
+      canvasLibraryResourceTargets(source.data.libraryResource).includes(target.data.kind);
   }
   return source.data.key !== target.data.key;
+}
+
+type CanvasConnectionGraph = Pick<CanvasStoreState, "nodesById" | "assetEdges" | "selectedEdgeId">;
+
+/** Validate a connection before changing the graph or its prompt documents. */
+export function planCanvasConnection(
+  state: CanvasStoreState,
+  fromKey: string,
+  toKey: string,
+  replace?: AssetEdgeData,
+): { readonly result: CanvasConnectResult; readonly graph: CanvasConnectionGraph } {
+  const rejected = (reason: Extract<CanvasConnectResult, { status: "rejected" }>["reason"]) => ({
+    result: { status: "rejected" as const, reason }, graph: state,
+  });
+  if (fromKey === toKey) return rejected("same-node");
+  const source = state.nodesById[fromKey];
+  const target = state.nodesById[toKey];
+  if (!source) return rejected("missing-source");
+  if (!target) return rejected("missing-target");
+  if (!isSupportedConnection(source, target)) return rejected("unsupported-connection");
+  if (target.type === "shotBreakdown" && breakdownActive(target.data.run)) return rejected("unsupported-connection");
+  if (replace && (replace.toKey !== toKey || !state.assetEdges.includes(replace))) return rejected("missing-source");
+
+  const edge = { id: fromKey + "->" + toKey, fromKey, toKey };
+  if (state.assetEdges.some(item => item.id === edge.id)) {
+    return { result: { status: "unchanged", edgeId: edge.id }, graph: state };
+  }
+  if (target.type === "gen" && target.data.kind === "video" && target.data.config.videoSwitch) {
+    const kindOf = (entry: CanvasNodeEntry | undefined) => entry?.type === "output" ? entry.data.mediaType
+      : entry?.type === "asset" || entry?.type === "gen" ? entry.data.kind : null;
+    const kind = kindOf(source);
+    const matching = state.assetEdges.filter(item => item !== replace && item.toKey === toKey &&
+      kindOf(state.nodesById[item.fromKey]) === kind).length;
+    if (matching >= (kind === "video" ? 1 : 30)) return rejected("unsupported-connection");
+  }
+  let nodesById = state.nodesById;
+  if (isGenerationMediaConsumer(target) && (replace || generationSourceOccupiesInputSlot(source))) {
+    const currentSlots = target.data.config.inputSlots ?? [];
+    const incoming = state.assetEdges.filter(item => item.toKey === toKey);
+    const occupyingKeys = occupyingGenerationInputKeys(incoming, key => state.nodesById[key]);
+    let slots = adoptMissingGenerationInputSlots(currentSlots, occupyingKeys);
+    if (replace) {
+      if (!slots.includes(replace.fromKey)) {
+        // Generated inputs from older documents may have a visible rank but no ledger entry.
+        const orderedKeys = canvasReadModelOfState(state).resolveInputs(toKey).media.map(input => input.sourceKey);
+        slots = adoptMissingGenerationInputSlots(slots, orderedKeys);
+      }
+      slots = slots.map(key => key === replace.fromKey ? fromKey : key === fromKey ? null : key);
+    } else {
+      slots = assignGenerationInputSlot(slots, fromKey);
+    }
+    nodesById = { ...nodesById, [toKey]: withGenerationInputSlots(target, slots) };
+  }
+  const replacedEdges = target.type === "shotBreakdown"
+    ? state.assetEdges.filter(item => item.toKey === toKey)
+    : replace ? [replace] : [];
+  return {
+    result: { status: "connected", edge, replacedEdgeIds: replacedEdges.map(item => item.id) },
+    graph: {
+      nodesById,
+      assetEdges: target.type === "shotBreakdown" ? [...state.assetEdges.filter(item => !replacedEdges.includes(item)), edge]
+        : replace ? state.assetEdges.map(item => item === replace ? edge : item) : [...state.assetEdges, edge],
+      selectedEdgeId: replacedEdges.some(item => item.id === state.selectedEdgeId) ? null : state.selectedEdgeId,
+    },
+  };
 }
 
 /** 历史栈上限：超出后丢弃最旧记录，防止长会话内存无界增长。 */
@@ -1118,17 +1259,41 @@ function createCanvasStore(initialZoom = 100): {
           setPromptDocuments: (documents) => {
             set({ promptDocuments: documents });
           },
+          commitPromptReferenceChange: (graph, documents) => {
+            const { groups, nodesById, assetEdges, promptDocuments } = _get();
+            const wasCoalescing = coalescingHistory;
+            // Restoring the document can synchronously update a text node's mirrored prompt.
+            // Record the state before both writes, including a swap that only changes the document.
+            coalescingHistory = true;
+            try {
+              set({
+                nodesById: graph.nodesById,
+                assetEdges: graph.assetEdges,
+                selectedEdgeId: graph.selectedEdgeId,
+                promptDocuments: documents,
+              });
+            } finally {
+              coalescingHistory = wasCoalescing;
+            }
+            cancelPendingHistory();
+            pushHistoryRecord?.({ groups, nodesById, assetEdges, promptDocuments });
+          },
           groupNodes: (keys, groupId, layout) => {
             let result: CanvasWriteResult = "unchanged";
             set((state) => {
               if (!groupId || state.groups[groupId]) return state;
-              const nodesById = regroupCanvasNodes(state.nodesById, keys, groupId);
+              const nodesById = regroupCanvasNodes(state.nodesById, keys, groupId, layout?.replaceGroups?.length ? 1 : 2) ??
+                (keys.length === 0 && layout?.group.frame && (layout.replaceGroups?.length ?? 0) >= 2 ? state.nodesById : null);
               if (nodesById == null) return state;
               result = "applied";
               const grouped = layout
                 ? applyCanvasStoreNodeChanges({ ...state, nodesById }, layout.positions).nodesById ?? nodesById
                 : nodesById;
-              const groups = layout ? { ...state.groups, [groupId]: layout.group } : state.groups;
+              const replaced = new Set(layout?.replaceGroups);
+              const groups = layout ? {
+                ...Object.fromEntries(Object.entries(state.groups).filter(([id]) => !replaced.has(id))),
+                [groupId]: layout.group,
+              } : state.groups;
               return { nodesById: grouped, groups: reconcileCanvasGroups(groups, grouped) };
             });
             return result;
@@ -1136,10 +1301,12 @@ function createCanvasStore(initialZoom = 100): {
           dissolveGroup: (groupId) => {
             let result: CanvasWriteResult = "unchanged";
             set((state) => {
-              const nodesById = dissolveCanvasGroup(state.nodesById, groupId);
-              if (nodesById == null) return state;
+              const nodesById = dissolveCanvasGroup(state.nodesById, groupId) ?? state.nodesById;
+              if (!state.groups[groupId] && nodesById === state.nodesById) return state;
+              const groups = { ...state.groups };
+              delete groups[groupId];
               result = "applied";
-              return { nodesById, groups: reconcileCanvasGroups(state.groups, nodesById) };
+              return { nodesById, groups: reconcileCanvasGroups(groups, nodesById) };
             });
             return result;
           },
@@ -1155,7 +1322,9 @@ function createCanvasStore(initialZoom = 100): {
                 name: requestedName ? requestedName : current.name,
               };
               result = "unchanged";
-              if (next.name === current.name && next.collapsed === current.collapsed) return state;
+              if (next.name === current.name && next.color === current.color && next.frame === current.frame &&
+                next.purpose === current.purpose && next.childNodeIds === current.childNodeIds &&
+                next.standaloneStoryboardImageGrid === current.standaloneStoryboardImageGrid) return state;
               result = "applied";
               return { groups: { ...state.groups, [groupId]: next } };
             });
@@ -1170,21 +1339,38 @@ function createCanvasStore(initialZoom = 100): {
           insertSubgraph: (nodes, edges, options) => {
             let result: CanvasWriteResult = "unchanged";
             set((state) => {
+              const replacement = options?.replaceUnconnectedNode;
+              const replacementKey = replacement?.data.key;
+              const replacements = new Map(options?.replaceNodes?.map(entry => [entry.data.key, entry]));
+              if ([...replacements].some(([key, entry]) => state.nodesById[key] !== entry)) return state;
+              if (replacementKey && (state.nodesById[replacementKey] !== replacement ||
+                state.assetEdges.some(edge => edge.fromKey === replacementKey || edge.toKey === replacementKey))) {
+                return state;
+              }
               const batchNodeKeys = new Set<string>();
               for (const entry of nodes) {
                 const key = entry.data.key;
                 if (batchNodeKeys.has(key)) {
                   throw new Error("Canvas subgraph contains duplicate node key: " + key);
                 }
-                if (state.nodesById[key] != null) {
+                if (state.nodesById[key] != null && key !== replacementKey && !replacements.has(key)) {
                   throw new Error("Canvas node key already exists: " + key);
                 }
                 batchNodeKeys.add(key);
               }
+              if (replacementKey && !batchNodeKeys.has(replacementKey)) return state;
+              if ([...replacements.keys()].some(key => !batchNodeKeys.has(key))) return state;
 
               const nodesById: Record<string, CanvasNodeEntry> =
                 nodes.length === 0 ? state.nodesById : { ...state.nodesById };
-              for (const entry of nodes) nodesById[entry.data.key] = entry;
+              const createdAtMs = Date.now();
+              for (const entry of nodes) {
+                const previous = state.nodesById[entry.data.key];
+                nodesById[entry.data.key] = {
+                  ...entry,
+                  data: { ...entry.data, createdAtMs: previous ? previous.data.createdAtMs : createdAtMs },
+                } as CanvasNodeEntry;
+              }
 
               const existingEdgeIds = new Set(state.assetEdges.map((edge) => edge.id));
               const batchEdgeIds = new Set<string>();
@@ -1238,8 +1424,9 @@ function createCanvasStore(initialZoom = 100): {
             let added: CanvasNodeData | null = null;
             set((state) => {
               const siblings = typeNodes(state.nodesById, type);
-              const node =
+              const candidate =
                 typeof nodeOrFactory === "function" ? nodeOrFactory(siblings) : nodeOrFactory;
+              const node = { ...candidate, createdAtMs: Date.now() };
               if (state.nodesById[node.key] != null) {
                 throw new Error("Canvas node key already exists: " + node.key);
               }
@@ -1255,10 +1442,16 @@ function createCanvasStore(initialZoom = 100): {
             let added: OutputNodeData | null = null;
             set((state) => {
               const outputs = typeNodes(state.nodesById, "output");
-              const node =
+              const candidate =
                 typeof nodeOrFactory === "function"
                   ? nodeOrFactory(outputs, state.nodesById)
                   : nodeOrFactory;
+              const source = state.nodesById[candidate.sourceNodeId];
+              const groupId = source?.data.parentId;
+              const inheritsGroup = candidate.mediaType === "video" && !candidate.parentId &&
+                source?.type === "gen" && source.data.kind === "video" && source.data.config.videoSwitch &&
+                groupId && state.groups[groupId]?.purpose === "video-switch";
+              const node = { ...candidate, ...(inheritsGroup ? { parentId: groupId } : {}), createdAtMs: Date.now() };
               if (state.nodesById[node.key] != null) {
                 throw new Error("Canvas node key already exists: " + node.key);
               }
@@ -1270,8 +1463,14 @@ function createCanvasStore(initialZoom = 100): {
                 !state.assetEdges.some((current) => current.id === edgeId)
                   ? [...state.assetEdges, edge]
                   : state.assetEdges;
+              const nodesById = replaceTypeNodes(state.nodesById, "output", [...outputs, node]);
+              const groups = inheritsGroup ? reconcileCanvasGroups(state.groups, nodesById) : state.groups;
+              const group = groupId ? groups[groupId] : undefined;
+              const frame = node.parentId && group?.frame
+                ? containCanvasGroupMembers(group.frame, assetGroupBounds([node])) : undefined;
               return {
-                nodesById: replaceTypeNodes(state.nodesById, "output", [...outputs, node]),
+                nodesById,
+                ...(groups !== state.groups ? { groups: frame && group ? { ...groups, [group.id]: { ...group, frame } } : groups } : {}),
                 assetEdges,
               };
             });
@@ -1325,7 +1524,7 @@ function createCanvasStore(initialZoom = 100): {
             });
             return changed;
           },
-          removeNode: (key) => {
+          removeNode: (key, reconcile) => {
             let removed: CanvasNodeEntry | null = null;
             set((state) => {
               const entry = state.nodesById[key];
@@ -1337,25 +1536,6 @@ function createCanvasStore(initialZoom = 100): {
                 entry.type,
                 siblings.filter((node) => node.key !== key),
               );
-              /*
-               * 组解散分支也要标记：末位成员清掉 assetGroupId 是就地改写在
-               * replaceTypeNodes 返回的那个对象上，而那份投影缓存记的仍是组解散前
-               * 的内容。不复制一层的话，节点投影仍带 assetGroupId——组框已经没了，
-               * 成员却继续按组员渲染并被组框成员列表收录，而且没有任何后续写入会自愈。
-               */
-              let groupDissolved = false;
-              if (entry.data.assetGroupId) {
-                const remaining = Object.values(nodesById).filter(
-                  (candidate) => candidate.data.assetGroupId === entry.data.assetGroupId,
-                );
-                if (remaining.length === 1) {
-                  const last = remaining[0]!;
-                  const { assetGroupId, ...data } = last.data;
-                  void assetGroupId;
-                  Object.assign(nodesById, { [data.key]: { ...last, data } as CanvasNodeEntry });
-                  groupDissolved = true;
-                }
-              }
               const removedEdgeIds = new Set(
                 state.assetEdges
                   .filter((edge) => edge.fromKey === key || edge.toKey === key)
@@ -1367,34 +1547,24 @@ function createCanvasStore(initialZoom = 100): {
               // 这里把它清成 null 空槽，与 disconnect 的语义一致：保留位置、不压缩顺序。
               let slotsPruned = false;
               for (const candidate of Object.values(nodesById)) {
-                if (candidate.type !== "gen") continue;
-                const candidateData = candidate.data;
-                if (candidateData.kind !== "image" && candidateData.kind !== "video") continue;
-                const slots = candidateData.config.inputSlots;
+                if (!isGenerationMediaConsumer(candidate)) continue;
+                const slots = candidate.data.config.inputSlots;
                 if (slots == null || !slots.includes(key)) continue;
                 slotsPruned = true;
-                const prunedData = {
-                  ...candidateData,
-                  config: {
-                    ...candidateData.config,
-                    inputSlots: slots.map((slot) => (slot === key ? null : slot)),
-                  },
-                };
                 Object.assign(nodesById, {
-                  [candidateData.key]: { type: "gen", data: prunedData },
+                  [candidate.data.key]: withGenerationInputSlots(candidate, slots.map(slot => slot === key ? null : slot)),
                 });
               }
-              return {
+              const next = {
                 /*
                  * nodesById 必须无条件回写：replaceTypeNodes 每次都返回删掉该节点的
                  * 新对象，漏掉这一步等于把节点留在图里——表现为「点叉号没反应」，
                  * 只有恰好清到槽位（删的素材被生成节点的 inputSlots 引用）才会生效。
                  *
                  * 槽位是就地清在新对象上的，那份投影缓存已不代表它的内容；
-                 * 组解散同样就地改了末位成员（清掉 assetGroupId），缓存也不代表内容。
-                 * 两种情况都要清理过时再复制一层，让下游按新对象重算。
+                 * 复制一层让下游按新对象重算。
                  */
-                nodesById: slotsPruned || groupDissolved ? { ...nodesById } : nodesById,
+                nodesById: slotsPruned ? { ...nodesById } : nodesById,
                 groups: reconcileCanvasGroups(state.groups, nodesById),
                 assetEdges:
                   removedEdgeIds.size === 0
@@ -1406,96 +1576,40 @@ function createCanvasStore(initialZoom = 100): {
                     ? null
                     : state.selectedEdgeId,
               };
+              return reconcile ? { ...next, ...reconcile({ ...state, ...next }) } : next;
             });
             return removed;
           },
           connect: (fromKey, toKey) => {
-            let result: CanvasConnectResult = { status: "rejected", reason: "missing-source" };
-            set((state) => {
-              if (fromKey === toKey) {
-                result = { status: "rejected", reason: "same-node" };
-                return state;
-              }
-              const source = state.nodesById[fromKey];
-              if (source == null) return state;
-              const target = state.nodesById[toKey];
-              if (target == null) {
-                result = { status: "rejected", reason: "missing-target" };
-                return state;
-              }
-              if (!isSupportedConnection(source, target)) {
-                result = { status: "rejected", reason: "unsupported-connection" };
-                return state;
-              }
-              const edgeId = fromKey + "->" + toKey;
-              if (state.assetEdges.some((edge) => edge.id === edgeId)) {
-                result = { status: "unchanged", edgeId };
-                return state;
-              }
-              const edge = { id: edgeId, fromKey, toKey };
-              result = { status: "connected", edge, replacedEdgeIds: [] };
-              // 生成节点（图片/视频）维护 inputSlots：能贡献媒体的来源填充最小空槽，无空槽则追加。
-              // 只走文本/中转的来源（提示词、剧本）不占媒体位置——
-              // 让纯文本连线占一个槽位，会在参考清单里凭空多出一行空位，也会打乱图片编号。
-              // 先把已连上却没入账的来源按连线先后补进槽位（拖线建节点的旧文档），再给新线分配。
-              if (isGenerationMediaConsumer(target) && generationSourceOccupiesInputSlot(source)) {
-                const healed = adoptMissingGenerationInputSlots(
-                  target.data.config.inputSlots ?? [],
-                  occupyingGenerationInputKeys(
-                    state.assetEdges.filter((candidate) => candidate.toKey === toKey),
-                    (key) => state.nodesById[key],
-                  ),
-                );
-                const slots = assignGenerationInputSlot(healed, fromKey);
-                return {
-                  assetEdges: [...state.assetEdges, edge],
-                  nodesById: {
-                    ...state.nodesById,
-                    [toKey]: withGenerationInputSlots(target, slots),
-                  },
-                };
-              }
-              return { assetEdges: [...state.assetEdges, edge] };
-            });
-            return result;
+            const plan = planCanvasConnection(_get(), fromKey, toKey);
+            if (plan.result.status === "connected") set(plan.graph);
+            return plan.result;
           },
-          disconnect: (edgeId) => {
+          disconnect: (edgeId, reconcile) => {
             let result: CanvasWriteResult = "missing";
             set((state) => {
               const edge = state.assetEdges.find((candidate) => candidate.id === edgeId);
               if (!edge) return state;
               result = "applied";
-              const nextEdges = state.assetEdges.filter((candidate) => candidate.id !== edgeId);
+              const assetEdges = state.assetEdges.filter((candidate) => candidate.id !== edgeId);
+              let nodesById = state.nodesById;
               // 生成节点（图片/视频）维护 inputSlots：被删除素材的槽位保留为 null（不压缩），
               // 保证其余素材顺序不变，下次新增时填充该空槽。
               const target = state.nodesById[edge.toKey];
-              if (
-                target &&
-                target.type === "gen" &&
-                (target.data.kind === "image" || target.data.kind === "video")
-              ) {
+              if (target && isGenerationMediaConsumer(target)) {
                 const slots = [...(target.data.config.inputSlots ?? [])];
                 const slotIndex = slots.indexOf(edge.fromKey);
                 if (slotIndex >= 0) {
                   slots[slotIndex] = null;
-                  const nextData = {
-                    ...target.data,
-                    config: { ...target.data.config, inputSlots: slots },
-                  };
-                  return {
-                    assetEdges: nextEdges,
-                    nodesById: {
-                      ...state.nodesById,
-                      [edge.toKey]: { type: "gen", data: nextData },
-                    },
-                    selectedEdgeId: state.selectedEdgeId === edgeId ? null : state.selectedEdgeId,
-                  };
+                  nodesById = { ...nodesById, [edge.toKey]: withGenerationInputSlots(target, slots) };
                 }
               }
-              return {
-                assetEdges: nextEdges,
+              const next = {
+                assetEdges,
+                nodesById,
                 selectedEdgeId: state.selectedEdgeId === edgeId ? null : state.selectedEdgeId,
               };
+              return reconcile ? { ...next, ...reconcile({ ...state, ...next }) } : next;
             });
             return result;
           },
@@ -1508,13 +1622,14 @@ function createCanvasStore(initialZoom = 100): {
                 state.assetEdges.filter((edge) => edge.toKey === nodeKey),
                 (key) => state.nodesById[key],
               );
-              if (!connectedKeys.includes(sourceKey) || !connectedKeys.includes(targetKey)) {
-                return state;
-              }
+              const visibleKeys = canvasReadModelOfState(state).resolveInputs(nodeKey).media
+                .map((input) => input.sourceKey);
+              if (!visibleKeys.includes(sourceKey) || !visibleKeys.includes(targetKey)) return state;
               const currentSlots = target.data.config.inputSlots ?? [];
               const nextSlots = reorderGenerationInputSlots(
                 currentSlots,
                 connectedKeys,
+                visibleKeys,
                 sourceKey,
                 targetKey,
               );
@@ -1557,17 +1672,50 @@ function createCanvasStore(initialZoom = 100): {
           },
           applyNodeChanges: (changes) => {
             // 位置变更是拖拽提交的用户操作，参与历史；尺寸/选中批次不入历史。
-            const historyEligible = changes.some((change) => change.type === "position");
+            const historyEligible = changes.some((change) => change.type === "position" || change.type === "parent");
             suppressHistory = !historyEligible;
             let result: CanvasWriteResult = "unchanged";
             try {
               set((state) => {
                 const next = applyCanvasStoreNodeChanges(
                   state,
-                  expandCanvasGroupPositionChanges(state.nodesById, changes),
+                  expandCanvasGroupPositionChanges(state.nodesById, state.groups, changes),
                 );
-                result = next === state ? "unchanged" : "applied";
-                return next;
+                let groups = state.groups;
+                for (const change of changes) {
+                  if (change.type !== "position") continue;
+                  const groupId = assetGroupIdFromFlowId(change.key);
+                  const group = groupId ? groups[groupId] : undefined;
+                  if (!group?.frame || (group.frame.x === change.position.x && group.frame.y === change.position.y)) continue;
+                  groups = { ...groups, [group.id]: { ...group, frame: { ...group.frame, ...change.position } } };
+                }
+                if (next.nodesById && changes.some(change => change.type === "parent")) {
+                  groups = reconcileCanvasGroups(groups, next.nodesById);
+                }
+                if (next.nodesById && next.nodesById !== state.nodesById) {
+                  const resizedGroups = new Set(changes.flatMap(change => {
+                    if (change.type !== "dimensions") return [];
+                    const before = state.nodesById[change.key]?.data;
+                    const after = next.nodesById?.[change.key]?.data;
+                    if (!before || !after?.parentId || before === after) return [];
+                    if ((before.measured?.width ?? 0) >= change.measured.width &&
+                        (before.measured?.height ?? 0) >= change.measured.height) return [];
+                    return [after.parentId];
+                  }));
+                  for (const id of resizedGroups) {
+                    const group = groups[id];
+                    if (!group?.frame || (group.purpose && group.purpose !== "video-switch" && group.purpose !== "storyboard")) continue;
+                    const members = (group.childNodeIds ?? []).flatMap(key => {
+                      const entry = next.nodesById?.[key];
+                      return entry ? [entry.data] : [];
+                    });
+                    if (!members.length) continue;
+                    const frame = containCanvasGroupMembers(group.frame, assetGroupBounds(members));
+                    if (frame !== group.frame) groups = { ...groups, [id]: { ...group, frame } };
+                  }
+                }
+                result = next === state && groups === state.groups ? "unchanged" : "applied";
+                return groups === state.groups ? next : { ...next, groups };
               });
             } finally {
               suppressHistory = false;
@@ -1686,9 +1834,7 @@ function createCanvasStore(initialZoom = 100): {
           promptDocuments: state.promptDocuments,
         }),
         // 各动作已保证"无变化返回原引用"，引用相等即可精确判断是否产生历史。
-        // 注意：**不比** promptDocuments —— 快照只是 canonical 的副本，它变了
-        // 不代表画布结构变了；让它参与判定会让「只有快照更新」也占一条历史，
-        // 把撤销栈填满。
+        // 普通快照只镜像 canonical。显式引用替换由命令记录完整的撤销快照。
         equality: (past, current) =>
           past.groups === current.groups &&
           past.nodesById === current.nodesById &&
@@ -1772,9 +1918,9 @@ function createCanvasStateImplementation(initialZoom = 100): CanvasStateImplemen
     patchNode: (type, key, update, promptDocuments) =>
       store.getState().patchNode(type, key, update, promptDocuments),
     patchNodes: (type, update) => store.getState().patchNodes(type, update),
-    removeNode: (key) => store.getState().removeNode(key),
+    removeNode: (key, reconcile) => store.getState().removeNode(key, reconcile),
     connect: (fromKey, toKey) => store.getState().connect(fromKey, toKey),
-    disconnect: (edgeId) => store.getState().disconnect(edgeId),
+    disconnect: (edgeId, reconcile) => store.getState().disconnect(edgeId, reconcile),
     reorderGenerationInput: (nodeKey, sourceKey, targetKey) =>
       store.getState().reorderGenerationInput(nodeKey, sourceKey, targetKey),
     applyNodeChanges: (changes) => store.getState().applyNodeChanges(changes),

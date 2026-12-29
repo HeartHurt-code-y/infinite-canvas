@@ -1,0 +1,29 @@
+{
+  "repository": "https://github.com/DepthAnything/Video-Depth-Anything",
+  "commit": "4f5ae23172ba60fd7bc11ef671cca678842c7072",
+  "files": [
+    "LICENSE",
+    "utils/util.py",
+    "video_depth_anything/dinov2.py",
+    "video_depth_anything/dinov2_layers/__init__.py",
+    "video_depth_anything/dinov2_layers/attention.py",
+    "video_depth_anything/dinov2_layers/block.py",
+    "video_depth_anything/dinov2_layers/drop_path.py",
+    "video_depth_anything/dinov2_layers/layer_scale.py",
+    "video_depth_anything/dinov2_layers/mlp.py",
+    "video_depth_anything/dinov2_layers/patch_embed.py",
+    "video_depth_anything/dinov2_layers/swiglu_ffn.py",
+    "video_depth_anything/dpt.py",
+    "video_depth_anything/dpt_temporal.py",
+    "video_depth_anything/motion_module/attention.py",
+    "video_depth_anything/motion_module/motion_module.py",
+    "video_depth_anything/util/blocks.py",
+    "video_depth_anything/util/transform.py",
+    "video_depth_anything/video_depth.py",
+    "video_depth_anything/video_depth_stream.py"
+  ],
+  "model": {
+    "repository": "https://huggingface.co/depth-anything/Video-Depth-Anything-Small",
+    "revision": "256875362cff76724b920335dfb4b29dd611f66e"
+  }
+}

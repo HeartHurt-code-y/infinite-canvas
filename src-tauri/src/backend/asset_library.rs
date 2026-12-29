@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     future::Future,
-    path::PathBuf,
+    path::{Path, PathBuf},
     pin::Pin,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -125,13 +125,13 @@ trait AssetPort: Send + Sync {
 
     /// 该连接在**素材库作用域**下实际生效的凭据引用。
     ///
-    /// 素材库优先使用供应商专用的素材库令牌（`asset-library-token:{连接}`），未配置
-    /// 时回退到兼容旧版的全局引用，最后才是供应商主密钥。素材就是用这把密钥上传的，
-    /// 上游按密钥隔离素材库，因此「这份素材属于哪把密钥」只能从这里问出来。
+    /// 素材账号固定选择一条连接及其凭据槽。旧连接 ID 仍保留历史凭据优先级。
     fn asset_library_credential_ref(&self, provider_connection_id: &str) -> BackendResult<String>;
 
     /// 两个凭据引用背后是不是同一把密钥（上游素材库的隔离边界）。
     fn credentials_match(&self, left: &str, right: &str) -> bool;
+
+    fn content_scope(&self, provider_connection_id: &str) -> BackendResult<String>;
 
     /// 素材库网关判定：给定 provider_connection_id 对应的 base_url 是否为海外平台。
     /// 海外平台（如 konjac.ai）素材上传必须走 `POST /v1/assets/upload` multipart 直传。
@@ -142,9 +142,12 @@ trait AssetPort: Send + Sync {
         task: TaskExecutionRecord,
         attempt_id: String,
         identity: CloudAssetIdentity,
+        generation_credentials: bool,
     ) -> PortFuture<RawProviderResponse>;
 
     fn download(&self, url: String) -> PortFuture<Vec<u8>>;
+
+    fn can_read_file(&self, url: String) -> PortFuture<bool>;
 
     /// 流式下载远端素材到指定文件（覆盖写），返回写入的总字节数。
     /// `on_progress(done_bytes, total_bytes)`，`total` 未知（无 Content-Length）时为 0。
@@ -230,6 +233,14 @@ impl AssetPort for ProviderAssetAdapter {
         self.providers.credentials_match(left, right)
     }
 
+    fn content_scope(&self, provider_connection_id: &str) -> BackendResult<String> {
+        let context = self.providers.resolve_asset_library(provider_connection_id)?;
+        Ok(serde_json::to_string(&(
+            context.base_url.trim_end_matches('/'),
+            hex::encode(Sha256::digest(context.api_key.trim().as_bytes())),
+        ))?)
+    }
+
     fn is_overseas_gateway(&self, provider_connection_id: &str) -> BackendResult<bool> {
         let context = self
             .providers
@@ -242,6 +253,7 @@ impl AssetPort for ProviderAssetAdapter {
         task: TaskExecutionRecord,
         attempt_id: String,
         identity: CloudAssetIdentity,
+        generation_credentials: bool,
     ) -> PortFuture<RawProviderResponse> {
         let providers = self.providers.clone();
         Box::pin(async move {
@@ -251,6 +263,7 @@ impl AssetPort for ProviderAssetAdapter {
                     &attempt_id,
                     &identity.provider_connection_id,
                     &identity.asset_id,
+                    generation_credentials,
                 )
                 .await?;
             Ok(RawProviderResponse {
@@ -262,11 +275,10 @@ impl AssetPort for ProviderAssetAdapter {
     }
 
     fn download(&self, url: String) -> PortFuture<Vec<u8>> {
-        let client = self.providers.client().clone();
+        let client = self.providers.http.clone();
         Box::pin(async move {
             // 代理 fake-ip 环境下用备用 DNS 拿真实 IP 直连，避免下载 TOS 暂存对象时连接失败。
-            let client = super::staging::fake_ip_aware_client(&url, client).await;
-            let response = client.get(&url).send().await?;
+            let response = client.send_asset(&url, client.direct.get(&url)).await?;
             let status = response.status().as_u16();
             if !(200..300).contains(&status) {
                 let body = String::from_utf8_lossy(&response.bytes().await?).into_owned();
@@ -282,17 +294,35 @@ impl AssetPort for ProviderAssetAdapter {
         })
     }
 
+    fn can_read_file(&self, url: String) -> PortFuture<bool> {
+        let client = self.providers.http.clone();
+        Box::pin(async move {
+            let request = client.direct
+                .get(&url)
+                .header(reqwest::header::RANGE, "bytes=0-0")
+                .timeout(Duration::from_secs(12));
+            let response = client.send_asset(&url, request)
+                .await
+                .map_err(reqwest::Error::without_url)?;
+            let html = response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|value| value.starts_with("text/html"));
+            Ok(response.status().is_success() && !html && response.content_length() != Some(0))
+        })
+    }
+
     fn download_to_file(
         &self,
         url: String,
         destination: PathBuf,
         on_progress: Option<Arc<dyn Fn(u64, u64) + Send + Sync>>,
     ) -> PortFuture<u64> {
-        let client = self.providers.client().clone();
+        let client = self.providers.http.clone();
         Box::pin(async move {
             // 代理 fake-ip 环境下用备用 DNS 拿真实 IP 直连，避免下载 TOS 暂存对象时连接失败。
-            let client = super::staging::fake_ip_aware_client(&url, client).await;
-            let response = client.get(&url).send().await?;
+            let response = client.send_asset(&url, client.direct.get(&url)).await?;
             let status = response.status().as_u16();
             if !(200..300).contains(&status) {
                 let body = String::from_utf8_lossy(&response.bytes().await?).into_owned();
@@ -363,12 +393,15 @@ pub struct AssetReadTrace<'a> {
 #[derive(Debug, Clone)]
 pub enum AssetDelivery {
     Bytes,
+    OriginalFile,
     RemoteReadable {
         destination_provider_connection_id: String,
         /// 生成请求实际使用的凭据引用（模型绑定了令牌组时是分组凭据，否则是供应商
         /// 主密钥）。上游素材库按密钥隔离，交给生成端的 `asset://` 引用必须能被这把
         /// 密钥解析，否则上游会回「The specified asset ... is not found」。
         destination_credential_ref: String,
+        /// 保留 Seedance 云素材的审核身份。
+        preserve_asset_identity: bool,
     },
 }
 
@@ -392,6 +425,8 @@ pub struct ResolvedAsset {
     pub sha256: String,
     pub file_extension: String,
     pub access: ResolvedAssetAccess,
+    /// A readable copy of the same file for media probing when access is an asset ID.
+    pub probe_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -619,6 +654,18 @@ impl AssetLibrary {
     /// 解析素材库连接的接口方言。
     fn dialect(&self, provider_connection_id: &str) -> BackendResult<AssetDialect> {
         self.port.dialect(provider_connection_id)
+    }
+
+    /// 魔芋方言的网关可走 multipart，也可在两个 URL 导入端点均返回 404 时回退到 multipart。
+    pub(super) fn supports_staged_multipart(
+        &self,
+        provider_connection_id: &str,
+    ) -> BackendResult<bool> {
+        Ok(self.dialect(provider_connection_id)? == AssetDialect::Moyu)
+    }
+
+    pub(super) fn content_scope(&self, provider_connection_id: &str) -> BackendResult<String> {
+        self.port.content_scope(provider_connection_id)
     }
 
     /// 真人素材 H5 授权契约仅存在于魔芋方言；火山引擎连接调用时返回明确错误。
@@ -1500,6 +1547,9 @@ impl AssetLibrary {
                 body: json!({ "Id": identity.asset_id }),
             })
             .await?;
+        if asset_response_missing(&response) {
+            return Err(missing_asset_error(&identity));
+        }
         if !(200..300).contains(&response.status) {
             return Err(BackendError::protocol(
                 format!(
@@ -1665,21 +1715,11 @@ impl AssetLibrary {
                     });
                 }
                 CloudAssetStatus::Failed | CloudAssetStatus::Deleted => {
-                    // GetAsset 对失败素材仍返回 HTTP 200，失败原因在 Error.Code/Message。
-                    let error_detail = payload
-                        .pointer("/Error/Code")
-                        .and_then(Value::as_str)
-                        .map(|code| {
-                            let message = payload
-                                .pointer("/Error/Message")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default();
-                            format!("{code}: {message}")
-                        })
-                        .unwrap_or_else(|| asset.raw_status.clone());
-                    return Err(BackendError::protocol(
-                        format!("火山引擎素材导入失败：{error_detail}"),
-                        json!({ "assetId": asset_id, "rawResponse": response.body }),
+                    return Err(asset_import_terminal_error(
+                        AssetImportReceipt::Url(asset_id),
+                        &asset.raw_status,
+                        &payload,
+                        &response,
                     ));
                 }
                 CloudAssetStatus::Processing | CloudAssetStatus::Unknown => {
@@ -1736,7 +1776,7 @@ impl AssetLibrary {
         request: ImportStagedAsset,
         progress: Option<Arc<dyn Fn(u64, u64) + Send + Sync>>,
     ) -> BackendResult<CloudAssetIdentity> {
-        self.import_staged_with_progress_and_submission(request, progress, None)
+        self.import_staged_with_progress_and_submission(request, None, progress, None)
             .await
     }
 
@@ -1745,6 +1785,7 @@ impl AssetLibrary {
     pub async fn import_staged_with_progress_and_submission(
         &self,
         request: ImportStagedAsset,
+        multipart_source: Option<&Path>,
         progress: Option<Arc<dyn Fn(u64, u64) + Send + Sync>>,
         on_submitted: Option<Arc<dyn Fn(u64) -> BackendResult<()> + Send + Sync>>,
     ) -> BackendResult<CloudAssetIdentity> {
@@ -1766,14 +1807,13 @@ impl AssetLibrary {
         }
         // 海外平台（konjac.ai）素材上传必须走 `POST /v1/assets/upload` multipart 直传：
         // 其网关未实现 JSON 方式（`/v1/assets/async` 返回 404 Invalid URL），且 `/v1/assets/upload`
-        // 需要文件字节而非远端 URL。此处从暂存 URL 下载字节后 multipart 直传，并按 `db_id`
-        // 轮询状态（首选 `/v1/assets/statuses`，未实现时兜底 `/v1/assets/list`）直到 Active。
+        // 接收文件字节。暂存任务提供已准备好的本地文件，随后按 `db_id` 轮询直到 Active。
         if self
             .port
             .is_overseas_gateway(&request.provider_connection_id)?
         {
             return self
-                .import_staged_overseas(request, progress, on_submitted)
+                .import_staged_overseas(request, multipart_source, progress, on_submitted)
                 .await;
         }
         let group_id = match request.group_id.as_deref().map(str::trim) {
@@ -1845,7 +1885,7 @@ impl AssetLibrary {
         // 无需硬编码域名即可适配任意不支持 JSON 方式的供应商。
         if response.status == 404 {
             return self
-                .import_staged_overseas(request, progress, on_submitted)
+                .import_staged_overseas(request, multipart_source, progress, on_submitted)
                 .await;
         }
         require_success("submit asset import", &response)?;
@@ -1877,13 +1917,12 @@ impl AssetLibrary {
             .await
     }
 
-    /// 海外平台素材导入：从暂存 URL 下载字节后 multipart 直传 `POST /v1/assets/upload`，
-    /// 再按 `db_id` 轮询状态直到 Active 取回真实素材 ID。
-    /// 有进度回调时上报 `(done, total)`：总工作量 = 2 × 文件大小（下载 + 上传各算一遍），
-    /// 下载阶段按流式字节推进（0 → 50%），multipart 直传完成后跳至 100%。
+    /// 复用暂存上传的本地文件，multipart 直传后按 `db_id` 轮询，直到取得真实素材 ID。
+    /// 调用方只提供 URL 时，先将远程文件流式写入临时文件。
     async fn import_staged_overseas(
         &self,
         request: ImportStagedAsset,
+        multipart_source: Option<&Path>,
         progress: Option<Arc<dyn Fn(u64, u64) + Send + Sync>>,
         on_submitted: Option<Arc<dyn Fn(u64) -> BackendResult<()> + Send + Sync>>,
     ) -> BackendResult<CloudAssetIdentity> {
@@ -1907,21 +1946,24 @@ impl AssetLibrary {
             .display_name
             .as_deref()
             .map(|value| value.chars().take(64).collect::<String>());
-        // 从暂存 URL 流式下载文件到临时文件（分块写盘，不整段驻留内存），再以
-        // 流式 multipart 直传。有回调时按下载字节推进（total = Content-Length）。
-        let temp_file = TempMediaFile::create();
-        let total = self
-            .port
-            .download_to_file(
-                request.public_url.clone(),
-                temp_file.path.clone(),
-                progress.as_ref().map(Arc::clone),
-            )
-            .await?;
-        let total_work = total.saturating_mul(2);
+        let temp_file;
+        let (file_path, total, downloaded) = if let Some(path) = multipart_source {
+            (path.to_path_buf(), tokio::fs::metadata(path).await?.len(), 0)
+        } else {
+            temp_file = TempMediaFile::create();
+            let total = self
+                .port
+                .download_to_file(
+                    request.public_url,
+                    temp_file.path.clone(),
+                    progress.as_ref().map(Arc::clone),
+                )
+                .await?;
+            (temp_file.path.clone(), total, total)
+        };
+        let total_work = downloaded.saturating_add(total);
         if let Some(on_progress) = progress.as_ref() {
-            // 下载完成（50%），multipart 直传期间保持该值，直传成功后跳 100%。
-            on_progress(total, total_work);
+            on_progress(downloaded, total_work);
         }
         let file_name = display_name.clone().unwrap_or_else(|| "upload".to_string());
         // multipart 直传提交对上游瞬时 5xx（如审核服务暂不可用）做指数退避重试；
@@ -1946,7 +1988,7 @@ impl AssetLibrary {
                 file_field: "file".to_string(),
                 file_name: file_name.clone(),
                 mime_type: media_type_mime(request.media_type).to_string(),
-                file_path: temp_file.path.clone(),
+                file_path: file_path.clone(),
                 file_size: total,
             })
         })
@@ -2149,15 +2191,11 @@ impl AssetLibrary {
                     }
                 }
                 "failed" | "deleted" => {
-                    let reason = asset_failure_reason(entry);
-                    return Err(BackendError::protocol(
-                        format!("asset upload reached terminal status {status}"),
-                        json!({
-                            "dbId": placeholder_db_id,
-                            "terminalStatus": status,
-                            "itemError": reason,
-                            "rawResponse": response.body
-                        }),
+                    return Err(asset_import_terminal_error(
+                        AssetImportReceipt::Multipart(placeholder_db_id),
+                        status,
+                        entry,
+                        &response,
                     ));
                 }
                 _ => self.wait_before_next_import_poll().await,
@@ -2182,9 +2220,11 @@ impl AssetLibrary {
                 if let Ok(payload) = serde_json::from_str::<Value>(&response.body) {
                     if let Some(list_entry) = find_overseas_upload_entry(&payload, db_id) {
                         if let Some(status) = overseas_terminal_status(list_entry) {
-                            return Err(BackendError::protocol(
-                                format!("asset upload reached terminal status {status}"),
-                                json!({ "dbId": db_id, "terminalStatus": status, "itemError": asset_failure_reason(list_entry) }),
+                            return Err(asset_import_terminal_error(
+                                AssetImportReceipt::Multipart(db_id),
+                                status,
+                                list_entry,
+                                &response,
                             ));
                         }
                         if let Some(asset_id) = list_entry
@@ -2450,11 +2490,14 @@ impl AssetLibrary {
                 BackendError::Transport(error) => BackendError::Transport(error.without_url()),
                 other => other,
             })?;
-        if matches!(response.status, 404 | 410) {
+        if asset_response_missing(&response) {
             return Ok(missing_asset_observation(&response.body));
         }
         require_success("observe asset status", &response)?;
         let payload: Value = serde_json::from_str(&response.body)?;
+        if asset_lookup_missing(&payload) {
+            return Ok(missing_asset_observation(&response.body));
+        }
         let data = payload.get("data").unwrap_or(&payload);
         let asset = parse_asset_entry(provider_connection_id, data, Some(id))
             .ok_or_else(|| BackendError::protocol("云素材没有返回可读取的记录。", json!({})))?;
@@ -2475,7 +2518,7 @@ impl AssetLibrary {
                 body: json!({ "Id": id }),
             })
             .await?;
-        if matches!(response.status, 404 | 410) {
+        if asset_response_missing(&response) {
             return Ok(missing_asset_observation(&response.body));
         }
         require_success("observe ark asset status", &response)?;
@@ -2512,6 +2555,9 @@ impl AssetLibrary {
                 BackendError::Transport(error) => BackendError::Transport(error.without_url()),
                 other => other,
             })?;
+        if asset_response_missing(&response) {
+            return Err(missing_asset_error(&identity));
+        }
         // Preview failures must not expose signed media addresses or arbitrary upstream bodies.
         if !(200..300).contains(&response.status) {
             return Err(BackendError::protocol(
@@ -2523,6 +2569,9 @@ impl AssetLibrary {
             ));
         }
         let payload: Value = serde_json::from_str(&response.body)?;
+        if asset_lookup_missing(&payload) {
+            return Err(missing_asset_error(&identity));
+        }
         let data = payload.get("data").unwrap_or(&payload);
         let asset = parse_asset_entry(
             &identity.provider_connection_id,
@@ -2661,22 +2710,49 @@ impl AssetLibrary {
     /// Resolve a cloud 素材 into the representation requested by a generation caller.
     /// The caller chooses intent; this implementation owns remote fields, status and content access.
     pub async fn resolve(&self, request: ResolveAsset<'_>) -> BackendResult<ResolvedAsset> {
-        let response = self
-            .port
-            .get_recorded(
+        let preserve_asset_identity = matches!(
+            &request.delivery,
+            AssetDelivery::RemoteReadable { preserve_asset_identity: true, .. }
+        );
+        let ark = self.dialect(&request.identity.provider_connection_id)? == AssetDialect::VolcengineArk;
+        let response = if ark {
+            if let AssetDelivery::RemoteReadable { destination_provider_connection_id, .. } = &request.delivery
+                && preserve_asset_identity && destination_provider_connection_id.as_str()
+                    != super::provider::asset_account_provider_id(&request.identity.provider_connection_id)
+            {
+                return Err(BackendError::validation(
+                    "方舟审核素材需使用同一方舟连接生成，请重新选择素材。",
+                    json!({ "identity": request.identity }),
+                ));
+            }
+            self.port.send_ark(ArkAssetRequest {
+                provider_connection_id: request.identity.provider_connection_id.clone(),
+                action: "GetAsset",
+                body: json!({ "Id": request.identity.asset_id }),
+            }).await?
+        } else {
+            self.port.get_recorded(
                 request.trace.task.clone(),
                 request.trace.attempt_id.to_string(),
                 request.identity.clone(),
-            )
-            .await?;
+                preserve_asset_identity,
+            ).await?
+        };
+        if asset_response_missing(&response) {
+            return Err(missing_asset_error(&request.identity));
+        }
         require_success("resolve asset", &response)?;
         let payload: Value = serde_json::from_str(&response.body)?;
+        if asset_lookup_missing(&payload) {
+            return Err(missing_asset_error(&request.identity));
+        }
         let data = payload.get("data").unwrap_or(&payload);
-        let asset = parse_asset_entry(
-            &request.identity.provider_connection_id,
-            data,
-            Some(&request.identity.asset_id),
-        )
+        let asset = if ark {
+            parse_ark_asset_entry(&request.identity.provider_connection_id, data)
+                .filter(|asset| asset.id == request.identity.asset_id)
+        } else {
+            parse_asset_entry(&request.identity.provider_connection_id, data, Some(&request.identity.asset_id))
+        }
         .ok_or_else(|| {
             BackendError::protocol(
                 "asset lookup did not return a readable asset record",
@@ -2715,10 +2791,11 @@ impl AssetLibrary {
         match request.delivery {
             AssetDelivery::Bytes => {
                 let url = asset.preview_url.as_deref().ok_or_else(|| {
-                    BackendError::protocol(
-                        "ready asset has no readable URL",
+                    BackendError::validation(
+                        "云端素材没有可下载的原文件地址；请重新上传素材，或使用本地原件。",
                         json!({
                             "identity": identity,
+                            "assetUnavailable": true,
                             "readableUrlFields": ["url", "preview_url"],
                             "rawResponse": payload
                         }),
@@ -2739,14 +2816,52 @@ impl AssetLibrary {
                     sha256,
                     file_extension: detected.extension().to_string(),
                     access: ResolvedAssetAccess::Bytes(bytes),
+                    probe_url: Some(url.to_string()),
+                })
+            }
+            AssetDelivery::OriginalFile => {
+                // The asset API's file URL carries the media bytes. Preview and cover
+                // fields can be renditions and do not stand in for an original file.
+                let reference = original_asset_file_url(data);
+                // A provider can echo a still-signed URL after deleting its staging object.
+                // Check readability before building a paid request with the address.
+                let reference = match reference {
+                    Some(url) if self.port.can_read_file(url.to_string()).await? => url,
+                    _ => {
+                        return Err(BackendError::validation(
+                            "供应商未提供可用的原文件地址。若此设备没有对应的导入原件，请连接原文件。",
+                            json!({ "identity": identity, "assetUnavailable": true }),
+                        ));
+                    }
+                };
+                Ok(ResolvedAsset {
+                    mime_type: media_type_wildcard(request.expected_media_type).to_string(),
+                    byte_size: 0,
+                    sha256: String::new(),
+                    file_extension: fallback_extension,
+                    access: ResolvedAssetAccess::RemoteReference(reference.to_string()),
+                    probe_url: None,
                 })
             }
             AssetDelivery::RemoteReadable {
                 destination_provider_connection_id,
                 destination_credential_ref,
+                preserve_asset_identity,
             } => {
-                let same_provider_scope =
-                    identity.provider_connection_id == destination_provider_connection_id;
+                if preserve_asset_identity {
+                    // 上面已经用本次生成冻结的地址与密钥实际查询，不能再根据
+                    // 素材库令牌是否相等来猜权限，也不能丢掉审核身份。
+                    return Ok(ResolvedAsset {
+                        mime_type: media_type_wildcard(request.expected_media_type).to_string(),
+                        byte_size: 0,
+                        sha256: String::new(),
+                        file_extension: fallback_extension,
+                        access: ResolvedAssetAccess::RemoteReference(format!("asset://{}", asset.id)),
+                        probe_url: original_asset_file_url(data).map(str::to_owned),
+                    });
+                }
+                let same_provider_scope = super::provider::asset_account_provider_id(&identity.provider_connection_id)
+                    == destination_provider_connection_id;
                 // 上游素材库的隔离边界不是「连接」，而是「密钥」：Bearer 令牌网关按
                 // API Key 隔离素材库（同一主机上素材库令牌能取到的素材，生成主密钥
                 // 取不到，会回 `NotFound.asset_id: The specified asset ... is not
@@ -2764,9 +2879,9 @@ impl AssetLibrary {
                     asset.preview_url.clone()
                 }
                 .ok_or_else(|| {
-                    BackendError::protocol(
-                        "ready asset has no remote-readable reference",
-                        json!({ "identity": identity, "rawResponse": payload }),
+                    BackendError::validation(
+                        "当前生成令牌无法使用该素材，素材库也没有返回可读取的文件地址；请重新上传素材，或恢复上传时使用的素材库令牌。",
+                        json!({ "identity": identity, "assetUnavailable": true, "rawResponse": payload }),
                     )
                 })?;
                 Ok(ResolvedAsset {
@@ -2774,6 +2889,8 @@ impl AssetLibrary {
                     byte_size: 0,
                     sha256: String::new(),
                     file_extension: fallback_extension,
+                    probe_url: reference.starts_with("asset://").then(|| original_asset_file_url(data))
+                        .flatten().map(str::to_owned),
                     access: ResolvedAssetAccess::RemoteReference(reference),
                 })
             }
@@ -2948,6 +3065,12 @@ impl AssetLibrary {
                 continue;
             }
             let payload: Value = serde_json::from_str(&response.body)?;
+            if asset_lookup_missing(&payload) {
+                return Err(missing_asset_error(&CloudAssetIdentity {
+                    provider_connection_id: provider_connection_id.to_string(),
+                    asset_id: poll_id.to_string(),
+                }));
+            }
             let item = payload.get("data").unwrap_or(&payload);
             // 异步契约下轮询用的可能是审核任务 ID。完成后真实素材 ID 会写回 `id`，
             // 也可能留在 `id` 里的仍是 `task-…`，真正的素材 ID 在 `asset_id`。
@@ -2967,8 +3090,8 @@ impl AssetLibrary {
                         json!({ "assetId": poll_id, "rawResponse": response.body }),
                     )
                 })?;
-            match status.trim().to_ascii_lowercase().as_str() {
-                "active" | "ready" => {
+            match normalize_asset_status(status) {
+                CloudAssetStatus::Ready => {
                     // Some gateways mark the review task Active before filling in its
                     // material ID. A task-* lookup key is not a usable asset identity;
                     // keep polling the same task until the real ID arrives or the local
@@ -2984,17 +3107,14 @@ impl AssetLibrary {
                     }
                     self.wait_before_next_import_poll().await;
                 }
-                "failed" | "deleted" => {
-                    return Err(BackendError::protocol(
-                        format!("asset import reached terminal status {status}"),
-                        json!({
-                            "assetId": poll_id,
-                            "itemError": item.get("error"),
-                            "rawResponse": response.body
-                        }),
+                CloudAssetStatus::Failed | CloudAssetStatus::Deleted => {
+                    return Err(asset_import_terminal_error(
+                        AssetImportReceipt::Url(poll_id), status, item, &response,
                     ));
                 }
-                _ => self.wait_before_next_import_poll().await,
+                CloudAssetStatus::Processing | CloudAssetStatus::Unknown => {
+                    self.wait_before_next_import_poll().await;
+                }
             }
         }
     }
@@ -3553,6 +3673,11 @@ fn parse_asset_entry(
     fallback_id: Option<&str>,
 ) -> Option<CloudAssetRecord> {
     let record = raw.as_object()?;
+    // HTTP 200 + code=success 也可能只表示查询成功，不能用 fallback_id
+    // 把 { exists: false } 伪造成一份状态 unknown 的图片素材。
+    if record.get("exists").and_then(Value::as_bool) == Some(false) {
+        return None;
+    }
     let id = canonical_asset_id(record, fallback_id).filter(|value| !value.is_empty())?;
     let db_id = record
         .get("db_id")
@@ -3875,10 +4000,119 @@ fn asset_failure_reason(value: &Value) -> Option<String> {
             return Some(text);
         }
     }
-    record
-        .get("error")
-        .or_else(|| record.get("Error"))
-        .and_then(error_value_text)
+    ["error", "Error"]
+        .into_iter()
+        .filter_map(|key| record.get(key))
+        .find_map(error_value_text)
+}
+
+enum AssetImportReceipt<'a> {
+    Url(&'a str),
+    Multipart(u64),
+}
+
+fn asset_import_terminal_error(
+    receipt: AssetImportReceipt<'_>,
+    status: &str,
+    item: &Value,
+    response: &RawProviderResponse,
+) -> BackendError {
+    let reason = asset_failure_reason(item);
+    let error_items = ["error", "Error"].into_iter().filter_map(|key| item.get(key));
+    // 魔芋有时只在 message 开头透传上游错误码，error.code 可能为空或是网关外层码。
+    let embedded_code = error_items
+        .clone()
+        .filter_map(|error| asset_error_text_field(error, &["message", "Message", "msg"]))
+        .chain(reason.as_deref())
+        .find_map(bracketed_asset_error_code);
+    let code = embedded_code.or_else(|| {
+        error_items.clone().find_map(|error| asset_error_text_field(error, &["code", "Code"]))
+    });
+    let request_id = reason.as_deref().and_then(asset_error_request_id).or_else(|| {
+        error_items
+            .chain(std::iter::once(item))
+            .find_map(|error| asset_error_text_field(error, &["requestId", "RequestId", "request_id"]))
+    });
+    // 只有已确认的 URL 导入失败且原因可恢复，才允许用原暂存对象重新签名一次。
+    let retryable = matches!(receipt, AssetImportReceipt::Url(_))
+        && status.trim().eq_ignore_ascii_case("failed")
+        && matches!(code, Some("DownloadFailed" | "ModerationServiceErrorUploadFailed"));
+    let (category, message) = asset_import_failure_presentation(status, code);
+    let mut details = json!({
+        "terminalStatus": status,
+        "assetImportFailure": category,
+        "failureCode": code,
+        "providerMessage": reason.as_deref().map(redact_import_urls),
+        "requestId": request_id,
+        "retryableAssetImport": retryable,
+        "httpStatus": response.status,
+        "rawResponse": redact_import_urls(&response.body),
+    });
+    match receipt {
+        AssetImportReceipt::Url(id) => details["assetId"] = json!(id),
+        AssetImportReceipt::Multipart(db_id) => details["dbId"] = json!(db_id),
+    }
+    BackendError::protocol(message, details)
+}
+
+fn asset_error_text_field<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    keys.iter()
+        .filter_map(|key| value.get(*key).and_then(Value::as_str).map(str::trim))
+        .find(|text| !text.is_empty())
+}
+
+fn bracketed_asset_error_code(text: &str) -> Option<&str> {
+    let (code, _) = text.trim_start().strip_prefix('[')?.split_once(']')?;
+    (!code.is_empty() && code.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte)))
+        .then_some(code)
+}
+
+fn asset_error_request_id(text: &str) -> Option<&str> {
+    static REQUEST_ID: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\brequest[ _-]?id\s*[:=]\s*([a-z0-9][a-z0-9._-]*)")
+            .expect("valid request ID pattern")
+    });
+    Some(REQUEST_ID.captures(text)?.get(1)?.as_str().trim_end_matches('.'))
+}
+
+fn asset_import_failure_presentation(status: &str, code: Option<&str>) -> (&'static str, &'static str) {
+    if normalize_asset_status(status) == CloudAssetStatus::Deleted {
+        return ("deleted", "供应商已删除这份素材，请重新上传。");
+    }
+    let code = code.unwrap_or_default();
+    let (family, reason) = code.split_once('.').unwrap_or((code, ""));
+    match (family, reason) {
+        ("InputImageSensitiveContentDetected" | "InputVideoSensitiveContentDetected" | "InputAudioSensitiveContentDetected", "PolicyViolation") => (
+            "copyright", "素材未通过供应商版权审核。请更换有权使用的素材；如认为误判，请复制报错并凭请求 ID 联系供应商复核。",
+        ),
+        ("InputImageSensitiveContentDetected" | "InputVideoSensitiveContentDetected", "PrivacyInformation") => (
+            "privacy", "素材未通过供应商真人隐私审核。请使用供应商支持的真人授权素材，或更换参考素材。",
+        ),
+        ("FaceMismatch", _) => ("privacy", "素材与已授权的真人不一致。请选择对应的授权组和同一人的素材。"),
+        ("ContentRestricted" | "InputImageSensitiveContentDetected" | "InputVideoSensitiveContentDetected"
+            | "InputAudioSensitiveContentDetected" | "InputTextSensitiveContentDetected", _) => (
+            "review", "素材未通过供应商内容审核。请更换素材，或复制报错联系供应商核实原因。",
+        ),
+        ("DownloadFailed", _) => ("download", "供应商无法下载素材。请检查对象存储的公网访问后重试。"),
+        ("ModerationServiceErrorUploadFailed", _) => ("service", "供应商的素材审核服务暂不可用，请稍后重试。"),
+        ("FormatUnsupported" | "FormatUndetectable" | "TypeMismatch", _) => (
+            "format", "供应商不接受该素材格式。请展开报错查看文件要求。",
+        ),
+        _ => ("unknown", "供应商导入素材失败。请展开完整报错查看返回详情。"),
+    }
+}
+
+fn redact_import_urls(text: &str) -> String {
+    static URL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"https?://[^\s"'<>]+"#).expect("valid URL pattern")
+    });
+    URL.replace_all(text, |url: &regex::Captures<'_>| super::provider::redact_url_string(&url[0]))
+        .into_owned()
+}
+
+pub(super) fn retryable_url_import_failure(error: &BackendError) -> bool {
+    matches!(error, BackendError::Protocol { details, .. }
+        if details.get("retryableAssetImport").and_then(Value::as_bool) == Some(true))
 }
 
 fn asset_lookup_id(id: &str) -> Value {
@@ -3888,6 +4122,59 @@ fn asset_lookup_id(id: &str) -> Value {
         }
     }
     json!(id)
+}
+
+pub(super) fn asset_lookup_missing(payload: &Value) -> bool {
+    fn missing(value: &Value, depth: usize) -> bool {
+        if depth > 6 { return false; }
+        if let Some(text) = value.as_str() {
+            let lower = text.to_ascii_lowercase();
+            return lower.contains("notfound.asset_id")
+                || (lower.contains("the specified asset ") && lower.contains(" is not found"))
+                || text.trim() == "素材不存在"
+                || serde_json::from_str::<Value>(text).is_ok_and(|nested| missing(&nested, depth + 1));
+        }
+        if value.get("exists").and_then(Value::as_bool) == Some(false) { return true; }
+        if let Some(code) = value.get("code").or_else(|| value.get("Code")).and_then(Value::as_str) {
+            if matches!(code.trim().to_ascii_lowercase().as_str(), "notfound.asset_id" | "asset_not_found" | "assetnotfound") { return true; }
+        }
+        ["message", "error", "data", "Message", "Error", "ResponseMetadata"].iter()
+            .filter_map(|key| value.get(*key)).any(|item| missing(item, depth + 1))
+    }
+    missing(payload, 0)
+}
+
+fn asset_response_missing(response: &RawProviderResponse) -> bool {
+    matches!(response.status, 404 | 410) ||
+        (!matches!(response.status, 401 | 403) && asset_lookup_missing(
+            &serde_json::from_str::<Value>(&response.body).unwrap_or_else(|_| Value::String(response.body.clone()))))
+}
+
+pub(super) fn verified_generation_asset_id(
+    response: &RawProviderResponse,
+    provider_id: &str,
+    asset_id: &str,
+    media_type: MediaType,
+) -> BackendResult<String> {
+    if asset_response_missing(response) {
+        return Err(BackendError::validation(
+            "素材已入库，但当前视频模型无法访问它：素材库与模型实际使用的令牌不共享素材，或平台素材已失效。本次没有提交生成。请检查模型绑定的令牌与素材库令牌，或在目标平台重新入库。",
+            json!({ "providerConnectionId": provider_id, "assetId": asset_id, "missing": true, "rawResponse": response.body }),
+        ));
+    }
+    require_success("verify generation asset access", response)?;
+    let payload: Value = serde_json::from_str(&response.body)?;
+    let asset = parse_asset_entry(provider_id, payload.get("data").unwrap_or(&payload), Some(asset_id))
+        .filter(|asset| asset.id == asset_id && asset.status == CloudAssetStatus::Ready && asset.kind == media_type && !is_review_task_id(&asset.id))
+        .ok_or_else(|| BackendError::validation("素材尚未在当前视频模型的令牌下就绪，本次没有提交生成。", json!({ "assetId": asset_id, "rawResponse": payload })))?;
+    Ok(asset.id)
+}
+
+fn missing_asset_error(identity: &CloudAssetIdentity) -> BackendError {
+    BackendError::validation(
+        "云端素材不存在，或当前素材库令牌无权访问；请重新上传该素材，或恢复上传时使用的素材库令牌。",
+        json!({ "identity": identity, "missing": true, "assetUnavailable": true }),
+    )
 }
 
 fn missing_asset_observation(body: &str) -> AssetStatusObservation {
@@ -3906,7 +4193,7 @@ fn missing_asset_observation(body: &str) -> AssetStatusObservation {
                         .and_then(nonempty_text)
                 })
         })
-        .unwrap_or_else(|| "云端没有返回该素材".to_string());
+        .unwrap_or_else(|| "云端素材不存在，或当前素材库令牌无权访问".to_string());
     AssetStatusObservation {
         status: CloudAssetStatus::Deleted,
         raw_status: "missing".to_string(),
@@ -3986,6 +4273,22 @@ fn media_type_wildcard(media_type: MediaType) -> &'static str {
         MediaType::Audio => "audio/*",
         MediaType::Text => "text/*",
     }
+}
+
+fn original_asset_file_url(data: &Value) -> Option<&str> {
+    [
+        "url", "URL", "file_url", "fileUrl", "download_url", "downloadUrl",
+        "origin_url", "originUrl", "source_url", "sourceUrl", "signed_url", "signedUrl",
+    ]
+    .iter()
+    .filter_map(|field| data.get(*field).and_then(Value::as_str).map(str::trim))
+    .find(|url| Url::parse(url).is_ok_and(|parsed| {
+        matches!(parsed.scheme(), "http" | "https")
+            && parsed.host().is_some()
+            && parsed.username().is_empty()
+            && parsed.password().is_none()
+            && !media_proxy::signed_url_expired(&parsed, SystemTime::now())
+    }))
 }
 
 fn asset_file_extension(asset: &CloudAssetRecord) -> String {

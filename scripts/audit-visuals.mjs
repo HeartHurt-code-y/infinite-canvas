@@ -9,13 +9,13 @@
  *
  * 前置条件
  * --------
- *   1. 另开一个终端跑 `pnpm dev`（默认连 http://localhost:1420）
+ *   1. 另开一个终端跑 `bun run dev`（默认连 http://localhost:1420）
  *   2. 需要 playwright-core 与本机已安装的 Chromium（脚本使用 channel: "chromium"）
  *
  * 用法
  * ----
- *   node scripts/audit-visuals.mjs <标签>          # 例如 before / after
- *   pnpm audit:visuals <标签>
+ *   bun scripts/audit-visuals.mjs <标签>           # 例如 before / after
+ *   bun run audit:visuals <标签>
  *   截图输出到 .screenshots/<标签>-*.png（已加入 .gitignore，不进入仓库）
  */
 import { chromium } from "playwright-core";

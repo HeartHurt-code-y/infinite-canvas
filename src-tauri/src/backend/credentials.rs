@@ -64,6 +64,7 @@ use super::{
 
 /// 系统凭据库中的服务名（仅在 keyring 后端下使用）。
 const SERVICE_NAME: &str = "com.infinitecanvas.desktop";
+const ISOLATED_DEV_SERVICE_NAME: &str = "com.infinitecanvas.desktop.dev-isolated";
 
 /// 切换凭据后端的逃生开关：`file` / `keyring`（大小写不敏感）。
 const BACKEND_ENV: &str = "INFINITE_CANVAS_CREDENTIAL_BACKEND";
@@ -76,7 +77,7 @@ enum Backend {
     /// 应用数据目录下的明文 JSON 文件（默认）。
     File(PathBuf),
     /// 系统凭据库（Windows 凭据管理器）。
-    Keyring,
+    Keyring(&'static str),
 }
 
 #[derive(Clone, Debug)]
@@ -94,7 +95,12 @@ impl CredentialStore {
     /// 按平台默认策略构造：macOS 用文件（避开钥匙串弹窗），其余平台用系统凭据库。
     ///
     /// `data_dir` 是应用数据目录（与 `infinite-canvas.sqlite3` 同级）。
-    pub fn new(data_dir: &Path) -> Self {
+    pub fn new(data_dir: &Path, isolated_development: bool) -> Self {
+        let service = if isolated_development {
+            ISOLATED_DEV_SERVICE_NAME
+        } else {
+            SERVICE_NAME
+        };
         let requested = std::env::var(BACKEND_ENV)
             .ok()
             .map(|value| value.trim().to_ascii_lowercase())
@@ -102,10 +108,10 @@ impl CredentialStore {
 
         match requested.as_deref() {
             Some("file") => Self::file(data_dir.join(FILE_NAME)),
-            Some("keyring") => Self::keyring(),
+            Some("keyring") => Self::keyring(service),
             // 未指定时按平台选：macOS 上钥匙串必然弹密码框（未签名前提），故用文件。
             _ if cfg!(target_os = "macos") => Self::file(data_dir.join(FILE_NAME)),
-            _ => Self::keyring(),
+            _ => Self::keyring(service),
         }
     }
 
@@ -117,9 +123,9 @@ impl CredentialStore {
     }
 
     /// 显式使用系统凭据库后端。
-    pub fn keyring() -> Self {
+    fn keyring(service: &'static str) -> Self {
         Self {
-            backend: Backend::Keyring,
+            backend: Backend::Keyring(service),
         }
     }
 
@@ -127,7 +133,7 @@ impl CredentialStore {
     pub fn backend_label(&self) -> String {
         match &self.backend {
             Backend::File(path) => format!("file:{}", path.display()),
-            Backend::Keyring => format!("keyring:{SERVICE_NAME}"),
+            Backend::Keyring(service) => format!("keyring:{service}"),
         }
     }
 
@@ -139,47 +145,70 @@ impl CredentialStore {
                 serde_json::json!({ "credentialRef": credential_ref }),
             ));
         }
-        match &self.backend {
+        let result = match &self.backend {
             Backend::File(path) => file_set(path, credential_ref, secret),
-            Backend::Keyring => {
-                let entry = keyring_entry(credential_ref)?;
+            Backend::Keyring(service) => {
+                let entry = keyring_entry(service, credential_ref)?;
                 entry
                     .set_password(secret)
                     .map_err(|error| BackendError::Credential(error.to_string()))
             }
+        };
+        if let Err(ref error) = result {
+            tauri_plugin_log::log::warn!(
+                "[credentials] 保存凭据失败: ref={credential_ref}, backend={}, error={error}",
+                self.backend_label()
+            );
         }
+        result
     }
 
     pub fn get(&self, credential_ref: &str) -> BackendResult<String> {
         validate_ref(credential_ref)?;
-        match &self.backend {
+        let result = match &self.backend {
             Backend::File(path) => file_get(path, credential_ref),
-            Backend::Keyring => {
-                let entry = keyring_entry(credential_ref)?;
+            Backend::Keyring(service) => {
+                let entry = keyring_entry(service, credential_ref)?;
                 entry.get_password().map_err(|error| match error {
                     KeyringError::NoEntry => not_found(credential_ref),
                     other => BackendError::Credential(other.to_string()),
                 })
             }
+        };
+        if let Err(ref error) = result
+            && !matches!(error, BackendError::NotFound(_))
+        {
+            tauri_plugin_log::log::warn!(
+                "[credentials] 读取凭据失败: ref={credential_ref}, backend={}, error={error}",
+                self.backend_label()
+            );
         }
+        result
     }
 
     pub fn delete(&self, credential_ref: &str) -> BackendResult<()> {
         validate_ref(credential_ref)?;
-        match &self.backend {
+        let result = match &self.backend {
             Backend::File(path) => file_delete(path, credential_ref),
-            Backend::Keyring => match keyring_entry(credential_ref)?.delete_credential() {
+            Backend::Keyring(service) => match keyring_entry(service, credential_ref)?.delete_credential() {
                 Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
                 Err(error) => Err(BackendError::Credential(error.to_string())),
             },
+        };
+        if let Err(ref error) = result {
+            tauri_plugin_log::log::warn!(
+                "[credentials] 删除凭据失败: ref={credential_ref}, backend={}, error={error}",
+                self.backend_label()
+            );
         }
+        result
     }
 
     pub fn status(&self, credential_ref: &str) -> BackendResult<CredentialStatus> {
         validate_ref(credential_ref)?;
         let configured = match &self.backend {
             Backend::File(path) => read_map(path)?.contains_key(credential_ref),
-            Backend::Keyring => match keyring_entry(credential_ref)?.get_password() {
+            Backend::Keyring(service) => match keyring_entry(service, credential_ref)?.get_password() {
                 Ok(_) => true,
                 Err(KeyringError::NoEntry) => false,
                 Err(error) => return Err(BackendError::Credential(error.to_string())),
@@ -400,9 +429,9 @@ fn persistence_label(persistence: &CredentialPersistence) -> &'static str {
     }
 }
 
-fn keyring_entry(credential_ref: &str) -> BackendResult<Entry> {
+fn keyring_entry(service: &str, credential_ref: &str) -> BackendResult<Entry> {
     ensure_persistent_backend()?;
-    Entry::new(SERVICE_NAME, credential_ref)
+    Entry::new(service, credential_ref)
         .map_err(|error| BackendError::Credential(error.to_string()))
 }
 

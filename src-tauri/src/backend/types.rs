@@ -317,6 +317,10 @@ pub struct StartGenerationCommand {
     /// Local photography intent receipt; never serialized as a provider parameter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera_control_snapshot: Option<super::camera_control::FrozenCameraControl>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multi_angle_snapshot: Option<super::multi_angle::FrozenMultiAngle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relight_snapshot: Option<super::image_relight::FrozenRelight>,
     /// Local image-preset receipt, frozen with logical_request and never sent as a model parameter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_preset_snapshot: Option<super::image_presets::FrozenImagePreset>,
@@ -337,6 +341,9 @@ pub struct StartGenerationCommand {
     pub parameters: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_task_type: Option<VideoTaskType>,
+    /// Explicit Seedance delivery preference. Cloud identity remains in the task receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_original_cloud_media: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_operation_schema_snapshot: Option<Value>,
     #[serde(default = "default_generation_count")]
@@ -352,6 +359,8 @@ pub struct ProviderConnection {
     pub base_url: String,
     pub api_key_ref: String,
     pub enabled: bool,
+    #[serde(default)]
+    pub paused: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -448,6 +457,8 @@ pub struct ProviderModelBinding {
     pub enabled_operations: Vec<GenerationOperation>,
     pub remote_model_id: Option<String>,
     pub enabled: bool,
+    #[serde(default)]
+    pub paused: bool,
     /// 调用该模型使用的令牌分组；None = 使用供应商主 API Key（默认令牌）。
     #[serde(default)]
     pub token_group: Option<String>,
@@ -462,9 +473,8 @@ pub struct RemoteModelOption {
     pub model_definition_id: String,
     pub display_name: String,
     pub owned_by: Option<String>,
-    pub has_configured_binding: bool,
-    pub configured_operations: Vec<GenerationOperation>,
-    pub suggested_operations: Vec<GenerationOperation>,
+    pub enabled: bool,
+    pub available_operations: Vec<GenerationOperation>,
     pub operation_schema: Value,
     /// 该模型应使用的令牌分组；None = 供应商默认令牌。
     #[serde(default)]
@@ -473,24 +483,16 @@ pub struct RemoteModelOption {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ProviderModelSelection {
-    pub model_definition_id: String,
+pub struct SetProviderModelEnabledCommand {
+    pub provider_connection_id: String,
     pub display_name: String,
     pub remote_model_id: String,
     pub enabled: bool,
-    pub enabled_operations: Vec<GenerationOperation>,
     #[serde(default)]
     pub operation_schema: Value,
     /// 调用该模型使用的令牌分组；None = 供应商默认令牌。
     #[serde(default)]
     pub token_group: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ReplaceProviderModelBindingsCommand {
-    pub provider_connection_id: String,
-    pub selections: Vec<ProviderModelSelection>,
 }
 
 /// 供应商接口响应中的 token 用量（usage 字段）。图片同步响应和视频轮询响应
@@ -518,6 +520,8 @@ pub struct GenerationTaskSummary {
     pub model_definition_id: String,
     /// 供应商适配器快照。任务详情里的请求体会被截断，适配器身份改由这里给。
     pub adapter_id_snapshot: String,
+    #[serde(default)]
+    pub can_cancel_upstream: bool,
     pub remote_model_id_snapshot: Option<String>,
     pub remote_task_id: Option<String>,
     pub progress: Option<f64>,
@@ -633,6 +637,9 @@ pub struct GenerationTaskProgress {
     /// 轮询路径靠它渲染记录卡，不必再拉一次详情。
     pub text_output: Option<TextGenerationOutputRecord>,
     pub final_error: Option<Value>,
+    /// A video prompt reverse request ended before the provider accepted it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub submission_rejected: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -662,6 +669,9 @@ pub struct GenerationTaskListQuery {
     pub canvas_id: Option<String>,
     pub source_node_id: Option<String>,
     pub statuses: Option<Vec<GenerationTaskStatus>>,
+    pub saved_media_type: Option<MediaType>,
+    #[serde(default)]
+    pub oldest_first: bool,
     pub created_from: Option<i64>,
     pub created_to: Option<i64>,
     pub cursor: Option<GenerationTaskCursor>,
@@ -678,6 +688,29 @@ fn default_page_size() -> u32 {
 pub struct GenerationTaskPage {
     pub items: Vec<GenerationTaskSummary>,
     pub next_cursor: Option<GenerationTaskCursor>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasHistoryMediaItem {
+    pub task_id: String,
+    pub result_index: u32,
+    pub final_path: Option<String>,
+    pub save_status: SaveStatus,
+    pub error: Option<String>,
+    pub display_name: Option<String>,
+    pub created_at: i64,
+    pub media_type: MediaType,
+    pub canvas_id: String,
+    pub source_node_id: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasHistoryMediaPage {
+    pub items: Vec<CanvasHistoryMediaItem>,
+    pub total: i64,
+    pub kind_totals: LocalAssetKindTotals,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -826,8 +859,20 @@ pub enum CloudAssetStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudAssetIdentity {
+    /// 素材账号 ID，旧文档可只包含供应商连接 ID。
     pub provider_connection_id: String,
     pub asset_id: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssetLibraryAccount {
+    pub id: String,
+    pub provider_connection_id: String,
+    pub provider_display_name: String,
+    pub provider_updated_at: i64,
+    pub provider_paused: bool,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1326,9 +1371,15 @@ pub struct LocalAssetRecord {
 pub struct LocalAssetListQuery {
     pub media_type: Option<MediaType>,
     pub name: Option<String>,
+    #[serde(default)]
+    pub oldest_first: bool,
     /// 分组过滤：None/空 = 全部素材；`ungrouped` 哨兵 = 未分组；其余为分组 ID。
     /// 旧版对象存储列表忽略该字段。
     pub group_id: Option<String>,
+    pub canvas_id: Option<String>,
+    #[serde(default)]
+    pub uploaded_only: bool,
+    pub tag: Option<String>,
     /// 1-based 页码，缺省 1。
     pub page: Option<u32>,
     pub page_size: Option<u32>,

@@ -16,7 +16,15 @@ import {
 } from "./publish-tos-updates.mjs";
 import { verifyNsisEditionResourceTable } from "./verify-nsis-edition-resources.mjs";
 import { verifyUpdaterSignature } from "./verify-updater-signature.mjs";
-import { tosUpdatesObjectKey, tosUpdatesPublicBaseUrl } from "./tos-updates-config.mjs";
+import {
+  GITHUB_UPDATES_FEED_TAG,
+  githubAsciiAssetName,
+  githubFeedAssetName,
+  githubFeedUrl,
+  githubReleaseBaseUrl,
+  githubReleaseTag,
+  githubUpdaterEndpoints,
+} from "./github-updates-config.mjs";
 import { assertEditionBuildSourceFreshness } from "./edition-source-fingerprint.mjs";
 import {
   assertMacAppInventories,
@@ -195,7 +203,8 @@ function verifyOnlineFeed(
   const platform = latest.platforms[platformId];
   exactKeys(platform, ["url", "signature"], "Online updater platform");
   requireValue(
-    platform.url === `${baseUrl}/${encodeURIComponent(path.basename(installer.path))}` &&
+    platform.url ===
+      `${baseUrl}/${encodeURIComponent(githubAsciiAssetName(path.basename(installer.path)))}` &&
       platform.signature === signature,
     "Online updater must point to the signed installer in its independent channel",
   );
@@ -236,10 +245,8 @@ async function verifyMacEditionResources(
   }
   requireValue(
     config.bundle.resources["resources/ffmpeg/"] === "ffmpeg/" &&
-      config.bundle.resources["resources/fonts/liblib-extended/"] === "fonts/liblib-extended/" &&
-      expected.some(({ path: filename }) => filename.startsWith("ffmpeg/")) &&
-      expected.some(({ path: filename }) => filename.startsWith("fonts/liblib-extended/")),
-    "macOS online resource map must contain bundled FFmpeg and font resources",
+      expected.some(({ path: filename }) => filename.startsWith("ffmpeg/")),
+    "macOS online resource map must contain bundled FFmpeg resources",
   );
   const icons = tauriConfig.bundle?.icon?.filter((filename) => filename.endsWith(".icns")) ?? [];
   requireValue(
@@ -455,13 +462,14 @@ export async function verifyEditionRelease({
   let macPackage = null;
   if (isMac) {
     const dmgPath = `dmg/${tauriConfig.productName}_${version}_${macArch}-${edition}.dmg`;
+    const hasLegacyDmg = artifactPaths.has(dmgPath.toLowerCase());
     const packagePath = `pkg/${tauriConfig.productName}_${version}_${macArch}-${edition}.pkg`;
     requireValue(
       installer.path === `macos/${installerName}` &&
         sameArray(
           [...artifactPaths].sort(),
           [
-            dmgPath,
+            ...(hasLegacyDmg ? [dmgPath] : []),
             packagePath,
             `macos/${installerName}`,
             `macos/${installerName}.sig`,
@@ -470,26 +478,32 @@ export async function verifyEditionRelease({
             .map((filename) => filename.toLowerCase())
             .sort(),
         ),
-      "macOS distribution requires exactly the versioned DMG, PKG, updater archive/signature and installation helper",
+      "macOS distribution requires the versioned PKG, updater archive/signature and installation helper",
     );
     assertMacAppInventories(
       await inventoryMacArchive(path.join(directory, installer.path), nativeResources.appName),
       nativeResources.inventory,
       "Updater archive",
     );
-    const dmgVerification = await verifyMacDmg(
-      path.join(directory, dmgPath),
-      nativeResources.appName,
-      nativeResources.inventory,
-      { sourceRoot: root },
-    );
-    requireValue(
-      dmgVerification?.dmgVerified === true &&
-        dmgVerification.applicationBytesVerified === true &&
-        dmgVerification.codeSignatureVerified === true &&
-        dmgVerification.installationHelpersVerified === true,
-      "macOS DMG verification is incomplete",
-    );
+    if (hasLegacyDmg) {
+      const dmgVerification = await verifyMacDmg(
+        path.join(directory, dmgPath),
+        nativeResources.appName,
+        nativeResources.inventory,
+        { sourceRoot: root },
+      );
+      requireValue(
+        dmgVerification?.dmgVerified === true &&
+          dmgVerification.applicationBytesVerified === true &&
+          dmgVerification.codeSignatureVerified === true &&
+          dmgVerification.installationHelpersVerified === true,
+        "macOS DMG verification is incomplete",
+      );
+      macDmg = {
+        ...marker.artifacts.find(({ path: filename }) => filename === dmgPath),
+        ...dmgVerification,
+      };
+    }
     const helperPath = path.join(directory, "helper/install-macos.sh");
     const sourceHelper = path.join(root, "scripts/install-macos.sh");
     await regularFile(sourceHelper, root);
@@ -497,10 +511,6 @@ export async function verifyEditionRelease({
       (await readFile(helperPath)).equals(await readFile(sourceHelper)),
       "macOS installation helper differs from the verified project source",
     );
-    macDmg = {
-      ...marker.artifacts.find(({ path: filename }) => filename === dmgPath),
-      ...dmgVerification,
-    };
     const packageVerification = await verifyMacPackage(
       path.join(directory, packagePath),
       nativeResources.appName,
@@ -535,15 +545,14 @@ export async function verifyEditionRelease({
       })
     : { sourceFreshnessVerified: false, sourceFingerprint: null, sourceFileCount: 0 };
   const channel = edition === "online" ? `${platform}-online` : platform;
-  const baseUrl = `${tosUpdatesPublicBaseUrl()}/${channel}`;
+  const releaseTag = githubReleaseTag(version);
+  const baseUrl = githubReleaseBaseUrl(releaseTag);
   requireValue(
     sameArray(
       edition === "online"
         ? editionConfig.plugins?.updater?.endpoints
         : tauriConfig.plugins.updater.endpoints,
-      [
-        `${tosUpdatesPublicBaseUrl()}/{{target}}-{{arch}}${edition === "online" ? "-online" : ""}/latest.json`,
-      ],
+      githubUpdaterEndpoints(`{{target}}-{{arch}}${edition === "online" ? "-online" : ""}`),
     ),
     "Edition updater endpoint does not match its independent channel",
   );
@@ -583,8 +592,8 @@ export async function verifyEditionRelease({
     exactKeys(publish.feed, ["localPath", "objectKey", "url"], "Publish feed");
     requireValue(
       publish.feed.localPath === path.join(directory, "latest.json") &&
-        publish.feed.objectKey === tosUpdatesObjectKey(`${channel}/latest.json`) &&
-        publish.feed.url === `${baseUrl}/latest.json`,
+        publish.feed.objectKey === `${GITHUB_UPDATES_FEED_TAG}/${githubFeedAssetName(channel)}` &&
+        publish.feed.url === githubFeedUrl(channel),
       "Publish feed escapes its edition channel or local artifact directory",
     );
     requireValue(
@@ -598,16 +607,17 @@ export async function verifyEditionRelease({
         "Publish artifact",
       );
       const expected = marker.artifacts[index];
-      const publicName =
+      const rawName =
         isMac && expected.path === "helper/install-macos.sh"
           ? `install-macos-${version}.sh`
           : path.basename(expected.path);
+      const publicName = githubAsciiAssetName(rawName);
       requireValue(
         artifact.path === expected.path &&
           artifact.size === expected.size &&
           artifact.sha256 === expected.sha256 &&
           artifact.localPath === path.join(directory, expected.path) &&
-          artifact.objectKey === tosUpdatesObjectKey(`${channel}/${publicName}`) &&
+          artifact.objectKey === `${releaseTag}/${publicName}` &&
           artifact.url === `${baseUrl}/${encodeURIComponent(publicName)}`,
         "Publish artifact identity/path/channel mismatch",
       );
@@ -650,7 +660,7 @@ export async function verifyEditionRelease({
 export function parseEditionVerificationArgs(args) {
   requireValue(
     args.length === 2 && args[0] === "--distribution-dir" && args[1] && !args[1].startsWith("--"),
-    "Usage: node scripts/verify-edition-release.mjs --distribution-dir .cache/tauri-editions/{online|offline}/artifacts/{version}",
+    "Usage: bun scripts/verify-edition-release.mjs --distribution-dir .cache/tauri-editions/{online|offline}/artifacts/{version}",
   );
   return { distributionDirectory: args[1] };
 }

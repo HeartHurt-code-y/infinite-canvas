@@ -1,0 +1,64 @@
+{
+  "importedPackages": [
+    {
+      "packageId": "11111111-2222-4333-8444-555555555555",
+      "fileName": "demo-skill.zip",
+      "definition": "---\nname: \"电影镜头\"\ndescription: \"包含 \\\"引号\\\" 与冒号: 的描述\"\n---\n\n# 规则\n\n输出分镜提示词。"
+    },
+    {
+      "packageId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+      "fileName": "%E4%B8%AD%E6%96%87%E6%8A%80%E8%83%BD.md",
+      "definition": "# 纯正文技能\n\n没有 frontmatter。"
+    }
+  ],
+  "packageContents": [
+    {
+      "root": "C:\\Users\\demo\\create-skill-packages\\11111111-2222-4333-8444-555555555555\\files",
+      "files": [
+        { "path": "SKILL.md", "size": 128 },
+        { "path": "references/guide.md", "size": 0 },
+        { "path": "assets/notes.txt", "size": 4096 }
+      ]
+    }
+  ],
+  "invalidImportedPackages": [
+    { "packageId": "not-a-uuid", "fileName": "a.zip", "definition": "hi" },
+    { "package_id": "11111111-2222-4333-8444-555555555555", "fileName": "a.zip", "definition": "hi" },
+    { "packageId": "11111111-2222-4333-8444-555555555555", "fileName": 42, "definition": "hi" },
+    { "packageId": "11111111-2222-4333-8444-555555555555", "fileName": "a.zip" }
+  ],
+  "invalidPackageContents": [
+    { "root": "/tmp", "files": [{ "path": "SKILL.md", "size": "12" }] },
+    { "root": "/tmp" },
+    { "files": [] }
+  ],
+  "frontmatterCases": [
+    {
+      "name": "分镜专家-v2",
+      "description": "支持 \"引号\"、冒号: 与中文",
+      "body": "# 目标\n\n按步骤输出分镜。"
+    },
+    {
+      "name": "Story-Skill",
+      "description": "多端契约样本 with ASCII & 中文",
+      "body": "第一行规则\n第二行规则"
+    }
+  ],
+  "frontmatterStripCases": [
+    {
+      "input": "\uFEFF---\r\nname: test\r\ndescription: demo\r\n---\r\n\r\n# 正文",
+      "hasFrontmatter": true,
+      "expectedBody": "# 正文"
+    },
+    {
+      "input": "---\n这不是 YAML frontmatter\n---\n\n# 保留",
+      "hasFrontmatter": false,
+      "expectedBody": "---\n这不是 YAML frontmatter\n---\n\n# 保留"
+    },
+    {
+      "input": "# 标题\n\n普通内容\n---\n分隔线后内容",
+      "hasFrontmatter": false,
+      "expectedBody": "# 标题\n\n普通内容\n---\n分隔线后内容"
+    }
+  ]
+}

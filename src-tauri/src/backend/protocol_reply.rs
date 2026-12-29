@@ -228,7 +228,18 @@ impl Drop for InFlightResponseBytesGuard<'_> {
 ///
 /// 返回 `true` 表示正常执行完毕，`false` 表示捕获到 panic（该次响应可能没有完成）。
 fn run_catching_panic<F: FnOnce() + Send + 'static>(action: F) -> bool {
-    catch_unwind(AssertUnwindSafe(action)).is_ok()
+    match catch_unwind(AssertUnwindSafe(action)) {
+        Ok(()) => true,
+        Err(payload) => {
+            let detail = payload
+                .downcast_ref::<&str>()
+                .map(|text| (*text).to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "<non-string panic payload>".to_string());
+            tauri_plugin_log::log::error!("[protocol] 主线程响应回写发生 panic: {detail}");
+            false
+        }
+    }
 }
 
 /// 把自定义协议响应交给主线程回写，并等待主线程真正执行完 `respond`。

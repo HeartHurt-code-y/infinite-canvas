@@ -43,9 +43,25 @@ pub enum BackendError {
     NotFound(String),
     #[error("conflict: {0}")]
     Conflict(String),
+    #[error(
+        "conflict: 画布已在别处被修改（预期版本 {expected_revision}，当前版本 {current_revision}）。"
+    )]
+    CanvasRevisionConflict {
+        expected_revision: i64,
+        current_revision: i64,
+    },
 }
 
 impl BackendError {
+    pub fn is_sqlite_busy(&self) -> bool {
+        matches!(self, Self::Database(rusqlite::Error::SqliteFailure(error, _))
+            if matches!(error.code, rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked))
+    }
+
+    pub fn has_saved_provider_receipt(&self) -> bool {
+        matches!(self, Self::Protocol { details, .. } if details["responseReceiptSaved"] == true)
+    }
+
     pub fn validation(message: impl Into<String>, details: Value) -> Self {
         Self::Validation {
             message: message.into(),
@@ -62,7 +78,10 @@ impl BackendError {
     pub fn payload(&self) -> BackendErrorPayload {
         let (kind, details) = match self {
             Self::Validation { details, .. } => ("validation", redact_details(details)),
-            Self::Database(error) => ("database", json!({ "source": error.to_string() })),
+            Self::Database(error) => (
+                "database",
+                json!({ "source": error.to_string(), "sqliteExtendedCode": error.sqlite_error().map(|error| error.extended_code) }),
+            ),
             Self::Credential(error) => ("credential", json!({ "source": error })),
             Self::Transport(error) => {
                 let mut causes = Vec::new();
@@ -118,6 +137,17 @@ impl BackendError {
             Self::Protocol { details, .. } => ("protocol", redact_details(details)),
             Self::NotFound(value) => ("not_found", json!({ "source": value })),
             Self::Conflict(value) => ("conflict", json!({ "source": value })),
+            Self::CanvasRevisionConflict {
+                expected_revision,
+                current_revision,
+            } => (
+                "conflict",
+                json!({
+                    "code": "canvas_revision_conflict",
+                    "expectedRevision": expected_revision,
+                    "currentRevision": current_revision,
+                }),
+            ),
         };
 
         BackendErrorPayload {

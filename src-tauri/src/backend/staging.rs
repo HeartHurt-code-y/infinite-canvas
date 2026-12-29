@@ -14,14 +14,14 @@ use futures_util::TryStreamExt as _;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tauri_plugin_log::log::{error, info, warn};
-use tokio::io::AsyncReadExt as _;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::io::ReaderStream;
 use url::Url;
 use uuid::Uuid;
 
 use super::{
-    asset_library::{AssetLibrary, ImportStagedAsset},
+    asset_library::{AssetLibrary, ImportStagedAsset, retryable_url_import_failure},
     composer::VideoCompositionService,
     credentials::CredentialStore,
     error::{BackendError, BackendResult},
@@ -29,6 +29,7 @@ use super::{
     local_results::{format_bytes_per_sec, safe_file_stem},
     media_proxy::{LocalMediaFallback, LocalMediaSource, remember_asset_preview_url},
     provider::{redact_request_value, redact_url_string, truncate_connectivity_detail},
+    provider_http::ProviderHttp,
     storage::{Storage, now_ms},
     tos_sign::{PresignParams, TosCredentials, presign_url, presign_url_with_query},
     types::{
@@ -148,13 +149,12 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// 重放到不同 Host 上，TOS 用新 Host 重算签名即报 `SignatureDoesNotMatch`
 /// （AK 合法仍被原样回显）。因此预签名请求必须原样发往签名时的 Host，
 /// 3xx 由调用方显式判定为配置/域名问题，而非静默跟随导致签名失效。
-fn build_presign_http_client() -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder()
+fn build_presign_http_client() -> reqwest::Result<ProviderHttp> {
+    ProviderHttp::new(|| reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(30))
         .timeout(std::time::Duration::from_secs(300))
         .user_agent("InfiniteCanvas/0.1")
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
+        .redirect(reqwest::redirect::Policy::none()))
 }
 
 /// 判断 IPv4 是否落在代理软件 fake-ip 虚拟网段（`198.18.0.0/15`）。
@@ -324,8 +324,9 @@ fn build_fake_ip_pinned_client(
     port: u16,
     real_ips: &[std::net::IpAddr],
     redirect: reqwest::redirect::Policy,
+    builder: reqwest::ClientBuilder,
 ) -> reqwest::Result<reqwest::Client> {
-    let mut builder = reqwest::Client::builder()
+    let mut builder = builder
         .connect_timeout(std::time::Duration::from_secs(30))
         .timeout(std::time::Duration::from_secs(300))
         .user_agent("InfiniteCanvas/0.1")
@@ -345,12 +346,24 @@ fn build_tos_upload_client(
     host: &str,
     real_ips: &[std::net::IpAddr],
 ) -> reqwest::Result<reqwest::Client> {
-    build_fake_ip_pinned_client(host, 443, real_ips, reqwest::redirect::Policy::none())
+    build_fake_ip_pinned_client(host, 443, real_ips, reqwest::redirect::Policy::none(), reqwest::Client::builder().no_proxy())
 }
 
 /// 为任意 URL（主要是 TOS 预签名 URL）构建 fake-ip 感知的 HTTP 客户端：
 /// 解析到真实 IP 时用 `resolve_to_addrs` 直连真实地址，否则回退到 `fallback`。
 pub(crate) async fn fake_ip_aware_client(url: &str, fallback: reqwest::Client) -> reqwest::Client {
+    pinned_asset_client(url, fallback, reqwest::Client::builder()).await
+}
+
+impl ProviderHttp {
+    pub async fn send_asset(&self, url: &str, request: reqwest::RequestBuilder) -> reqwest::Result<reqwest::Response> {
+        let mut http = self.clone();
+        http.direct = pinned_asset_client(url, http.direct, reqwest::Client::builder().no_proxy()).await;
+        http.send(request).await
+    }
+}
+
+async fn pinned_asset_client(url: &str, fallback: reqwest::Client, builder: reqwest::ClientBuilder) -> reqwest::Client {
     let Ok(parsed) = url::Url::parse(url) else {
         return fallback;
     };
@@ -361,7 +374,7 @@ pub(crate) async fn fake_ip_aware_client(url: &str, fallback: reqwest::Client) -
     if real_ips.is_empty() {
         return fallback;
     }
-    build_tos_upload_client(host, &real_ips).unwrap_or(fallback)
+    build_fake_ip_pinned_client(host, parsed.port_or_known_default().unwrap_or(443), &real_ips, reqwest::redirect::Policy::none(), builder).unwrap_or(fallback)
 }
 
 /// 为「生成结果直链下载」构建 fake-ip 感知的客户端。
@@ -369,7 +382,7 @@ pub(crate) async fn fake_ip_aware_client(url: &str, fallback: reqwest::Client) -
 /// 只有**确认**被代理软件劫持（系统 DNS 把该主机解析到 `198.18.0.0/15` 虚拟网段，
 /// 且没有任何真实地址）时才另建客户端，把主机名固定到备用 DNS 解析出的真实地址，
 /// 并保留 Host/SNI。正常网络原样返回 `fallback`，继续使用共享客户端——保留连接池，
-/// 也不干扰 reqwest 已启用的系统代理自动读取。
+/// 系统代理仅由 ProviderHttp 在直连未建立时使用。
 ///
 /// 重定向策略保持默认（跟随 3xx）：结果直链没有预签名 Host 绑定约束，上游 CDN 用
 /// 302 做实际分发是常见行为。钉扎客户端没有整段总超时：结果落盘可能走十几分钟的
@@ -400,6 +413,7 @@ pub(crate) async fn fake_ip_aware_streaming_download_client(
         "[save] {host} 被代理软件 fake-ip 劫持（系统解析 {system_ips:?}），改用无总超时的钉扎客户端继续下载"
     );
     let mut builder = reqwest::Client::builder()
+        .no_proxy()
         .connect_timeout(std::time::Duration::from_secs(30))
         .user_agent("InfiniteCanvas/0.1")
         .redirect(reqwest::redirect::Policy::default());
@@ -454,40 +468,20 @@ impl std::error::Error for UploadAttemptError {}
 /// `UPLOAD_RETRY_BASE_DELAY_MS * 2^(attempt)` 毫秒；
 /// `send` 每次重试都会重新调用，调用方据此重建请求体（重新打开文件流）。
 async fn send_upload_with_retry<F, Fut>(
-    primary_client: &reqwest::Client,
-    fallback_client: Option<&reqwest::Client>,
     send: &mut F,
 ) -> Result<reqwest::Response, UploadAttemptError>
 where
-    F: FnMut(reqwest::Client) -> Fut,
+    F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Result<reqwest::Response, UploadAttemptError>>,
 {
     let mut attempt: u32 = 0;
-    let mut use_fallback = false;
     loop {
-        let client = if use_fallback {
-            fallback_client.unwrap_or(primary_client)
-        } else {
-            primary_client
-        };
-        match send(client.clone()).await {
+        match send().await {
             Ok(response) => return Ok(response),
             Err(error) if attempt < UPLOAD_MAX_RETRIES && error.is_retryable() => {
-                if fallback_client.is_some()
-                    && matches!(&error, UploadAttemptError::Http(error) if error.is_connect() || error.is_timeout())
-                {
-                    use_fallback = !use_fallback;
-                }
-                let next_route = if use_fallback {
-                    "system-dns-proxy"
-                } else if fallback_client.is_some() {
-                    "pinned-ip"
-                } else {
-                    "default"
-                };
                 let delay_ms = UPLOAD_RETRY_BASE_DELAY_MS * 2u64.pow(attempt);
                 warn!(
-                    "[staging] 对象存储上传网络失败，{delay_ms}ms 后重试 ({}/{}), 下次路径={next_route}：{error}",
+                    "[staging] 对象存储上传网络失败，{delay_ms}ms 后重试 ({}/{})：{error}",
                     attempt + 1,
                     UPLOAD_MAX_RETRIES
                 );
@@ -509,38 +503,21 @@ where
 /// 每次重试前等待 `PROBE_RETRY_BASE_DELAY_MS * 2^(attempt)` 毫秒；presign 等生成 URL 的
 /// 错误直接传播（重试无意义），最后一次网络错误包装为 `BackendError::Transport`。
 async fn send_probe_with_retry<F>(
-    primary_client: &reqwest::Client,
-    fallback_client: Option<&reqwest::Client>,
+    client: &ProviderHttp,
     make_url: F,
 ) -> BackendResult<reqwest::Response>
 where
     F: Fn() -> BackendResult<String>,
 {
     let mut attempt: u32 = 0;
-    let mut use_fallback = false;
     loop {
         let url = make_url()?;
-        let client = if use_fallback {
-            fallback_client.unwrap_or(primary_client)
-        } else {
-            primary_client
-        };
-        match client.get(&url).send().await {
+        match client.send(client.direct.get(&url)).await {
             Ok(response) => return Ok(response),
             Err(error) if attempt < PROBE_MAX_RETRIES => {
-                if fallback_client.is_some() && (error.is_connect() || error.is_timeout()) {
-                    use_fallback = !use_fallback;
-                }
-                let next_route = if use_fallback {
-                    "system-dns-proxy"
-                } else if fallback_client.is_some() {
-                    "pinned-ip"
-                } else {
-                    "default"
-                };
                 let delay_ms = PROBE_RETRY_BASE_DELAY_MS * 2u64.pow(attempt);
                 warn!(
-                    "[staging] 连通性测试网络请求失败，{delay_ms}ms 后重试 ({}/{}), 下次路径={next_route}：{error}",
+                    "[staging] 连通性测试网络请求失败，{delay_ms}ms 后重试 ({}/{})：{error}",
                     attempt + 1,
                     PROBE_MAX_RETRIES
                 );
@@ -559,7 +536,7 @@ pub struct StagingService {
     assets: AssetLibrary,
     /// 共享 FFmpeg 引擎：素材导入遇到不支持格式（如 avif）时用于本地转码。
     composer: VideoCompositionService,
-    client: reqwest::Client,
+    client: ProviderHttp,
     content_gates: Arc<AsyncMutex<HashMap<String, Weak<AsyncMutex<()>>>>>,
     active_jobs: Arc<AsyncMutex<HashSet<String>>>,
     /// 已经交给供应商、还没回收的中转租约（jobId 集合）。
@@ -592,6 +569,12 @@ pub struct StagingLease {
     pub job_id: String,
     pub get_url: String,
     pub delete_url: Option<String>,
+}
+
+struct UploadedStagingObject {
+    lease: StagingLease,
+    config: TosStagingConfig,
+    multipart_source: Option<tempfile::TempPath>,
 }
 
 /// 一轮暂存对象回收的结果计数（只用于日志与后台统计）。
@@ -725,8 +708,9 @@ impl StagingService {
         );
         let started_at = std::time::Instant::now();
         // 代理 fake-ip 环境下用备用 DNS 拿真实 IP 直连，避免连通性测试误报失败。
-        let real_ips = resolve_host_real_ips(&self.client, &host).await;
-        let probe_client = match build_tos_upload_client(&host, &real_ips) {
+        let real_ips = resolve_host_real_ips(&self.client.direct, &host).await;
+        let mut probe_client = self.client.clone();
+        probe_client.direct = match build_tos_upload_client(&host, &real_ips) {
             Ok(client) => client,
             Err(error) => {
                 return Ok(ConnectivityTestResult {
@@ -740,8 +724,7 @@ impl StagingService {
         };
         // 网络层失败按指数退避重试（最多 PROBE_MAX_RETRIES 次）；每次重试重新生成
         // 预签名 URL，避免退避等待或单次连接超时（最长 30s）累计超过探针 URL 的 60s 有效期。
-        let fallback_client = (!real_ips.is_empty()).then_some(&self.client);
-        let response = match send_probe_with_retry(&probe_client, fallback_client, || {
+        let response = match send_probe_with_retry(&probe_client, || {
             presign_url(&PresignParams {
                 method: "GET",
                 host: &host,
@@ -860,8 +843,32 @@ impl StagingService {
     pub fn imported_asset_source(
         &self,
         asset_id: &str,
+        provider_connection_id: Option<&str>,
     ) -> BackendResult<Option<ImportedAssetSource>> {
-        let Some(job) = self.storage.find_asset_import_job_by_asset_id(asset_id)? else {
+        self.imported_asset_source_in_scope(asset_id, provider_connection_id)
+    }
+
+    pub(super) fn imported_asset_source_for_generation(
+        &self,
+        asset_id: &str,
+        provider_connection_id: &str,
+        media_type: MediaType,
+    ) -> BackendResult<Option<ImportedAssetSource>> {
+        Ok(self
+            .imported_asset_source_in_scope(asset_id, Some(provider_connection_id))?
+            .filter(|source| source.media_type == media_type))
+    }
+
+    fn imported_asset_source_in_scope(
+        &self,
+        asset_id: &str,
+        provider_connection_id: Option<&str>,
+    ) -> BackendResult<Option<ImportedAssetSource>> {
+        let job = match provider_connection_id {
+            Some(provider) => self.storage.find_asset_import_job_by_provider_asset_id(provider, asset_id)?,
+            None => self.storage.find_asset_import_job_by_asset_id(asset_id)?,
+        };
+        let Some(job) = job else {
             return Ok(None);
         };
         let path = PathBuf::from(job.local_path.trim());
@@ -1323,9 +1330,8 @@ impl StagingService {
                 },
                 &extra_query,
             )?;
-            let client = fake_ip_aware_client(&url, self.client.clone()).await;
             let page_started_at = std::time::Instant::now();
-            let response = client.get(&url).send().await?;
+            let response = self.client.send_asset(&url, self.client.direct.get(&url)).await?;
             let status = response.status();
             if !status.is_success() {
                 let body = response.text().await.unwrap_or_default();
@@ -1407,6 +1413,15 @@ impl StagingService {
                 // Active + task 占位符都只表示结果未知。保留同一任务供续查，绝不重传。
                 job.overseas_db_id = self.storage.get_staging_job(job_id)?.overseas_db_id;
                 let timed_out = is_overseas_timeout_error(&error);
+                // Save the failed phase before replacing Importing with the job's terminal status.
+                // The TOS object may already have been deleted; object_key and byte counts cannot prove a PUT succeeded.
+                let failure_phase = if job.overseas_db_id.is_some()
+                    || matches!(job.status, StagingStatus::Importing | StagingStatus::Active)
+                {
+                    "asset_import"
+                } else {
+                    "object_storage"
+                };
                 job.status = if job.overseas_db_id.is_some() && !is_overseas_terminal_error(&error)
                 {
                     StagingStatus::Importing
@@ -1425,6 +1440,7 @@ impl StagingService {
                 } else {
                     error.runtime_record()
                 };
+                record["stagingPhase"] = json!(failure_phase);
                 if job.overseas_db_id.is_some() && matches!(job.status, StagingStatus::Importing) {
                     record["tokenScopeHint"] = json!(
                         "继续查询时须使用原上传的素材库连接和令牌；切换令牌可能查不到这条 db_id 记录"
@@ -1504,6 +1520,13 @@ impl StagingService {
         Ok(())
     }
 
+    pub(super) fn generation_input_enabled(&self) -> BackendResult<bool> {
+        Ok(self
+            .storage
+            .get_tos_config()?
+            .is_some_and(|config| config.enabled))
+    }
+
     pub async fn stage_for_remote_input(
         &self,
         local_path: &str,
@@ -1517,7 +1540,7 @@ impl StagingService {
         })?;
         let mut persisted = self.storage.get_staging_job(&job.id)?;
         let lease = match self.upload(&mut persisted).await {
-            Ok(lease) => lease,
+            Ok(uploaded) => uploaded.lease,
             Err(error) => {
                 persisted.status = StagingStatus::Failed;
                 persisted.error = Some(error.runtime_record());
@@ -1527,10 +1550,8 @@ impl StagingService {
             }
         };
         /*
-         * 先登记「在用」再落 `in_use` 状态，顺序不能反：
-         * 行一旦变成 `in_use` 就是回收器的候选，而回收器判断「有没有人用」靠的
-         * 就是这张表。反过来登记的话，落盘与登记之间有一个窗口，回收器正好
-         * 扫到就会把供应商正要用的对象删掉。
+         * 本进程用 live_leases 跟踪租约，其他实例及重启后的回收器使用上传前
+         * 写入 SQLite 的签名到期时间。两者都保护供应商正在读取的对象。
          */
         self.live_leases.lock().await.insert(persisted.id.clone());
         persisted.status = StagingStatus::InUse;
@@ -1584,6 +1605,10 @@ impl StagingService {
                 job.updated_at = now_ms();
                 self.storage.update_staging_job(&job)?;
                 self.live_leases.lock().await.remove(&lease.job_id);
+                if job.purpose == "generation_input" {
+                    // 显式清理已开始，供应商不再依赖此对象，允许回收器及时重试。
+                    self.storage.reset_staging_cleanup_state(&job.id, None)?;
+                }
                 return Err(error);
             }
         }
@@ -1602,7 +1627,7 @@ impl StagingService {
     /// - 对象键在上传之前就写进了行里，上传根本没成功过，桶里从来没有这个对象。
     /// 把它当失败会让这两类行永远清不掉。
     async fn delete_staging_object(&self, delete_url: &str) -> BackendResult<()> {
-        let response = match self.client.delete(delete_url).send().await {
+        let response = match self.client.send(self.client.direct.delete(delete_url)).await {
             Ok(response) => response,
             Err(error) => return Err(BackendError::Transport(error)),
         };
@@ -1837,7 +1862,7 @@ impl StagingService {
         }
         let scope = match job.purpose.as_str() {
             "local_asset" | "asset_import" => {
-                Some(staging_content_scope(job, target_config.as_ref())?)
+                Some(staging_content_scope(job, target_config.as_ref(), &self.assets)?)
             }
             _ => None,
         };
@@ -1936,7 +1961,7 @@ impl StagingService {
             if candidate.import_target.is_none() && config.is_none() {
                 continue;
             }
-            if staging_content_scope(&candidate, config)? != scope {
+            if staging_content_scope(&candidate, config, &self.assets)? != scope {
                 continue;
             }
             if candidate.import_target.is_none() {
@@ -2049,12 +2074,10 @@ impl StagingService {
             }
         };
         let lease = self.presign_existing_object_with_config(&job.id, object_key, &config)?;
-        let client = fake_ip_aware_client(&lease.get_url, self.client.clone()).await;
-        let response = client
+        let request = self.client.direct
             .get(&lease.get_url)
-            .header(reqwest::header::RANGE, "bytes=0-0")
-            .send()
-            .await?;
+            .header(reqwest::header::RANGE, "bytes=0-0");
+        let response = self.client.send_asset(&lease.get_url, request).await?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(false);
         }
@@ -2108,7 +2131,11 @@ impl StagingService {
             self.storage.update_staging_job(job)?;
             return Ok(());
         }
-        let lease = self.upload(job).await?;
+        let UploadedStagingObject {
+            mut lease,
+            config: upload_config,
+            multipart_source,
+        } = self.upload(job).await?;
         let Some(import_target) = job.import_target.clone() else {
             job.status = StagingStatus::Staged;
             job.updated_at = now_ms();
@@ -2117,8 +2144,8 @@ impl StagingService {
         };
 
         // 进入素材库导入阶段：先落 importing 状态，让前端在对象存储上传完成后立即
-        // 切换展示"上传素材库"进度。导入字节进度通过回调写入 bytes_uploaded/bytes_total
-        // （海外路径：总工作量 = 2 × 文件大小；国内路径不触发回调，保持对象存储阶段字节）。
+        // 切换展示"上传素材库"进度。multipart 导入通过回调写入文件传输进度，
+        // URL 导入保留对象存储阶段的字节数。
         job.status = StagingStatus::Importing;
         job.updated_at = now_ms();
         self.storage.update_staging_job(job)?;
@@ -2134,12 +2161,13 @@ impl StagingService {
             let job_id = job.id.clone();
             move |db_id: u64| storage.set_staging_overseas_db_id(&job_id, db_id)
         };
-        let imported = self
-            .assets
-            .import_staged_with_progress_and_submission(
+        let import_progress: Arc<dyn Fn(u64, u64) + Send + Sync> = Arc::new(import_progress);
+        let on_submitted: Arc<dyn Fn(u64) -> BackendResult<()> + Send + Sync> = Arc::new(on_submitted);
+        let import = |public_url| {
+            self.assets.import_staged_with_progress_and_submission(
                 ImportStagedAsset {
                     provider_connection_id: import_target.provider_connection_id.clone(),
-                    public_url: lease.get_url.clone(),
+                    public_url,
                     media_type: job.media_type,
                     display_name: import_target.name.clone(),
                     // 分组 ID 已是字符串形态（前端选中的素材库分组 / 真人分组数值 ID），
@@ -2151,10 +2179,31 @@ impl StagingService {
                         .filter(|value| !value.is_empty())
                         .map(str::to_string),
                 },
-                Some(Arc::new(import_progress)),
-                Some(Arc::new(on_submitted)),
+                multipart_source.as_deref(),
+                Some(Arc::clone(&import_progress)),
+                Some(Arc::clone(&on_submitted)),
             )
-            .await;
+        };
+        let mut imported = import(lease.get_url.clone()).await;
+        if imported.as_ref().is_err_and(retryable_url_import_failure)
+            && let Some(object_key) = job.object_key.as_deref()
+        {
+            // 云端已明确判定这次入库失败。暂存对象仍有效，用同一份文件重新签名再试一次。
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            match self.presign_existing_object_with_config(&job.id, object_key, &upload_config) {
+                Ok(fresh_lease) => {
+                    info!("[staging] 使用重新签名的素材链接重试入库: jobId={}", job.id);
+                    lease = fresh_lease;
+                    imported = import(lease.get_url.clone()).await;
+                }
+                Err(error) => {
+                    warn!(
+                        "[staging] 无法为入库重试刷新素材链接: jobId={}, 错误: {}",
+                        job.id, error.payload().message
+                    );
+                }
+            }
+        }
         let identity = match imported {
             Ok(identity) => identity,
             Err(error) => {
@@ -2186,7 +2235,10 @@ impl StagingService {
         Ok(())
     }
 
-    async fn upload(&self, job: &mut StagingJobRecord) -> BackendResult<StagingLease> {
+    async fn upload(
+        &self,
+        job: &mut StagingJobRecord,
+    ) -> BackendResult<UploadedStagingObject> {
         let config = if job.purpose == "local_asset" && job.import_target.is_none() {
             self.storage
                 .get_staging_object_target(&job.id)?
@@ -2238,45 +2290,67 @@ impl StagingService {
                 json!({ "localPath": job.local_path }),
             ));
         }
+        let keep_for_multipart = match job.import_target.as_ref() {
+            Some(target) => self.assets.supports_staged_multipart(&target.provider_connection_id)?,
+            None => false,
+        };
         let (mut mime_type, mut extension) = detect_local_media(local_path, job.media_type).await?;
-        // 只有目标是云端素材库时才按供应商格式限制转码。TOS-only 上传只保存原件，
-        // 保留原始图片字节与对象键扩展名；转码临时文件随本函数退出自动清理。
-        let mut upload_path = local_path.to_path_buf();
-        let _converted_guard = if needs_asset_import_transcode(job, &extension) {
+        let mut upload_temp = None;
+        // 云端导入遵循供应商格式与边长限制。仅上传对象存储时保留原文件。
+        if needs_asset_import_transcode(job, &extension) {
             let (temp_path, transcode_ext, transcode_mime) =
                 transcode_local_media(&self.composer, &job.id, local_path, &extension).await?;
             mime_type = transcode_mime;
             extension = transcode_ext;
-            upload_path = temp_path;
-            Some(TempFileGuard(Some(upload_path.clone())))
-        } else {
-            None
-        };
-        // 云端导入前把越界图片调整进平台边长窗口（本地素材只写对象存储、不经平台预处理，
-        // 保持原文件不动）。调整产物同样是临时文件，随本函数退出自动清理。
-        let _normalized_guard = if job.media_type == MediaType::Image && job.import_target.is_some()
+            upload_temp = Some(tempfile::TempPath::try_from_path(temp_path)?);
+        }
+        if job.media_type == MediaType::Image
+            && job.import_target.is_some()
+            && let Some(normalized) = normalize_image_for_asset_window(
+                upload_temp.as_deref().unwrap_or(local_path),
+                &extension,
+                &job.id,
+            )
         {
-            normalize_image_for_asset_window(&upload_path, &extension, &job.id).map(|normalized| {
-                mime_type = normalized.mime;
-                extension = normalized.extension;
-                upload_path = normalized.path.clone();
-                job.adjustment = Some(normalized.note);
-                TempFileGuard(Some(upload_path.clone()))
-            })
-        } else {
-            None
-        };
-        let metadata = tokio::fs::metadata(&upload_path).await?;
+            mime_type = normalized.mime;
+            extension = normalized.extension;
+            job.adjustment = Some(normalized.note);
+            upload_temp = Some(tempfile::TempPath::try_from_path(normalized.path)?);
+        }
+        // 两次上传使用同一份本地字节。原件可能被移动或改写，保留独立副本供 multipart 读取。
+        if keep_for_multipart && upload_temp.is_none() {
+            let (file, path) = tempfile::Builder::new()
+                .prefix("infinite-canvas-staging-")
+                .tempfile()?
+                .into_parts();
+            let mut snapshot = tokio::fs::File::from_std(file);
+            let mut source = tokio::fs::File::open(local_path).await?;
+            tokio::io::copy(&mut source, &mut snapshot).await?;
+            snapshot.flush().await?;
+            upload_temp = Some(path);
+        }
+        let upload_path = upload_temp.as_deref().unwrap_or(local_path);
+        let metadata = tokio::fs::metadata(upload_path).await?;
         job.bytes_total = Some(metadata.len());
         job.status = StagingStatus::Authorizing;
         job.object_key = Some(build_object_key(&config, &extension));
         job.updated_at = now_ms();
+        let now = Utc::now();
+        let generation_input = job.purpose == "generation_input";
+        if generation_input {
+            // 新的生成输入尚未发布对象键。先记录签名到期日，多个实例共用同一数据库
+            // 时，别的实例即使把上传标为中断，也不会在 GET 地址有效期内回收对象。
+            let expires_at = now.timestamp_millis() + LEASE_URL_EXPIRY_SECS * 1000;
+            self.storage.reset_staging_cleanup_state(&job.id, Some(expires_at))?;
+        }
         self.storage.update_staging_job(job)?;
         /*
          * 对象键是每次上传新生成的：旧对象的回收结论不能套到新对象上，
          * 这里把回收记账清零，让新对象重新受回收管辖。
          */
-        self.storage.reset_staging_cleanup_state(&job.id)?;
+        if !generation_input {
+            self.storage.reset_staging_cleanup_state(&job.id, None)?;
+        }
 
         let object_key = job.object_key.clone().unwrap_or_default();
         let host = format!("{}.{}", config.bucket, config.endpoint);
@@ -2291,7 +2365,6 @@ impl StagingService {
             config.region,
             config.endpoint
         );
-        let now = Utc::now();
         let put_url = presign_url(&PresignParams {
             method: "PUT",
             host: &host,
@@ -2340,8 +2413,9 @@ impl StagingService {
         );
         // 解析 endpoint 真实 IP：代理 fake-ip 环境下改用备用 DNS 穿透劫持，
         // 直连真实地址（Host/SNI/预签名保持不变，签名不受影响）。
-        let real_ips = resolve_host_real_ips(&self.client, &host).await;
-        let upload_client = match build_tos_upload_client(&host, &real_ips) {
+        let real_ips = resolve_host_real_ips(&self.client.direct, &host).await;
+        let mut upload_client = self.client.clone();
+        upload_client.direct = match build_tos_upload_client(&host, &real_ips) {
             Ok(client) => client,
             Err(error) => {
                 return Err(BackendError::validation(
@@ -2362,11 +2436,12 @@ impl StagingService {
         let storage = Arc::clone(&self.storage);
         let job_id = job.id.clone();
         let total_bytes = metadata.len();
-        let upload_path_owned = upload_path.clone();
+        let upload_path_owned = upload_path.to_path_buf();
         let put_url_owned = put_url.clone();
         let mime_owned = mime_type.clone();
         // 重试闭包：每次重试重新打开文件、重建流并重置进度，保证从头上传。
-        let mut send_once = move |upload_client: reqwest::Client| {
+        let mut send_once = move || {
+            let upload_client = upload_client.clone();
             let progress_counter = Arc::clone(&uploaded);
             let log_counter = Arc::clone(&last_logged_bytes);
             let storage = Arc::clone(&storage);
@@ -2411,19 +2486,18 @@ impl StagingService {
                         );
                     }
                 });
-                upload_client
+                let request = upload_client.direct
                     .put(&put_url)
                     .header(reqwest::header::CONTENT_TYPE, &mime_type)
                     .header(reqwest::header::CONTENT_LENGTH, total_bytes)
-                    .body(reqwest::Body::wrap_stream(stream))
-                    .send()
+                    .body(reqwest::Body::wrap_stream(stream));
+                upload_client.send(request)
                     .await
                     .map_err(UploadAttemptError::Http)
             }
         };
-        let fallback_client = (!real_ips.is_empty()).then_some(&self.client);
         let response =
-            match send_upload_with_retry(&upload_client, fallback_client, &mut send_once).await {
+            match send_upload_with_retry(&mut send_once).await {
                 Ok(response) => response,
                 Err(UploadAttemptError::Io(error)) => return Err(BackendError::from(error)),
                 Err(UploadAttemptError::Http(error)) => return Err(BackendError::from(error)),
@@ -2461,10 +2535,14 @@ impl StagingService {
             upload_started.elapsed().as_millis(),
             format_bytes_per_sec(metadata.len() as usize, upload_started.elapsed())
         );
-        Ok(StagingLease {
-            job_id: job.id.clone(),
-            get_url,
-            delete_url: Some(delete_url),
+        Ok(UploadedStagingObject {
+            lease: StagingLease {
+                job_id: job.id.clone(),
+                get_url,
+                delete_url: Some(delete_url),
+            },
+            config,
+            multipart_source: upload_temp.filter(|_| keep_for_multipart),
         })
     }
 
@@ -2691,17 +2769,6 @@ async fn detect_local_media(path: &Path, expected: MediaType) -> BackendResult<(
     Ok((mime, detected.extension().to_ascii_lowercase()))
 }
 
-/// 转码临时文件的自动清理守卫：作用域结束时删除临时文件，成功与失败路径一致。
-struct TempFileGuard(Option<PathBuf>);
-
-impl Drop for TempFileGuard {
-    fn drop(&mut self) {
-        if let Some(path) = self.0.take() {
-            let _ = std::fs::remove_file(&path);
-        }
-    }
-}
-
 /// 将摸鱼素材库不支持的图片格式（如 avif）转码为 webp。
 ///
 /// 复用 `VideoCompositionService` 管理的 FFmpeg 引擎（首次使用自动下载官方独立构建），
@@ -2827,12 +2894,14 @@ fn build_object_key(config: &TosStagingConfig, extension: &str) -> String {
 fn staging_content_scope(
     job: &StagingJobRecord,
     config: Option<&TosStagingConfig>,
+    assets: &AssetLibrary,
 ) -> BackendResult<String> {
     if let Some(target) = job.import_target.as_ref() {
         let group = target.group_id.as_deref().unwrap_or_default().trim();
         return Ok(serde_json::to_string(&(
             "cloud",
             target.provider_connection_id.trim(),
+            assets.content_scope(&target.provider_connection_id)?,
             group,
         ))?);
     }

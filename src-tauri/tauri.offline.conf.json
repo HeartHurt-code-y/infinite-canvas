@@ -1,12 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "build": {
-    "beforeBuildCommand": "pnpm ffmpeg:prepare && pnpm build"
+    "beforeBuildCommand": "bun run ffmpeg:prepare && bun run build"
   },
   "bundle": {
     "resources": {
-      "resources/ffmpeg/": "ffmpeg/",
-      "resources/fonts/liblib-extended/": "fonts/liblib-extended/"
+      "resources/ffmpeg/": "ffmpeg/"
     }
   }
 }

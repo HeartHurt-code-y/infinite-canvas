@@ -49,10 +49,13 @@ const MAX_DRAFT_CHARS = 1_200_000;
 export interface CanvasDraft {
   /** 草稿写入时刻（毫秒）。与存档的 `updatedAt` 比较即可判断谁更新。 */
   readonly writtenAt: number;
+  readonly writeId?: string;
+  readonly baseRevision?: number;
+  readonly hasContentChanges?: boolean;
   /** 画布标题；崩溃后标题可能刚被改过，一并带上。 */
   readonly title: string;
   /** 画布文档快照（结构与存档里的 `document` 相同）。 */
-  readonly document: unknown;
+  readonly document: object;
 }
 
 function draftKey(canvasId: string): string {
@@ -65,18 +68,11 @@ function draftKey(canvasId: string): string {
  * 任何失败（配额满、序列化异常、隐私模式禁写）都**吞掉**：草稿是兜底，
  * 兜底失败绝不能影响正常保存。
  */
-export function writeCanvasDraft(
-  canvasId: string,
-  title: string,
-  document: unknown,
-  now = Date.now(),
-): boolean {
+export function writeCanvasDraft(canvasId: string, draft: CanvasDraft): boolean {
   try {
-    const payload: CanvasDraft = { writtenAt: now, title, document };
-    const serialized = JSON.stringify(payload);
+    const serialized = JSON.stringify(draft);
     if (serialized.length > MAX_DRAFT_CHARS) {
-      // 文档太大，localStorage 放不下：跳过草稿（正常保存照常）。
-      removeCanvasDraft(canvasId);
+      // Leave the last draft available when this one is too large.
       return false;
     }
     window.localStorage.setItem(draftKey(canvasId), serialized);
@@ -96,16 +92,32 @@ export function readCanvasDraft(canvasId: string): CanvasDraft | null {
     const draft = parsed as Partial<CanvasDraft>;
     if (typeof draft.writtenAt !== "number" || !Number.isFinite(draft.writtenAt)) return null;
     if (typeof draft.title !== "string") return null;
-    if (draft.document == null) return null;
-    return { writtenAt: draft.writtenAt, title: draft.title, document: draft.document };
+    if (typeof draft.document !== "object" || draft.document === null || Array.isArray(draft.document)) {
+      return null;
+    }
+    return {
+      writtenAt: draft.writtenAt,
+      title: draft.title,
+      document: draft.document,
+      ...(typeof draft.writeId === "string" ? { writeId: draft.writeId } : {}),
+      ...(Number.isSafeInteger(draft.baseRevision) ? { baseRevision: draft.baseRevision! } : {}),
+      ...(typeof draft.hasContentChanges === "boolean" ? { hasContentChanges: draft.hasContentChanges } : {}),
+    };
   } catch {
     return null;
   }
 }
 
 /** 删草稿（正常保存成功后调用）。 */
-export function removeCanvasDraft(canvasId: string): void {
+export function removeCanvasDraft(
+  canvasId: string,
+  savedDraft?: Pick<CanvasDraft, "writtenAt" | "writeId">,
+): void {
   try {
+    if (savedDraft) {
+      const current = readCanvasDraft(canvasId);
+      if (current?.writtenAt !== savedDraft.writtenAt || current.writeId !== savedDraft.writeId) return;
+    }
     window.localStorage.removeItem(draftKey(canvasId));
   } catch {
     // 删不掉就算了：草稿只是兜底，下次启动时若草稿比存档旧就不会被采用。
@@ -155,7 +167,9 @@ export function removeAllCanvasDrafts(): void {
 export function isDraftNewerThan(
   draft: CanvasDraft,
   storedUpdatedAt: number | null | undefined,
+  storedRevision = 0,
 ): boolean {
+  if (draft.baseRevision !== undefined && draft.baseRevision !== storedRevision) return false;
   if (storedUpdatedAt == null || !Number.isFinite(storedUpdatedAt)) return true;
   return draft.writtenAt > storedUpdatedAt;
 }

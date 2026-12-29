@@ -1,4 +1,4 @@
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::{Storage, nonnegative_integer, parse_media_type};
 use crate::backend::{
@@ -16,6 +16,28 @@ fn group_predicate(group_index: usize) -> String {
     format!(
         "(?{group_index} IS NULL OR (?{group_index} = 'ungrouped' AND group_id IS NULL) OR group_id = ?{group_index})"
     )
+}
+
+fn canvas_predicate(canvas_index: usize) -> String {
+    // Older canvases only recorded which library assets had already been placed.
+    format!(
+        "(?{canvas_index} IS NULL OR id IN (
+            SELECT asset_id FROM canvas_local_asset_uploads WHERE canvas_id = ?{canvas_index}
+            UNION
+            SELECT json_extract(node.value, '$.assetId')
+            FROM canvas_documents AS canvas, json_each(canvas.document_json, '$.assetNodes') AS node
+            WHERE canvas.id = ?{canvas_index} AND json_extract(node.value, '$.source') = 'local'
+        ))"
+    )
+}
+
+fn record_canvas_upload(connection: &Connection, canvas_id: &str, asset_id: &str) -> BackendResult<()> {
+    connection.execute(
+        "INSERT INTO canvas_local_asset_uploads (canvas_id, asset_id) VALUES (?1, ?2)
+         ON CONFLICT (canvas_id, asset_id) DO NOTHING",
+        params![canvas_id, asset_id],
+    )?;
+    Ok(())
 }
 
 fn row_to_record(row: &Row<'_>) -> rusqlite::Result<LocalBase64AssetRecord> {
@@ -45,6 +67,7 @@ impl Storage {
         &self,
         record: &LocalBase64AssetRecord,
         sha256: &str,
+        canvas_id: Option<&str>,
     ) -> BackendResult<()> {
         let byte_size = i64::try_from(record.byte_size).map_err(|_| {
             BackendError::validation(
@@ -72,8 +95,16 @@ impl Storage {
              VALUES (?1, ?2, ?3, ?4)",
             params![record.id, record.media_type.as_str(), byte_size, sha256],
         )?;
+        if let Some(canvas_id) = canvas_id {
+            record_canvas_upload(&transaction, canvas_id, &record.id)?;
+        }
         transaction.commit()?;
         Ok(())
+    }
+
+    pub fn record_canvas_local_asset_upload(&self, canvas_id: &str, asset_id: &str) -> BackendResult<()> {
+        let connection = self.lock()?;
+        record_canvas_upload(&connection, canvas_id, asset_id)
     }
 
     pub fn find_local_base64_asset_by_hash(
@@ -190,6 +221,21 @@ impl Storage {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_string);
+        let canvas_id = query
+            .and_then(|value| value.canvas_id.as_deref())
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let uploaded_only = query.is_some_and(|value| value.uploaded_only);
+        let tag = query.and_then(|value| value.tag.as_deref());
+        let scope = if uploaded_only {
+            "id IN (SELECT asset_id FROM canvas_local_asset_uploads WHERE (?2 IS NULL OR canvas_id = ?2))".into()
+        } else {
+            canvas_predicate(2)
+        };
+        let filters = format!(
+            "{} AND {scope} AND (?3 IS NULL OR id IN (SELECT asset_id FROM local_asset_tag_assignments WHERE tag = ?3))",
+            group_predicate(1),
+        );
         // 类型计数跟随分组口径（与云端「按供应商+分组扫描」一致），
         // 但不受名称搜索影响：搜索时 Tab 计数保持稳定。
         let counts = connection.query_row(
@@ -198,10 +244,9 @@ impl Storage {
                    SUM(CASE WHEN media_type = 'image' THEN 1 ELSE 0 END),
                    SUM(CASE WHEN media_type = 'video' THEN 1 ELSE 0 END),
                    SUM(CASE WHEN media_type = 'audio' THEN 1 ELSE 0 END)
-                 FROM local_base64_assets WHERE {}",
-                group_predicate(1)
+                 FROM local_base64_assets WHERE {filters}"
             ),
-            params![group],
+            params![group, canvas_id, tag],
             |row| {
                 Ok(LocalAssetKindTotals {
                     image: row.get::<_, Option<i64>>(0)?.unwrap_or(0) as u64,
@@ -213,12 +258,10 @@ impl Storage {
         let total: i64 = connection.query_row(
             &format!(
                 "SELECT COUNT(*) FROM local_base64_assets
-                 WHERE (?1 IS NULL OR media_type = ?1)
-                   AND (?2 IS NULL OR instr(lower(name), ?2) > 0)
-                   AND {}",
-                group_predicate(3)
+                 WHERE {filters} AND (?4 IS NULL OR media_type = ?4)
+                   AND (?5 IS NULL OR instr(lower(name), ?5) > 0)"
             ),
-            params![media_type, name, group],
+            params![group, canvas_id, tag, media_type, name],
             |row| row.get(0),
         )?;
         let total = total as u64;
@@ -230,22 +273,67 @@ impl Storage {
         let offset = (u64::from(page) - 1)
             .saturating_mul(u64::from(page_size))
             .min(i64::MAX as u64) as i64;
+        let direction = if query.is_some_and(|value| value.oldest_first) { "ASC" } else { "DESC" };
         let mut statement = connection.prepare(&format!(
             "SELECT id, name, media_type, mime_type, byte_size, created_at, group_id
              FROM local_base64_assets
-             WHERE (?1 IS NULL OR media_type = ?1)
-               AND (?2 IS NULL OR instr(lower(name), ?2) > 0)
-               AND {}
-             ORDER BY created_at DESC, id DESC LIMIT ?4 OFFSET ?5",
-            group_predicate(3)
+             WHERE {filters} AND (?4 IS NULL OR media_type = ?4)
+               AND (?5 IS NULL OR instr(lower(name), ?5) > 0)
+             ORDER BY created_at {direction}, id {direction} LIMIT ?6 OFFSET ?7"
         ))?;
         let items = statement
             .query_map(
-                params![media_type, name, group, page_size, offset],
+                params![group, canvas_id, tag, media_type, name, page_size, offset],
                 row_to_record,
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok((items, total, page, page_size, counts))
+    }
+
+    pub fn list_local_asset_tags(&self, asset_id: Option<&str>) -> BackendResult<Vec<String>> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare(
+            "SELECT name FROM local_asset_tags WHERE ?1 IS NULL OR name IN
+             (SELECT tag FROM local_asset_tag_assignments WHERE asset_id = ?1) ORDER BY name",
+        )?;
+        Ok(statement.query_map([asset_id], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn remove_canvas_uploaded_media(&self, asset_id: &str, canvas_id: Option<&str>) -> BackendResult<()> {
+        self.lock()?.execute(
+            "DELETE FROM canvas_local_asset_uploads WHERE asset_id = ?1 AND (?2 IS NULL OR canvas_id = ?2)",
+            params![asset_id, canvas_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn create_local_asset_tag(&self, name: &str) -> BackendResult<()> {
+        validate_library_name(name)?;
+        self.lock()?.execute("INSERT OR IGNORE INTO local_asset_tags(name) VALUES (?1)", [name.trim()])?;
+        Ok(())
+    }
+
+    pub fn update_local_asset_metadata(&self, id: &str, name: &str, group_id: Option<&str>, tags: &[String]) -> BackendResult<()> {
+        validate_library_name(name)?;
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        if let Some(group_id) = group_id {
+            if !transaction.query_row("SELECT EXISTS(SELECT 1 FROM local_base64_asset_groups WHERE id = ?1)", [group_id], |row| row.get::<_, bool>(0))? {
+                return Err(BackendError::NotFound(format!("local asset group {group_id}")));
+            }
+        }
+        if transaction.execute(
+            "UPDATE local_base64_assets SET name = ?2, group_id = ?3 WHERE id = ?1",
+            params![id, name.trim(), group_id],
+        )? == 0 {
+            return Err(BackendError::NotFound(format!("local Base64 asset {id}")));
+        }
+        transaction.execute("DELETE FROM local_asset_tag_assignments WHERE asset_id = ?1", [id])?;
+        for tag in tags {
+            transaction.execute("INSERT OR IGNORE INTO local_asset_tag_assignments(asset_id, tag) VALUES (?1, ?2)", params![id, tag])?;
+        }
+        transaction.commit()?;
+        Ok(())
     }
 
     pub fn list_local_base64_asset_groups(
@@ -363,4 +451,12 @@ impl Storage {
         }
         Ok(())
     }
+}
+
+fn validate_library_name(name: &str) -> BackendResult<()> {
+    let length = name.trim().chars().count();
+    if !(1..=50).contains(&length) {
+        return Err(BackendError::validation("名称须为 1 到 50 个字符", serde_json::Value::Null));
+    }
+    Ok(())
 }

@@ -3,7 +3,6 @@ use super::*;
 use crate::backend::error::{CommandResult, IntoCommandResult as _};
 use sha2::{Digest, Sha256};
 use tauri::Manager as _;
-#[path = "bundled_fonts.rs"] mod bundled;
 
 const MAX_FONT: usize = 32 * 1024 * 1024;
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -16,7 +15,7 @@ pub struct ClipFontRef {
 struct CatalogFont { id: String, family: String, url: String, chinese: bool }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct FontItem { id: String, family: String, chinese: bool, cached: bool, local: bool, bundled: bool }
+pub struct FontItem { id: String, family: String, chinese: bool, cached: bool, local: bool }
 #[derive(Serialize)]
 pub struct PreparedFont { pub font: ClipFontRef, pub path: String }
 fn catalog() -> BackendResult<Vec<CatalogFont>> { Ok(serde_json::from_str(include_str!("../../../resources/fonts/catalog.json"))?) }
@@ -91,7 +90,7 @@ pub(super) async fn resolve(app: &tauri::AppHandle, font: &ClipFontRef) -> Backe
     let directory = root(app)?;
     if let Ok(cached) = read_ref(&directory, &font.id).and_then(|font| verified(&directory, font)) { return Ok(cached); }
     let source = font.source_id.as_deref().ok_or_else(|| invalid("此工程使用的本地字体尚未安装，请先导入原字体文件"))?;
-    let prepared = if let Some(prepared) = bundled::prepare(app, source, Some(font.weight))? { prepared } else { download(&directory, source).await? };
+    let prepared = download(&directory, source).await?;
     if prepared.font.id != font.id { return Err(invalid("线上字体版本已变化，请在字体库重新选择后再导出")); }
     Ok(prepared)
 }
@@ -107,9 +106,8 @@ fn cached_fonts(directory: &Path) -> BackendResult<Vec<ClipFontRef>> {
 pub async fn list_clip_fonts(app: tauri::AppHandle) -> CommandResult<Vec<FontItem>> {
     (|| -> BackendResult<_> {
         let cached = cached_fonts(&root(&app)?)?;
-        let mut result = bundled::items()?;
-        result.extend(catalog()?.into_iter().map(|font| FontItem { cached: cached.iter().any(|item| item.source_id.as_deref().is_some_and(|id| id.split('@').next()==Some(&font.id))), id: font.id, family: font.family, chinese: font.chinese, local: false, bundled: false }));
-        result.extend(cached.into_iter().filter(|font| font.source_id.is_none()).map(|font| FontItem { id: font.id, family: font.family, chinese: true, cached: true, local: true, bundled: false }));
+        let mut result = catalog()?.into_iter().map(|font| FontItem { cached: cached.iter().any(|item| item.source_id.as_deref().is_some_and(|id| id.split('@').next()==Some(&font.id))), id: font.id, family: font.family, chinese: font.chinese, local: false }).collect::<Vec<_>>();
+        result.extend(cached.into_iter().filter(|font| font.source_id.is_none()).map(|font| FontItem { id: font.id, family: font.family, chinese: true, cached: true, local: true }));
         Ok(result)
     })().command()
 }
@@ -117,7 +115,6 @@ pub async fn list_clip_fonts(app: tauri::AppHandle) -> CommandResult<Vec<FontIte
 pub async fn prepare_clip_font(app: tauri::AppHandle, id: String, weight: Option<u16>) -> CommandResult<PreparedFont> {
     async {
         let directory = root(&app)?;
-        if let Some(prepared) = bundled::prepare(&app, &id, weight)? { return Ok(prepared); }
         let request = if valid_id(&id) {
             let font = read_ref(&directory, &id)?;
             if weight.is_none_or(|weight| weight == font.weight) && !font.variable { return verified(&directory, font); }
@@ -125,7 +122,6 @@ pub async fn prepare_clip_font(app: tauri::AppHandle, id: String, weight: Option
             format!("{}@{}",source.split('@').next().unwrap_or(&source),weight.unwrap_or(font.weight))
         } else if let Some(weight) = weight { format!("{}@{weight}",id.split('@').next().unwrap_or(&id)) } else { id };
         let key = if request.contains('@') { request.clone() } else { format!("{request}@400") };
-        if let Some(prepared) = bundled::prepare(&app, &request, weight)? { return Ok(prepared); }
         if let Some(font) = cached_fonts(&directory)?.into_iter().find(|font| font.source_id.as_deref() == Some(&key)) && let Ok(cached) = verified(&directory, font) { return Ok(cached); }
         download(&directory, &request).await
     }.await.command()

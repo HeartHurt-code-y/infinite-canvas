@@ -13,8 +13,8 @@
  *      底色吃掉，渲染出来是一颗纯色圆点（本轮 `.canvas-asset-node__upload` 真实发生过）
  *
  * 用法：
- *   node scripts/check-design-tokens.mjs              常规检查
- *   node scripts/check-design-tokens.mjs --self-test  先验证第 4 项真的能分辨好坏样式
+ *   bun scripts/check-design-tokens.mjs              常规检查
+ *   bun scripts/check-design-tokens.mjs --self-test  先验证第 4 项真的能分辨好坏样式
  */
 import { readFileSync } from "node:fs";
 import { globSync } from "node:fs";

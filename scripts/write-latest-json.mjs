@@ -5,7 +5,11 @@
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { tosUpdatesPublicBaseUrl } from "./tos-updates-config.mjs";
+import {
+  githubAsciiAssetName,
+  githubReleaseBaseUrl,
+  githubReleaseTag,
+} from "./github-updates-config.mjs";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
@@ -107,8 +111,10 @@ export function assertUpdaterEditionChannel(bundleDir, baseUrl, { rejectOnline =
     );
   }
   const endpoint = new URL(baseUrl);
-  if (!endpoint.pathname.replace(/\/+$/, "").endsWith("/windows-x86_64-online")) {
-    throw new Error("轻量联网版更新清单必须指向 windows-x86_64-online 独立频道");
+  const isGithubRelease =
+    endpoint.hostname === "github.com" && endpoint.pathname.includes("/releases/download/");
+  if (!isGithubRelease && !endpoint.pathname.replace(/\/+$/, "").endsWith("/windows-x86_64-online")) {
+    throw new Error("轻量联网版更新清单必须指向 windows-x86_64-online 独立频道或 GitHub Release");
   }
 }
 
@@ -137,8 +143,12 @@ export function collectUpdaterPlatforms(bundleDir, options) {
     }
     const signature = readFileSync(signaturePath, "utf8").trim();
     if (signature === "") throw new Error(`签名文件为空：${signaturePath}`);
+    const useAscii =
+      options.asciiAssetNames ??
+      options.baseUrl.includes("github.com/") ;
+    const publicName = useAscii ? githubAsciiAssetName(fileName) : fileName;
     platforms[platform] = {
-      url: joinDownloadUrl(options.baseUrl, fileName),
+      url: joinDownloadUrl(options.baseUrl, publicName),
       signature,
     };
   }
@@ -235,13 +245,13 @@ export function parseArgs(argv) {
 export function writeLatestJson(options) {
   const bundleDir =
     typeof options["bundle-dir"] === "string" ? options["bundle-dir"] : DEFAULT_BUNDLE_DIR;
+  const version = typeof options.version === "string" ? options.version : readAppVersion();
   const baseUrl =
     typeof options["base-url"] === "string" && options["base-url"].trim() !== ""
       ? options["base-url"]
-      : tosUpdatesPublicBaseUrl();
+      : githubReleaseBaseUrl(githubReleaseTag(version));
   assertUpdaterEditionChannel(bundleDir, baseUrl);
   const out = typeof options.out === "string" ? options.out : path.join(bundleDir, "latest.json");
-  const version = typeof options.version === "string" ? options.version : readAppVersion();
   const notes = typeof options.notes === "string" ? options.notes : "";
   const fallbackPlatform =
     typeof options.platform === "string" ? options.platform : defaultPlatform();
