@@ -53,7 +53,9 @@ use super::{
         is_gateway_tts_model, is_grsai_pixel_image_model, is_pixverse_video_model,
         is_ark_seedance_draft_video_model, is_domestic_seedance_reference_model,
         is_dreamina_seedance_video_model, is_seedance_20_video_model, is_seedance_25_video_model,
-        SEEDANCE_25_FLASH_DISPLAY_NAME, is_seedance_25_flash_video_model,
+        is_seedance_26_video_model, SEEDANCE_25_FLASH_DISPLAY_NAME, SEEDANCE_26_FLASH_DISPLAY_NAME,
+        is_seedance_25_flash_video_model, is_seedance_26_flash_video_model,
+        is_seedance_flash_video_model,
         is_seedance_draft_video_model, operations_from_schema,
         provider_scoped_model_definition_id, schema_for_enabled_operations,
         seedance_reference_limits,
@@ -6781,7 +6783,10 @@ fn build_video_body(
     let content_container =
         request_field(&resolved.operation_schema, "contentContainer", "metadata")?;
     let moyu_seedance_flash = task.adapter_id_snapshot == MOYU_ADAPTER_ID
-        && is_seedance_25_flash_video_model(model)
+        && is_seedance_flash_video_model(model)
+        && content_container == "metadata";
+    let moyu_seedance_26 = task.adapter_id_snapshot == MOYU_ADAPTER_ID
+        && is_seedance_26_video_model(model)
         && content_container == "metadata";
 
     let mut content = Vec::new();
@@ -6858,10 +6863,15 @@ fn build_video_body(
         if content_container != "root" {
             body.insert(prompt_field, Value::String(prompt.clone()));
         }
-        if content_container == "root" || has_media || seedance_draft || moyu_seedance_flash {
+        if content_container == "root"
+            || has_media
+            || seedance_draft
+            || moyu_seedance_flash
+            || moyu_seedance_26
+        {
             content.insert(0, json!({ "type": "text", "text": prompt }));
         }
-    } else if moyu_seedance_flash && has_media {
+    } else if (moyu_seedance_flash || moyu_seedance_26) && has_media {
         // 网关要求顶层 prompt 非空，纯素材生成仍只向模型传递实际素材。
         body.insert(prompt_field, json!("占位"));
     }
@@ -7274,6 +7284,8 @@ fn build_wan_video_body(model: &str, resolved: &ResolvedGeneration) -> BackendRe
         == Some(GatewayProfile::HappyWan);
     if !happywan {
         validate_wan_media(resolved)?;
+    } else {
+        validate_happywan_parameters(model, &resolved.parameters)?;
     }
     let model_field = request_field(&resolved.operation_schema, "modelField", "model")?;
     let prompt_field = request_field(&resolved.operation_schema, "promptField", "prompt")?;
@@ -7335,7 +7347,39 @@ fn build_wan_video_body(model: &str, resolved: &ResolvedGeneration) -> BackendRe
     Ok(Value::Object(body))
 }
 
-/// 魔芋 Magi-2 视频生成请求体（`POST /v2/generations`）。
+/// HappyWan 的 4K/HDR 档位只在 Prime 上存在；提前拦下必然被上游拒绝的组合。
+fn validate_happywan_parameters(model: &str, parameters: &Value) -> BackendResult<()> {
+    let prime = model.trim().eq_ignore_ascii_case("happywan-prime");
+    let resolution = parameters.get("resolution").and_then(Value::as_str).map(str::trim);
+    let resolution_4k = resolution.is_some_and(|value| value.eq_ignore_ascii_case("4K"));
+    let dynamic_range = parameters.get("dynamic_range").and_then(Value::as_str).map(str::trim);
+    let ratio = parameters.get("ratio").and_then(Value::as_str).map(str::trim);
+    if resolution_4k && !prime {
+        return Err(BackendError::validation(
+            "只有 HappyWan Prime 支持 4K 输出，标准版最高支持 1080P。",
+            json!({ "model": model, "parameter": "resolution" }),
+        ));
+    }
+    if dynamic_range.is_some_and(|value| value.eq_ignore_ascii_case("hdr"))
+        && (!prime || !resolution_4k)
+    {
+        return Err(BackendError::validation(
+            "HDR 仅支持 HappyWan Prime 的 4K 输出。",
+            json!({ "model": model, "parameter": "dynamic_range" }),
+        ));
+    }
+    if ratio.is_some_and(|value| matches!(value.to_ascii_uppercase().as_str(), "UHD" | "DCI"))
+        && !resolution_4k
+    {
+        return Err(BackendError::validation(
+            "UHD / DCI 画幅仅支持 4K 输出。",
+            json!({ "model": model, "parameter": "ratio" }),
+        ));
+    }
+    Ok(())
+}
+
+/// 魔芋 Magi-2 / Magi-2.5 视频生成请求体（`POST /v2/generations`）。
 /// 严格按官方文档 `https://doc.moyu.info/9785538m0` 编码驼峰根字段与 `parts`，
 /// 不附带未声明字段，避免触发 `400 invalid_parameter`。
 fn build_magi2_video_body(
@@ -7363,7 +7407,7 @@ fn build_magi2_video_body(
     }
     if prompt.is_empty() {
         return Err(BackendError::validation(
-            "Magi-2 视频生成需要非空文本提示词。",
+            "Magi 视频生成需要非空文本提示词。",
             json!({ "model": model }),
         ));
     }
@@ -8077,7 +8121,7 @@ fn parse_video_submission_id(
     {
         // Recovery can only query a task whose ID can also renew the signed video URL.
         let message = if family == Some(GatewayProfile::Magi2) {
-            "Magi-2 已受理，但返回的任务号格式无效，无法查询。请在魔芋控制台核对任务后再决定是否重新生成。"
+            "Magi 已受理，但返回的任务号格式无效，无法查询。请在魔芋控制台核对任务后再决定是否重新生成。"
         } else {
             "HappyWan 已受理，但返回的任务号格式无效，无法查询。请在魔芋控制台核对任务后再决定是否重新生成。"
         };
@@ -9569,8 +9613,14 @@ fn parse_model_catalog(
             if id.is_empty() || !seen.insert(id.to_string()) {
                 return None;
             }
-            let display_name = if display_name == id && is_seedance_25_flash_video_model(id) {
-                SEEDANCE_25_FLASH_DISPLAY_NAME
+            let display_name = if display_name == id {
+                if is_seedance_25_flash_video_model(id) {
+                    SEEDANCE_25_FLASH_DISPLAY_NAME
+                } else if is_seedance_26_flash_video_model(id) {
+                    SEEDANCE_26_FLASH_DISPLAY_NAME
+                } else {
+                    display_name
+                }
             } else {
                 display_name
             };

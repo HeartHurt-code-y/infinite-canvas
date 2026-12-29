@@ -12,7 +12,7 @@ import {
   resolvedParameterValue,
   modelParameterCapabilities,
   isFzyVideoSchema,
-  isSeedance25FlashVideoModel,
+  isSeedanceFlashVideoModel,
   isSeedance25VideoModel,
   isSeedance20VideoModel,
   isWan30VideoModel,
@@ -100,7 +100,10 @@ export function longVideoPreset(
 }
 
 function ratioDimensions(value: ModelParameterValue) {
-  const [width, height] = String(value).split(":").map(Number);
+  const ratio = String(value).toUpperCase();
+  const [width, height] = (ratio === "UHD" ? "16:9" : ratio === "DCI" ? "17:9" : String(value))
+    .split(":")
+    .map(Number);
   if (!width || !height) return { width: 16, height: 12 };
   const scale = Math.min(20 / width, 18 / height);
   return { width: width * scale, height: height * scale };
@@ -377,7 +380,7 @@ export function CanvasVideoSettings({
   const followingRatio = seedance.mode === "first_frame" || seedance.mode === "first_last_frame" ? "跟随首帧画幅"
     : seedance.mode === "edit" || seedance.mode === "extend" ? "跟随原片画幅" : "自适应画幅";
   const modeOptions = canvasVideoModeOptions(mode, modeInputs, supportsVideoTasks, klingV4, videoPolicy);
-  const flashLimits = selectedModel && isSeedance25FlashVideoModel(selectedModel.remoteModelId)
+  const flashLimits = selectedModel && isSeedanceFlashVideoModel(selectedModel.remoteModelId)
     ? seedanceReferenceLimits(selectedModel.remoteModelId) : null;
   const flashReferenceHint = flashLimits
     ? `最多 ${flashLimits.maxImages} 张参考图、${flashLimits.maxVideos} 个参考视频和 ${flashLimits.maxAudios} 段参考音频。视频与音频各自合计最多 30 秒。`

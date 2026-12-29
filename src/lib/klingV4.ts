@@ -1,5 +1,7 @@
 export function isMoyuKling45Model(modelId: string | null | undefined): boolean {
-  return (modelId ?? "").toLowerCase() === "kling-v4.5-preview";
+  return ["kling-v4.5-preview", "kling-v4.5", "kling-4.5-preview", "kling-4.5"].includes(
+    (modelId ?? "").trim().toLowerCase(),
+  );
 }
 
 /** Single source of truth for Kling 4.5 draft-to-video (requires empty prompt & no media). */

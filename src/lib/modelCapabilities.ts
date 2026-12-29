@@ -159,6 +159,10 @@ const OPTION_LABELS: Readonly<Record<string, string>> = {
   "1k": "1K",
   "2k": "2K",
   "4k": "4K",
+  UHD: "UHD 16:9",
+  DCI: "DCI 17:9",
+  sdr: "SDR",
+  hdr: "HDR",
   // FLUX 3 编辑的方图专用档位（768 见方）。
   "768sq": "768 方图",
   jpeg: "JPEG",
@@ -633,7 +637,7 @@ export function isHappyWanVideoModel(modelId: string): boolean {
 }
 
 export function isMagi2VideoModel(modelId: string): boolean {
-  return /^magi-2$/i.test(modelId);
+  return /^magi-2(?:[.-]5)?$/i.test(modelId.trim());
 }
 
 export function happyWanVideoParameters(mode: string | undefined, values: Readonly<Record<string, ModelParameterValue>>) {
@@ -706,6 +710,11 @@ export function isSeedance26VideoModel(modelId: string): boolean {
 
 export function isSeedance25FlashVideoModel(modelId: string): boolean {
   return modelId.toLowerCase() === "doubao-seedance-2-5-flash-261115";
+}
+
+/** Seedance Flash 型号（2.5 / 2.6），用于提示参考素材额度与网关兼容参数。 */
+export function isSeedanceFlashVideoModel(modelId: string): boolean {
+  return isSeedance25VideoModel(modelId) && modelId.toLowerCase().includes("flash");
 }
 
 /**
@@ -1260,20 +1269,23 @@ function videoParameters(modelId: string): Record<string, unknown> {
   if (!seedance20 && !seedance25) return {};
   const dreamina = isDreaminaSeedanceVideoModel(normalized);
   const mini = normalized.includes("mini");
-  const fast = normalized.includes("fast") || (seedance25 && normalized.includes("flash"));
+  const flash = seedance25 && normalized.includes("flash");
+  const fast = normalized.includes("fast") || flash;
   const durations = seedance25
     ? [-1, ...Array.from({ length: 27 }, (_, index) => index + 4)]
     : seedance20
       ? [-1, ...Array.from({ length: 12 }, (_, index) => index + 4)]
       : [5, 8, 12];
   // Native BytePlus options come from the provider schema.
-  const resolutions = dreamina || fast || mini
-    ? ["720p", "480p"]
-    : isSeedance26VideoModel(normalized)
-      ? ["720p", "1080p", "4k"]
-    : seedance20 || isSeedanceDraftModel(modelId)
-      ? ["720p", "480p", "1080p", "4k"]
-      : ["720p", "480p", "1080p"];
+  const resolutions = isSeedance26VideoModel(normalized)
+    ? flash
+      ? ["480p", "720p", "1080p"]
+      : ["720p", "1080p", "4k"]
+    : dreamina || fast || mini
+      ? ["720p", "480p"]
+      : seedance20 || isSeedanceDraftModel(modelId)
+        ? ["720p", "480p", "1080p", "4k"]
+        : ["720p", "480p", "1080p"];
   const parameters: Record<string, unknown> = {
     ratio: {
       type: "string",
@@ -1332,6 +1344,13 @@ function videoParameters(modelId: string): Record<string, unknown> {
         enum: ["auto", "reference", "edit", "extend"],
       };
     }
+  }
+  if (isSeedance26VideoModel(normalized)) {
+    parameters["return_last_frame"] = {
+      type: "boolean",
+      label: "返回尾帧",
+      default: false,
+    };
   }
   return parameters;
 }

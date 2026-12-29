@@ -121,7 +121,7 @@ pub const DOUBAO_TTS_REQUEST_PROFILE: &str = "doubao_voice_tts_v3_sse";
 /// 返回是否发生改写，调用方据此决定是否需要把定义写回数据库。
 pub fn apply_request_dialect(schema: &mut Value, model_id: &str, dialect: RequestDialect) -> bool {
     if GatewayProfile::for_dialect(Some(model_id), dialect) == Some(GatewayProfile::HappyWan) {
-        let current = json!({"video_generation": moyu_happywan_video_operation()});
+        let current = json!({"video_generation": moyu_happywan_video_operation(model_id)});
         let changed = *schema != current;
         *schema = current;
         return changed;
@@ -151,10 +151,43 @@ pub fn apply_request_dialect(schema: &mut Value, model_id: &str, dialect: Reques
     video || duration || image || text || speech
 }
 
-pub(super) fn moyu_happywan_video_operation() -> Value {
+pub(super) fn moyu_happywan_video_operation(model_id: &str) -> Value {
     // https://doc.moyu.info/9789968m0.md
+    // HappyWan Prime 的 4K/HDR 参数沿用同一提交契约（resolution=4K、
+    // dynamic_range=hdr、4K 专用 UHD/DCI 画幅）：
+    // https://help.aliyun.com/zh/model-studio/happywan-video-generation-api-reference
+    let prime = model_id.trim().eq_ignore_ascii_case("happywan-prime");
     let mut durations = vec![json!(-1)];
     durations.extend((2..=45).map(Value::from));
+    let resolutions = if prime {
+        json!(["480P", "720P", "1080P", "4K"])
+    } else {
+        json!(["480P", "720P", "1080P"])
+    };
+    let ratios = if prime {
+        json!(["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16", "UHD", "DCI"])
+    } else {
+        json!(["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"])
+    };
+    let mut parameters = json!({
+        "resolution": {"type": "string", "label": "分辨率", "default": "720P",
+            "enum": resolutions, "order": 0},
+        "ratio": {"type": "string", "label": "画幅", "default": "adaptive",
+            "enum": ratios, "order": 1},
+        "duration": {"type": "integer", "label": "时长", "default": 5,
+            "enum": durations, "order": 2},
+        "audio": {"type": "boolean", "label": "生成声音", "default": true, "order": 3},
+        "watermark": {"type": "boolean", "label": "添加水印", "default": false, "order": 4}
+    });
+    if prime {
+        parameters["ratio"]["description"] =
+            json!("UHD（16:9）与 DCI（17:9）仅在 4K 分辨率下可选。");
+        parameters["dynamic_range"] = json!({
+            "type": "string", "label": "动态范围", "optional": true,
+            "enum": ["sdr", "hdr"], "order": 5,
+            "description": "留空按上游默认 SDR；HDR 仅在 4K 分辨率下可用。"
+        });
+    }
     json!({
         "resultType": "video",
         "requestProfileId": GatewayProfile::HappyWan.profile_id(),
@@ -167,21 +200,13 @@ pub(super) fn moyu_happywan_video_operation() -> Value {
             "mediaEncoding": "wan_media_array",
             "mediaField": "media"
         },
-        "parameters": {
-            "resolution": {"type": "string", "label": "分辨率", "default": "720P",
-                "enum": ["480P", "720P", "1080P"], "order": 0},
-            "ratio": {"type": "string", "label": "画幅", "default": "adaptive",
-                "enum": ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"], "order": 1},
-            "duration": {"type": "integer", "label": "时长", "default": 5,
-                "enum": durations, "order": 2},
-            "audio": {"type": "boolean", "label": "生成声音", "default": true, "order": 3},
-            "watermark": {"type": "boolean", "label": "添加水印", "default": false, "order": 4}
-        }
+        "parameters": parameters
     })
 }
 
 pub(super) fn moyu_magi2_video_operation() -> Value {
     // https://doc.moyu.info/9785538m0.md
+    // Magi-2.5 沿用同一 /v2/generations 多模态参考契约。
     let durations: Vec<Value> = (4..=30).map(Value::from).collect();
     json!({
         "resultType": "video",
@@ -242,6 +267,14 @@ pub(super) fn moyu_magi2_video_operation() -> Value {
             }
         }
     })
+}
+
+/// 魔芋 Magi-2 / Magi-2.5 的模型 ID；两者共用 `/v2/generations` 契约。
+pub(crate) fn is_moyu_magi_video_model(model_id: &str) -> bool {
+    matches!(
+        model_id.trim().to_ascii_lowercase().as_str(),
+        "magi-2" | "magi-2.5" | "magi-2-5"
+    )
 }
 
 fn moyu_kling_image_operation() -> Value {
@@ -718,7 +751,7 @@ pub fn infer_catalog_schema(item: &Value, model_id: &str, display_name: &str) ->
     }
     // PixVerse 和 Seedance 2.5 Flash 的视频能力不能被目录通用 chat 标签覆盖。
     // 若目录提供视频扩展 Schema，仍保留其中的自定义参数与标记。
-    if is_pixverse_video_model(model_id) || is_seedance_25_flash_video_model(model_id) {
+    if is_pixverse_video_model(model_id) || is_seedance_flash_video_model(model_id) {
         if let Some(schema) = advertised_schema(item)
             && schema.get("video_generation").is_some_and(Value::is_object)
         {
@@ -740,7 +773,7 @@ pub fn infer_catalog_schema(item: &Value, model_id: &str, display_name: &str) ->
         return default_model_schema(model_id, &[GenerationOperation::VideoGeneration]);
     }
     // RD 网关的三个模型同理：目录能力字段可能把它们误报成 chat/文本。
-    if is_rd_video_model(model_id) || model_id.eq_ignore_ascii_case("magi-2") {
+    if is_rd_video_model(model_id) || is_moyu_magi_video_model(model_id) {
         return default_model_schema(model_id, &[GenerationOperation::VideoGeneration]);
     }
     if is_doubao_voice_tts_model(model_id) || is_gateway_tts_model(model_id) {
@@ -923,9 +956,20 @@ pub(crate) fn is_seedance_26_video_model(model_id: &str) -> bool {
 
 pub(crate) const SEEDANCE_25_FLASH_MODEL: &str = "doubao-seedance-2-5-flash-261115";
 pub(crate) const SEEDANCE_25_FLASH_DISPLAY_NAME: &str = "Seedance 2.5 Flash";
+pub(crate) const SEEDANCE_26_FLASH_MODEL: &str = "doubao-seedance-2-6-flash-261215";
+pub(crate) const SEEDANCE_26_FLASH_DISPLAY_NAME: &str = "Seedance 2.6 Flash";
 
 pub(crate) fn is_seedance_25_flash_video_model(model_id: &str) -> bool {
     model_id.eq_ignore_ascii_case(SEEDANCE_25_FLASH_MODEL)
+}
+
+pub(crate) fn is_seedance_26_flash_video_model(model_id: &str) -> bool {
+    model_id.eq_ignore_ascii_case(SEEDANCE_26_FLASH_MODEL)
+}
+
+/// 任一 Seedance Flash 型号（2.5 / 2.6）：目录标签兜底与能力提示共用。
+pub(crate) fn is_seedance_flash_video_model(model_id: &str) -> bool {
+    is_seedance_25_flash_video_model(model_id) || is_seedance_26_flash_video_model(model_id)
 }
 
 pub(crate) fn is_seedance_draft_video_model(model_id: &str) -> bool {
@@ -3360,7 +3404,12 @@ pub fn is_moyu_kling_v4_model(model_id: &str) -> bool {
 }
 
 pub fn is_moyu_kling_45_model(model_id: &str) -> bool {
-    model_id.eq_ignore_ascii_case("kling-v4.5-preview")
+    // 魔芋当前发布的是 `kling-v4.5-preview`；同时接纳去掉 preview 的家族名，
+    // 请求体仍按实际远端模型 ID 透传。
+    matches!(
+        model_id.trim().to_ascii_lowercase().as_str(),
+        "kling-v4.5-preview" | "kling-v4.5" | "kling-4.5-preview" | "kling-4.5"
+    )
 }
 
 /// https://doc.moyu.info/9606564m0.md; 21:9 verified separately against the gateway.
@@ -4220,11 +4269,16 @@ fn default_operation_schema(model_id: &str, operation: GenerationOperation) -> V
             } else {
                 Value::Array(Vec::new())
             };
-            // Dreamina 兼容网关沿用自己的档位，BytePlus 原生档位随连接方言补齐。
-            let resolutions = if dreamina || (seedance_25 && fast_or_mini) {
+            // Seedance 2.6：标准版 720p/1080p/4k，Flash 480p/720p/1080p。
+            // 2.6 必须先于通用的 Flash/Dreamina 分支判定，否则会被压成两档。
+            let resolutions = if is_seedance_26_video_model(&identity) {
+                if fast_or_mini {
+                    json!(["480p", "720p", "1080p"])
+                } else {
+                    json!(["720p", "1080p", "4k"])
+                }
+            } else if dreamina || (seedance_25 && fast_or_mini) {
                 json!(["720p", "480p"])
-            } else if is_seedance_26_video_model(&identity) {
-                json!(["720p", "1080p", "4k"])
             } else if is_seedance_draft_video_model(model_id) {
                 json!(["720p", "480p", "1080p", "4k"])
             } else if seedance_25 {
@@ -4300,6 +4354,12 @@ fn default_operation_schema(model_id: &str, operation: GenerationOperation) -> V
                         }),
                     );
                 }
+            }
+            if is_seedance_26_video_model(&identity) {
+                parameters.insert(
+                    "return_last_frame".into(),
+                    json!({ "type": "boolean", "label": "返回尾帧", "default": false }),
+                );
             }
             // 视频提交端点按 OpenAI 兼容网关声明（`/v1/video/generations` +
             // `metadata` 容器）；方舟连接由 `apply_request_dialect` 改写成原生
@@ -4643,7 +4703,19 @@ pub fn refresh_seedance_25_video_defaults(schema: &mut Value, model_id: &str) ->
             return false;
         };
         let mut changed = false;
-        if is_seedance_25_flash_video_model(model_id) {
+        if is_seedance_26_video_model(model_id) {
+            // 2.6 的分辨率档位与 2.5 不同（标准版无 480p、Flash 无 4k），
+            // 旧绑定必须换成 2.6 自身档位，不能继续沿用 2.5 的枚举。
+            let defaults = default_operation_schema(model_id, GenerationOperation::VideoGeneration);
+            for key in ["resolution", "return_last_frame"] {
+                if let Some(definition) = defaults.pointer(&format!("/parameters/{key}"))
+                    && parameters.get(key) != Some(definition)
+                {
+                    parameters.insert(key.into(), definition.clone());
+                    changed = true;
+                }
+            }
+        } else if is_seedance_25_flash_video_model(model_id) {
             let defaults = default_operation_schema(model_id, GenerationOperation::VideoGeneration);
             let resolution = &defaults["parameters"]["resolution"];
             if parameters.get("resolution") != Some(resolution) {

@@ -92,7 +92,7 @@ import { GptImageSizeSettings } from "./GptImageSizeSettings";
 import { GPT_IMAGE_25_PROFILE, gptImage25Size, gptImage25SizeIssue } from "../../lib/gptImage25";
 import { gptImageSizeInputIssue, hasFlexibleGptImageSize } from "../../lib/gptImageSize";
 import { isSeedreamProImageModel, seedreamProSizeInfo } from "../../lib/seedreamPro";
-import { isMoyuKlingV4Model, klingV4MediaRoles } from "../../lib/klingV4";
+import { isMoyuKling45Model, isMoyuKlingV4Model, klingV4MediaRoles } from "../../lib/klingV4";
 
 import type {
   AssetKind,
@@ -2146,7 +2146,9 @@ export function VideoNodeSettings({
 }
 
 function canvasVideoModelLabel(model: { readonly displayName: string; readonly remoteModelId: string }) {
-  if (/^kling-v4\.5-preview$/i.test(model.remoteModelId)) return "Kling 4.5 Preview";
+  if (isMoyuKling45Model(model.remoteModelId)) {
+    return /preview$/i.test(model.remoteModelId) ? "Kling 4.5 Preview" : "Kling 4.5";
+  }
   if (/^kling-v4$/i.test(model.remoteModelId) && /^kling[ -]?v4$/i.test(model.displayName)) return "Kling 4.0";
   if (model.displayName === model.remoteModelId && isWan30VideoModel(model.remoteModelId)) {
     return /prime$/i.test(model.remoteModelId) ? "Wan 3.0 Prime" : "Wan 3.0";

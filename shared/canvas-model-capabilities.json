@@ -149,7 +149,7 @@
       "reason": "Atlas Cloud 当前的可灵 4.0 接口接收图片和视频，不提供画布编辑、延长或参考音频。"
     },
     {
-      "models": ["kling-v4.5-preview"],
+      "models": ["kling-v4.5-preview", "kling-v4.5", "kling-4.5-preview", "kling-4.5"],
       "modes": ["text", "first_frame", "first_last_frame"],
       "inputKinds": ["image"],
       "maxImages": 2,
@@ -204,15 +204,15 @@
       "modes": ["text", "reference", "first_frame", "last_frame", "first_last_frame", "edit", "extend"],
       "inputKinds": ["image", "video", "audio"],
       "upstreamValidatesMedia": true,
-      "reason": "HappyWan 支持单首帧、单尾帧、首尾帧和全模态参考。"
+      "reason": "HappyWan 支持单首帧、单尾帧、首尾帧和全模态参考；Prime 额外支持 4K 与 HDR（HDR 仅 4K）。"
     },
     {
-      "models": ["magi-2"],
+      "models": ["magi-2", "magi-2.5", "magi-2-5"],
       "adapters": ["moyu_v1"],
       "modes": ["text", "reference"],
       "inputKinds": ["image", "video", "audio"],
       "upstreamValidatesMedia": true,
-      "reason": "Magi-2 支持文生视频和多模态参考（图片、视频、音频）。"
+      "reason": "Magi-2 与 Magi-2.5 支持文生视频和多模态参考（图片、视频、音频）。"
     },
     {
       "prefixes": ["minimax-h3"],

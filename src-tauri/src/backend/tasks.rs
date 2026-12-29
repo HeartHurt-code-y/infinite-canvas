@@ -201,7 +201,7 @@ fn operation_schema_for_start(
     {
         match family {
             GatewayProfile::HappyWan if family.available_on(dialect) => {
-                return Some(moyu_happywan_video_operation());
+                return Some(moyu_happywan_video_operation(model_id));
             }
             GatewayProfile::Magi2 if family.available_on(dialect) => {
                 return Some(moyu_magi2_video_operation());

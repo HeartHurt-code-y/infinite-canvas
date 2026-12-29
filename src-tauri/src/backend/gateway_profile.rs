@@ -16,8 +16,8 @@ use serde_json::Value;
 
 use super::model_schema::{
     RequestDialect, is_atlascloud_kling_video_model, is_atlascloud_vidu_video_model,
-    is_pixverse_video_model, is_rd_video_model, is_seedance_draft_video_model,
-    is_sp25_per_use_video_model,
+    is_moyu_magi_video_model, is_pixverse_video_model, is_rd_video_model,
+    is_seedance_draft_video_model, is_sp25_per_use_video_model,
 };
 use super::storage::TaskExecutionRecord;
 
@@ -29,7 +29,7 @@ const RD_VIDEO_PROFILE: &str = "rd_video_v1";
 /// 魔芋 PixVerse V6/C1（根字段 + metadata 开关）。
 const MOYU_PIXVERSE_VIDEO_PROFILE: &str = "moyu_pixverse_video_v1";
 const MOYU_HAPPYWAN_VIDEO_PROFILE: &str = "moyu_happywan_video_v1";
-/// 魔芋 Magi-2（`/v2/generations`，parts 多模态参考 + 驼峰根字段）。
+/// 魔芋 Magi-2 / Magi-2.5（`/v2/generations`，parts 多模态参考 + 驼峰根字段）。
 const MOYU_MAGI2_VIDEO_PROFILE: &str = "moyu_magi2_video_v1";
 /// 魔芋 Seedance 2.5 草稿样片（draft_task 晋升合同）。
 const MOYU_SEEDANCE_DRAFT_PROFILE: &str = "moyu_seedance_25_draft_v1";
@@ -54,7 +54,7 @@ pub(crate) enum GatewayProfile {
     /// 魔芋 PixVerse V6/C1。
     PixVerse,
     HappyWan,
-    /// 魔芋 Magi-2。
+    /// 魔芋 Magi-2 / Magi-2.5。
     Magi2,
     /// 魔芋 Seedance 2.5 草稿样片。
     SeedanceDraft,
@@ -133,7 +133,7 @@ impl GatewayProfile {
             GatewayProfile::HappyWan => ["happywan", "happywan-prime"]
                 .iter()
                 .any(|id| model_id.eq_ignore_ascii_case(id)),
-            GatewayProfile::Magi2 => model_id.eq_ignore_ascii_case("magi-2"),
+            GatewayProfile::Magi2 => is_moyu_magi_video_model(model_id),
             GatewayProfile::SeedanceDraft => is_seedance_draft_video_model(model_id),
             // 连接决定协议；不能把同名型号在其他供应商上的协议改成饭众烟。
             GatewayProfile::FzyVideo => false,

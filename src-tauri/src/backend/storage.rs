@@ -18,6 +18,7 @@ use super::{
     model_schema::{
         MOYU_KLING_IMAGE_PROFILE,
         RequestDialect, SEEDANCE_25_FLASH_DISPLAY_NAME, SEEDANCE_25_FLASH_MODEL,
+        SEEDANCE_26_FLASH_DISPLAY_NAME, SEEDANCE_26_FLASH_MODEL,
         default_model_schema, operations_from_schema,
         provider_scoped_model_definition_id, refresh_gemini_image_parameter_defaults,
         refresh_legacy_image_parameter_defaults, schema_for_enabled_operations,
@@ -693,6 +694,12 @@ impl Storage {
                 SEEDANCE_25_FLASH_DISPLAY_NAME,
                 Some(SEEDANCE_25_FLASH_MODEL),
                 default_model_schema(SEEDANCE_25_FLASH_MODEL, &[GenerationOperation::VideoGeneration]),
+            ),
+            (
+                SEEDANCE_26_FLASH_MODEL,
+                SEEDANCE_26_FLASH_DISPLAY_NAME,
+                Some(SEEDANCE_26_FLASH_MODEL),
+                default_model_schema(SEEDANCE_26_FLASH_MODEL, &[GenerationOperation::VideoGeneration]),
             ),
         ];
 
