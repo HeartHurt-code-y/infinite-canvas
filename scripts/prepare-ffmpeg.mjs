@@ -81,21 +81,27 @@ async function ensureMacHDiffPatch(destDir) {
   }
 }
 
-function ffmpegDownloadUrl() {
+function ffmpegDownloadUrls() {
   if (process.platform === "win32") {
-    return "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
+    return ["https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"];
   }
   if (process.platform === "darwin" && process.arch === "x64") {
-    return "https://evermeet.cx/ffmpeg/getrelease/zip";
+    return [
+      "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-x64",
+      "https://evermeet.cx/ffmpeg/getrelease/zip",
+    ];
   }
   if (process.platform === "darwin" && process.arch === "arm64") {
-    return "https://www.osxexperts.net/ffmpeg80arm.zip";
+    return [
+      "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-arm64",
+      "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/snapshot/ffmpeg.zip",
+    ];
   }
   if (process.platform === "linux" && process.arch === "x64") {
-    return "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz";
+    return ["https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz"];
   }
   if (process.platform === "linux" && process.arch === "arm64") {
-    return "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-arm64-static.tar.xz";
+    return ["https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-arm64-static.tar.xz"];
   }
   throw new Error(`当前平台不支持自动内置 ffmpeg：${process.platform}/${process.arch}`);
 }
@@ -129,17 +135,45 @@ function requireFFprobeBundle() {
 ///   - darwin/arm64 → osxexperts.net（Apple Silicon 原生）
 /// 补下载是**非致命**的：失败只告警，不中断安装包构建；应用侧会用
 /// `ffmpeg -i` 解析媒体元数据兜底（见 src-tauri/src/backend/composer.rs）。
-function ffprobeDownloadUrl() {
+function ffprobeDownloadUrls() {
   if (process.platform !== "darwin") {
-    return null;
+    return [];
   }
   if (process.arch === "arm64") {
-    return "https://www.osxexperts.net/ffprobe80arm.zip";
+    return [
+      "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffprobe-darwin-arm64",
+      "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffprobe.zip",
+    ];
   }
   if (process.arch === "x64") {
-    return "https://evermeet.cx/ffmpeg/getrelease/ffprobe/zip";
+    return [
+      "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffprobe-darwin-x64",
+      "https://evermeet.cx/ffmpeg/getrelease/ffprobe/zip",
+    ];
   }
-  return null;
+  return [];
+}
+
+async function fetchFirstAvailable(urls, label) {
+  let lastError = null;
+  for (const url of urls) {
+    try {
+      console.log(`[ffmpeg:prepare] 下载 ${label}：${url}`);
+      const response = await fetch(url, { signal: AbortSignal.timeout(120_000) });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (bytes.length === 0) {
+        throw new Error("下载内容为空");
+      }
+      return { url, bytes };
+    } catch (error) {
+      lastError = error;
+      console.warn(`[ffmpeg:prepare] 源 ${url} 不可用（${error.message}），尝试下一个备源...`);
+    }
+  }
+  throw lastError ?? new Error(`所有 ${label} 下载源均失败`);
 }
 
 function probeVersion(binaryPath) {
@@ -183,35 +217,32 @@ function probeBinary(binaryPath, expectedPrefix) {
 /// 任何失败都只告警：ffmpeg 已经可用，为了一个第三方源不可用就中断整个
 /// 安装包构建是不划算的；应用侧会退回 `ffmpeg -i` 解析元数据。
 async function fetchDarwinFFprobe(ffprobePath) {
-  const url = ffprobeDownloadUrl();
-  if (!url) {
+  const urls = ffprobeDownloadUrls();
+  if (urls.length === 0) {
     console.warn(
       `[ffmpeg:prepare] 未为 darwin/${process.arch} 配置 ffprobe 源，跳过（应用将用 ffmpeg -i 兜底）`,
     );
     return false;
   }
   const tempRoot = path.join(destination, ".prepare-ffprobe");
-  const archivePath = path.join(tempRoot, "ffprobe.zip");
   const extractDir = path.join(tempRoot, "out");
   try {
-    console.log(`[ffmpeg:prepare] 补下载 macOS ffprobe：${url}`);
-    const response = await fetch(url);
-    if (!response.ok) {
-      throw new Error(`下载失败：HTTP ${response.status}`);
-    }
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length === 0) {
-      throw new Error("下载内容为空");
-    }
+    const { url, bytes } = await fetchFirstAvailable(urls, "macOS ffprobe");
     rmSync(tempRoot, { recursive: true, force: true });
     mkdirSync(extractDir, { recursive: true });
-    writeFileSync(archivePath, bytes);
-    extractArchive(archivePath, extractDir);
-    const candidate = path.join(extractDir, ffprobeName());
-    if (!existsSync(candidate)) {
-      throw new Error(`压缩包中缺少 ${ffprobeName()}`);
+    const pathname = new URL(url).pathname;
+    if (isArchivePath(pathname)) {
+      const archivePath = path.join(tempRoot, path.basename(pathname));
+      writeFileSync(archivePath, bytes);
+      extractArchive(archivePath, extractDir);
+      const candidate = path.join(extractDir, ffprobeName());
+      if (!existsSync(candidate)) {
+        throw new Error(`压缩包中缺少 ${ffprobeName()}`);
+      }
+      cpSync(candidate, ffprobePath);
+    } else {
+      writeFileSync(ffprobePath, bytes);
     }
-    cpSync(candidate, ffprobePath);
     chmodSync(ffprobePath, 0o755);
     ensureMacExecutableSignature(ffprobePath);
     console.log(
@@ -333,7 +364,7 @@ function extractArchive(archivePath, extractDir) {
 
 async function prepare() {
   if (existsSync(destination)) await assertComponentRoot(destination, root);
-  const ffmpegDownloadUrlValue = ffmpegDownloadUrl();
+  const ffmpegUrls = ffmpegDownloadUrls();
   const force = process.argv.includes("--force");
   const ffmpegPath = path.join(destination, ffmpegName());
   const ffprobePath = path.join(destination, ffprobeName());
@@ -388,35 +419,33 @@ async function prepare() {
 
   console.log("[ffmpeg:prepare] 准备内置 FFmpeg 引擎");
   const tempRoot = path.join(destination, ".prepare");
-  const archiveName = new URL(ffmpegDownloadUrlValue).pathname.split("/").pop() || "ffmpeg-archive";
-  const archivePath = path.join(tempRoot, archiveName);
   const extractDir = path.join(tempRoot, "out");
   try {
     rmSync(tempRoot, { recursive: true, force: true });
     mkdirSync(extractDir, { recursive: true });
 
-    console.log(`[ffmpeg:prepare] 下载 ${ffmpegDownloadUrlValue}`);
-    // Node 22+ 全局 fetch；下载失败会抛错并中断构建。
-    const response = await fetch(ffmpegDownloadUrlValue);
-    if (!response.ok) {
-      throw new Error(`下载失败：HTTP ${response.status}`);
-    }
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length === 0) {
-      throw new Error("下载内容为空");
-    }
-    writeFileSync(archivePath, bytes);
+    const { url: ffmpegDownloadUrlValue, bytes } = await fetchFirstAvailable(ffmpegUrls, "FFmpeg");
     console.log(`[ffmpeg:prepare] 下载完成：${(bytes.length / 1024 / 1024).toFixed(1)} MiB`);
 
-    extractArchive(archivePath, extractDir);
-    const { ffmpeg, ffprobe } = entryBinaries(extractDir);
-
     mkdirSync(destination, { recursive: true });
-    cpSync(ffmpeg, ffmpegPath);
-    if (ffprobe) {
-      cpSync(ffprobe, ffprobePath);
-    } else if (existsSync(ffprobePath)) {
-      rmSync(ffprobePath, { force: true });
+    const pathname = new URL(ffmpegDownloadUrlValue).pathname;
+    if (isArchivePath(pathname)) {
+      const archiveName = pathname.split("/").pop() || "ffmpeg-archive";
+      const archivePath = path.join(tempRoot, archiveName);
+      writeFileSync(archivePath, bytes);
+      extractArchive(archivePath, extractDir);
+      const { ffmpeg, ffprobe } = entryBinaries(extractDir);
+      cpSync(ffmpeg, ffmpegPath);
+      if (ffprobe) {
+        cpSync(ffprobe, ffprobePath);
+      } else if (existsSync(ffprobePath)) {
+        rmSync(ffprobePath, { force: true });
+      }
+    } else {
+      writeFileSync(ffmpegPath, bytes);
+      if (existsSync(ffprobePath)) {
+        rmSync(ffprobePath, { force: true });
+      }
     }
     if (process.platform !== "win32") {
       chmodSync(ffmpegPath, 0o755);
