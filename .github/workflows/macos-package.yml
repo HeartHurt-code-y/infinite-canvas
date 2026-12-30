@@ -194,6 +194,21 @@ jobs:
           echo "manifest_path=$delta_out/manifest.json" >> "$GITHUB_OUTPUT"
           echo "objects_dir=$delta_out/objects" >> "$GITHUB_OUTPUT"
 
+      - name: Upload installer artifacts
+        id: upload-artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: infinite-canvas-macos-${{ inputs.architecture || 'arm64' }}-${{ github.sha }}
+          path: |
+            src-tauri/target/release/bundle/pkg/*.pkg
+            src-tauri/target/release/bundle/release-staging/*/darwin-*/full/*.app.tar.gz
+            src-tauri/target/release/bundle/release-staging/*/darwin-*/full/*.app.tar.gz.sig
+            src-tauri/target/release/bundle/release-staging/*/darwin-*/full/latest.json
+            src-tauri/target/release/bundle/helper/install-macos.sh
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
       - name: Publish macOS release & update feed to GitHub Releases
         if: inputs.publish != false
         env:
@@ -218,22 +233,7 @@ jobs:
             --channel "$platform" \
             --version "$version" \
             --notes "$notes" \
-            "${extra_args[@]}"
-
-      - name: Upload installer artifacts
-        id: upload-artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: infinite-canvas-macos-${{ inputs.architecture || 'arm64' }}-${{ github.sha }}
-          path: |
-            src-tauri/target/release/bundle/pkg/*.pkg
-            src-tauri/target/release/bundle/release-staging/*/darwin-*/full/*.app.tar.gz
-            src-tauri/target/release/bundle/release-staging/*/darwin-*/full/*.app.tar.gz.sig
-            src-tauri/target/release/bundle/release-staging/*/darwin-*/full/latest.json
-            src-tauri/target/release/bundle/helper/install-macos.sh
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
+            ${extra_args[@]+"${extra_args[@]}"}
 
       - name: Publish artifact download links
         if: success()
