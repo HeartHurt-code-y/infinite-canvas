@@ -65,7 +65,7 @@ jobs:
           cache-on-failure: true
 
       - name: Cache prepared macOS FFmpeg and hpatchz
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: src-tauri/resources/ffmpeg
           key: macos-runtime-ffmpeg-hpatchz-v1-${{ runner.os }}-${{ inputs.architecture || 'arm64' }}-${{ hashFiles('scripts/prepare-ffmpeg.mjs', 'scripts/macos-runtime-signature.mjs') }}
@@ -101,7 +101,12 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build macOS installer
-        run: bun run tauri:build
+        run: |
+          if [ -z "${APPLE_CERTIFICATE:-}" ]; then
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
+            export APPLE_SIGNING_IDENTITY="-"
+          fi
+          bun run tauri:build
         env:
           CI: true
           CARGO_BUILD_JOBS: 3
