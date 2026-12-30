@@ -32,6 +32,7 @@ import type {
   MediaLibraryKind,
   ModelOperationSchema,
   PromptSegment,
+  PromptGeminiPart,
   StartGenerationCommand,
 } from "../../lib/backend";
 import {
@@ -117,6 +118,8 @@ export interface CreateRecord {
    * 文本生成没有媒体产物，正文就是交付物；媒体任务这里是 null。
    */
   readonly textOutput: string | null;
+  /** Gemini 原生响应中可原样回传的模型 parts（含 thoughtSignature）。 */
+  readonly geminiParts?: readonly PromptGeminiPart[] | undefined;
   readonly agentRequest?: CreateAgentRequest;
   readonly agentSuggestions?: readonly string[];
   readonly agentOutputType?: CreateAgentPlan["type"] | undefined;
@@ -480,11 +483,12 @@ function pollDelayMs(attempt: number): number {
   return Math.min(6000, 1500 + attempt * 750);
 }
 
-function recordTextOutput(sourceNodeId: string, raw: string | null) {
+function recordTextOutput(sourceNodeId: string, raw: string | null, geminiParts?: readonly PromptGeminiPart[]) {
   if (sourceNodeId.startsWith(AGENT_DRAFT_PREFIX)) return { textOutput: null };
-  if (!sourceNodeId.startsWith(AGENT_PLAN_PREFIX)) return { textOutput: raw };
+  const parts = geminiParts?.length ? { geminiParts } : {};
+  if (!sourceNodeId.startsWith(AGENT_PLAN_PREFIX)) return { textOutput: raw, ...parts };
   const plan = recordedAgentPlan(raw);
-  return { textOutput: plan?.response ?? raw, agentOutputType: plan?.type,
+  return { textOutput: plan?.response ?? raw, ...parts, agentOutputType: plan?.type,
     agentSuggestions: plan?.suggestions ?? [], agentStepCount: plan?.steps?.length,
     agentMediaSteps: plan ? agentMediaSteps(plan) : undefined };
 }
@@ -595,7 +599,8 @@ export function useCreateSession(canvasId = CREATE_CANVAS_ID, sourceNodeId = CRE
           outputName: summary.outputName ?? null,
           createdAt: summary.createdAt,
           results: toResultItems(detail),
-          ...recordTextOutput(summary.sourceNodeId, detail.textOutput?.optimizedPrompt ?? detail.textOutput?.rawModelOutput ?? null),
+          ...recordTextOutput(summary.sourceNodeId, detail.textOutput?.optimizedPrompt ?? detail.textOutput?.rawModelOutput ?? null,
+            detail.textOutput?.geminiParts),
           ...(agent ? { agentRequest: agent } : {}),
           error: detail.finalError ?? null,
           expectedCount: expected,
@@ -694,7 +699,8 @@ export function useCreateSession(canvasId = CREATE_CANVAS_ID, sourceNodeId = CRE
                       status: detail.summary.status,
                       canCancelUpstream: detail.summary.canCancelUpstream,
                       results: toResultItems(detail),
-                      ...recordTextOutput(record.sourceNodeId, detail.textOutput?.optimizedPrompt ?? detail.textOutput?.rawModelOutput ?? null),
+                      ...recordTextOutput(record.sourceNodeId, detail.textOutput?.optimizedPrompt ?? detail.textOutput?.rawModelOutput ?? null,
+                        detail.textOutput?.geminiParts),
                       error: detail.finalError ?? null,
                       expectedCount: countExpected(detail),
                     }

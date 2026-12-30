@@ -406,15 +406,10 @@ fn parse_upload_id(response: &CapturedHttpResponse, id_field: &str) -> BackendRe
 }
 
 pub(super) fn ambiguous_submission_error(error: BackendError) -> BackendError {
-    if matches!(
+    super::wrap_ambiguous_paid_submission(
         error,
-        BackendError::Validation { .. } | BackendError::Url(_)
-    ) {
-        return error;
-    }
-    BackendError::protocol(
-        "PixVerse 提交结果无法确认，平台可能已受理；请先核对远程任务，避免重复扣费",
-        json!({ "ambiguousPaidSubmission": true, "source": error.runtime_record() }),
+        "PixVerse 提交结果无法确认",
+        "，平台可能已受理；请先核对远程任务，避免重复扣费",
     )
 }
 

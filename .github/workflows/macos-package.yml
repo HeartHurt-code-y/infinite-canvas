@@ -2,27 +2,40 @@ name: macOS Package
 
 on:
   workflow_dispatch:
+    inputs:
+      architecture:
+        description: Target macOS architecture
+        type: choice
+        options:
+          - arm64
+          - x64
+        default: arm64
+      publish:
+        description: Publish signed macOS PKG, updater archive, delta, and latest.json to GitHub Releases
+        type: boolean
+        default: true
+      notes:
+        description: Release notes written into darwin-<arch>-latest.json
+        type: string
+        default: ""
 
 permissions:
-  contents: read
+  contents: write
   actions: read
 
 jobs:
   build-macos:
-    name: Build macOS Installer
-    runs-on: macos-15
-    timeout-minutes: 60
+    name: Build & Publish macOS Installer (${{ inputs.architecture || 'arm64' }})
+    runs-on: ${{ inputs.architecture == 'x64' && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: 120
     outputs:
       artifact_url: ${{ steps.publish-artifact-links.outputs.artifact_url }}
       artifact_name: ${{ steps.publish-artifact-links.outputs.artifact_name }}
       run_url: ${{ steps.publish-artifact-links.outputs.run_url }}
 
-    # Developer ID 是可选的；项目固定采用无 Apple 公证的发布流程。
     env:
-      # --- 签名（Developer ID Application）---
       APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
       APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      # --- 应用内热更新签名（minisign）---
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
@@ -30,7 +43,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      # 标准 macOS 构建机的磁盘空间有限，内置引擎和 Rust target 容易占满。
       - name: Free disk space
         run: |
           df -h /
@@ -40,77 +52,63 @@ jobs:
           df -h /
 
       - name: Install project dependencies
+        id: install-dependencies
         uses: ./.github/actions/install-dependencies
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy,rustfmt
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          cache-on-failure: true
 
-      # Developer ID 证书只影响**能否对外分发**（Gatekeeper），与钥匙串无关：
-      # 凭据已改为存放在应用数据目录的明文 JSON，macOS 上不再碰钥匙串。
-      # 配了证书就正式签名；没配则构建出的包会因缺少签名而在此后步骤明确失败。
-      # 证书与口令已在 job 级 env 里，这里不必重复声明（重复声明反而容易出现不一致）。
+      - name: Cache prepared macOS FFmpeg and hpatchz
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/resources/ffmpeg
+          key: macos-runtime-ffmpeg-hpatchz-v1-${{ runner.os }}-${{ inputs.architecture || 'arm64' }}-${{ hashFiles('scripts/prepare-ffmpeg.mjs', 'scripts/macos-runtime-signature.mjs') }}
+
       - name: Import Apple signing certificate
         if: env.APPLE_CERTIFICATE != ''
         run: |
           KEYCHAIN_PATH="$RUNNER_TEMP/signing.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
-
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          # -lut 3600：临时钥匙串 1 小时后自动锁定，构建结束后不必依赖清理步骤。
           security set-keychain-settings -lut 3600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          # 把临时钥匙串放到搜索列表最前。必须显式限定为「用户域 + 登录钥匙串 + 临时钥匙串」，
-          # 不能直接用 `security list-keychains` 的输出：它可能带出系统钥匙串，
-          # 而 system.keychain 会让后续 codesign 直接报错。
           security list-keychains -d user -s "$KEYCHAIN_PATH" "$HOME/Library/Keychains/login.keychain-db"
-
           printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
           security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN_PATH" \
             -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           rm -f "$RUNNER_TEMP/certificate.p12"
-          # 不给这一行，codesign 在 CI 上会卡在 GUI 授权提示上直到超时。
           security set-key-partition-list -S apple-tool:,apple:,codesign: \
             -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" > /dev/null
-
           security find-identity -v -p codesigning
 
-      # 身份解析是**可选**的，不再是硬性要求：
-      #   - 配了证书 secret → 导入后用 Developer ID 正式签名（可对外分发）；
-      #   - 没配 → tauri.conf.json 的 signingIdentity:"-" 会让 Tauri 做 **ad-hoc 签名**。
-      # ad-hoc 是合法基线：它让 bundle 具备**自洽**的签名（否则 Tauri 在没有身份时整段跳过，
-      # 产出的未签名 bundle 在 macOS 上会被报成「已损坏，无法打开」——这正是用户遇到的现象）。
-      # ad-hoc 的代价只是别的用户需要清一次隔离属性，见 install-macos.sh。
-      # 身份选择逻辑与回归用例见 scripts/macos-signing-identity.mjs。
       - name: Resolve macOS signing identity
         run: bun scripts/macos-signing-identity.mjs
 
-      # 无公证是固定发布约定，报告 Gatekeeper 的首次安装边界。
       - name: Report signing scope
         run: |
-          source_kind="${INFINITE_CANVAS_SIGNING_IDENTITY_SOURCE:-none}"
+          source_kind="${INFINITE_CANVAS_SIGNING_IDENTITY_SOURCE:-ad-hoc}"
           {
             echo "### macOS 分发就绪度"
-            echo "- 签名身份：\`${APPLE_SIGNING_IDENTITY:-<none>}\`（类型：\`${source_kind}\`）"
-            echo "- Apple 公证：按项目约定不执行。"
-            echo "- 首次安装可能被 Gatekeeper 拦截；请按 scripts/install-macos.sh 的指引处理。"
+            echo "- 架构：\`${{ inputs.architecture || 'arm64' }}\`"
+            echo "- 签名身份：\`${APPLE_SIGNING_IDENTITY:--}\`（类型：\`${source_kind}\`）"
+            echo "- Apple 公证：按项目约定不执行；首次安装可按随附 \`install-macos.sh\` 处理 Gatekeeper。"
           } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build macOS installer
         run: bun run tauri:build
         env:
           CI: true
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
-      # 构建后再验一次产物本身：Authority 不是 ad-hoc、designated requirement 里
-      # 没有 cdhash。上一步只保证解析出了身份，这一步保证身份真的签进了包。
       - name: Verify signed bundle
         run: |
-          # productName 为中文「无限画布」，直接按路径取，避免 find 的转义问题；
-          # 取不到时回退到 glob，保证改名后这一步不会静默跳过。
           app_path="src-tauri/target/release/bundle/macos/无限画布.app"
           if [ ! -d "$app_path" ]; then
             app_path="$(find src-tauri/target/release/bundle/macos -maxdepth 1 -name '*.app' -print -quit 2>/dev/null || true)"
@@ -119,66 +117,135 @@ jobs:
             echo "::error::未找到构建出的 .app，无法校验签名身份"
             exit 1
           fi
+          test -x "$app_path/Contents/Resources/ffmpeg/hpatchz"
           bash -n scripts/unlock-installed-macos-app.sh
           bash scripts/unlock-installed-macos-app.sh --help >/dev/null
           cmp scripts/unlock-installed-macos-app.sh "$app_path/Contents/Resources/unlock-installed-macos-app.sh"
           chmod +x scripts/verify-macos-bundle.sh
           scripts/verify-macos-bundle.sh "$app_path"
 
-      # 兼容旧版的独立安装修复脚本；新包的解锁脚本已在 .app 内。
       - name: Stage unsigned-install helper
         run: |
           mkdir -p src-tauri/target/release/bundle/helper
           cp scripts/install-macos.sh src-tauri/target/release/bundle/helper/
 
-      # Signing finishes here. Keep this artifact pending until the
-      # matching Windows bridge package is ready for one explicit shared-feed promotion.
-      - name: Stage versioned updater archive
+      - name: Stage versioned updater archive and PKG
         run: bun run update:stage:macos
+
+      - name: Build signed macOS HDiffPatch+Zstd delta if previous GitHub release exists
+        id: mac-delta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          version="$(bun -p "require('./package.json').version")"
+          arch="$(bun -p "process.arch")"
+          platform="$( [ "$arch" = "arm64" ] && echo "darwin-aarch64" || echo "darwin-x86_64" )"
+          staged="src-tauri/target/release/bundle/release-staging/$version/$platform/full"
+          feed_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/updates/${platform}-latest.json"
+          work="$RUNNER_TEMP/mac-delta-work"
+          mkdir -p "$work"
+          if ! curl -fsSL --retry 3 --retry-delay 2 "$feed_url" -o "$work/prev-latest.json"; then
+            echo "未找到线上 ${platform}-latest.json，本次 ${version} 作为首个 macOS 基线包发布（已内置 hpatchz，下个版本起自动启用 HDiffPatch+Zstd 二进制差分）。"
+            echo "has_delta=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base_version="$(bun -e "const f=JSON.parse(require('fs').readFileSync('$work/prev-latest.json','utf8')); console.log(f.version ?? '');")"
+          base_url="$(bun -e "const f=JSON.parse(require('fs').readFileSync('$work/prev-latest.json','utf8')); console.log(f.platforms?.['$platform']?.url ?? '');")"
+          base_sig="$(bun -e "const f=JSON.parse(require('fs').readFileSync('$work/prev-latest.json','utf8')); console.log(f.platforms?.['$platform']?.signature ?? '');")"
+          if [ -z "$base_version" ] || [ -z "$base_url" ] || [ -z "$base_sig" ] || [ "$base_version" = "$version" ]; then
+            echo "线上基线版本（${base_version:-none}）不早于目标版本 ${version}，跳过差分生成。"
+            echo "has_delta=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "发现上一版 macOS 基线 ${base_version}，下载并验签..."
+          curl -fsSL --retry 3 --retry-delay 2 "$base_url" -o "$work/base.app.tar.gz"
+          printf '%s\n' "$base_sig" > "$work/base.app.tar.gz.sig"
+          bun -e "
+            import { readFileSync } from 'node:fs';
+            import { verifyUpdaterSignature } from './scripts/verify-updater-signature.mjs';
+            const pubkey = JSON.parse(readFileSync('src-tauri/tauri.conf.json','utf8')).plugins.updater.pubkey;
+            await verifyUpdaterSignature('$work/base.app.tar.gz', '$work/base.app.tar.gz.sig', pubkey);
+          "
+          mkdir -p "$work/base" "$work/target"
+          tar -xzf "$work/base.app.tar.gz" -C "$work/base"
+          target_archive="$(find "$staged" -maxdepth 1 -name '*_'"$version"'_*.app.tar.gz' -print -quit)"
+          tar -xzf "$target_archive" -C "$work/target"
+          delta_out="$staged/mac-delta"
+          rm -rf "$delta_out"
+          bun scripts/mac-delta-manifest.mjs "$work/base/无限画布.app" "$work/target/无限画布.app" "$base_version" "$version" "$delta_out" "$platform"
+          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD-}"
+          bun run tauri signer sign --app-version "$version" "$delta_out/manifest.json"
+          bun -e "
+            import { readFileSync } from 'node:fs';
+            import { verifyUpdaterSignature } from './scripts/verify-updater-signature.mjs';
+            const pubkey = JSON.parse(readFileSync('src-tauri/tauri.conf.json','utf8')).plugins.updater.pubkey;
+            await verifyUpdaterSignature('$delta_out/manifest.json', '$delta_out/manifest.json.sig', pubkey);
+          "
+          echo "has_delta=true" >> "$GITHUB_OUTPUT"
+          echo "manifest_path=$delta_out/manifest.json" >> "$GITHUB_OUTPUT"
+          echo "objects_dir=$delta_out/objects" >> "$GITHUB_OUTPUT"
+
+      - name: Publish macOS release & update feed to GitHub Releases
+        if: inputs.publish != false
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          version="$(bun -p "require('./package.json').version")"
+          arch="$(bun -p "process.arch")"
+          platform="$( [ "$arch" = "arm64" ] && echo "darwin-aarch64" || echo "darwin-x86_64" )"
+          staged="src-tauri/target/release/bundle/release-staging/$version/$platform/full"
+          notes="${RELEASE_NOTES:-无限画布 ${version}：macOS 原生安装包（内置 FFmpeg 与 HDiffPatch+Zstd 差分引擎）。}"
+          extra_args=()
+          if [ "${{ steps.mac-delta.outputs.has_delta }}" = "true" ]; then
+            extra_args+=(--mac-delta-manifest "${{ steps.mac-delta.outputs.manifest_path }}")
+            extra_args+=(--mac-delta-objects-dir "${{ steps.mac-delta.outputs.objects_dir }}")
+          fi
+          bun scripts/publish-github-updates.mjs \
+            --bundle-dir "$staged" \
+            --platform "$platform" \
+            --channel "$platform" \
+            --version "$version" \
+            --notes "$notes" \
+            "${extra_args[@]}"
 
       - name: Upload installer artifacts
         id: upload-artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: infinite-canvas-macos-${{ github.sha }}
+          name: infinite-canvas-macos-${{ inputs.architecture || 'arm64' }}-${{ github.sha }}
           path: |
             src-tauri/target/release/bundle/pkg/*.pkg
-            src-tauri/target/release/bundle/macos/*.app.tar.gz
-            src-tauri/target/release/bundle/macos/*.app.tar.gz.sig
             src-tauri/target/release/bundle/release-staging/*/darwin-*/full/*.app.tar.gz
             src-tauri/target/release/bundle/release-staging/*/darwin-*/full/*.app.tar.gz.sig
             src-tauri/target/release/bundle/release-staging/*/darwin-*/full/latest.json
             src-tauri/target/release/bundle/helper/install-macos.sh
           if-no-files-found: error
-          retention-days: 30
+          compression-level: 0
+          retention-days: 14
 
       - name: Publish artifact download links
         if: success()
         id: publish-artifact-links
         env:
           ARTIFACT_URL: ${{ steps.upload-artifacts.outputs.artifact-url }}
-          ARTIFACT_NAME: infinite-canvas-macos-${{ github.sha }}
+          ARTIFACT_NAME: infinite-canvas-macos-${{ inputs.architecture || 'arm64' }}-${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           {
             echo "run_url=${RUN_URL}"
-            if [ -n "${ARTIFACT_URL}" ]; then
-              echo "artifact_url=${ARTIFACT_URL}"
-              echo "artifact_name=${ARTIFACT_NAME}"
-            else
-              echo "artifact_url="
-              echo "artifact_name="
-            fi
+            echo "artifact_url=${ARTIFACT_URL:-}"
+            echo "artifact_name=${ARTIFACT_NAME}"
           } >> "$GITHUB_OUTPUT"
-
           {
-            echo "## macOS 包已构建完成 ✅"
+            echo "## macOS 包已构建并发布 ✅"
             echo "- [本次运行页面](${RUN_URL})"
-            echo ""
-            echo "### 可下载产物"
-            if [ -n "${ARTIFACT_URL}" ]; then
+            if [ -n "${ARTIFACT_URL:-}" ]; then
               echo "- [${ARTIFACT_NAME}](${ARTIFACT_URL})"
-            else
-              echo "- 未检索到上传产物链接，请检查上一步 Upload installer artifacts。"
             fi
           } >> "$GITHUB_STEP_SUMMARY"

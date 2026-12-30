@@ -530,9 +530,12 @@ const providerCallRecordSchema = v.looseObject({
   runtimeError: v.unknown(),
 });
 
+const geminiPartsSchema = v.optional(v.array(v.record(v.string(), v.unknown())));
+
 const textGenerationOutputRecordSchema = v.looseObject({
   optimizedPrompt: v.string(),
   rawModelOutput: v.string(),
+  geminiParts: geminiPartsSchema,
 });
 
 export const generationTaskDetailSchema = v.looseObject({
@@ -588,6 +591,7 @@ export const canvasDocumentSummariesSchema = v.array(canvasDocumentSummarySchema
 export const optimizedPromptResultSchema = v.looseObject({
   optimizedPrompt: v.string(),
   rawModelOutput: v.string(),
+  geminiParts: geminiPartsSchema,
 }) satisfies v.GenericSchema<OptimizedPromptResult>;
 
 export const translateCanvasTextResultSchema = v.looseObject({
@@ -797,6 +801,17 @@ export const generalSettingsSchema = v.looseObject({
   computerAuthorizedApps: v.optional(v.array(authorizedComputerAppSchema), []),
   cacheLimitMb: v.number(),
   cacheDirectory: v.optional(nullableStringSchema),
+  defaultProjectRoot: v.optional(nullableStringSchema),
+  previousProjectRoots: v.optional(v.array(v.string())),
+});
+
+export const projectCacheEntrySchema = v.looseObject({
+  canvasId: v.string(),
+  title: v.string(),
+  usedBytes: v.number(),
+  fileCount: v.number(),
+  updatedAt: v.string(),
+  busy: v.boolean(),
 });
 
 export const cacheStatusSchema = v.looseObject({
@@ -808,6 +823,8 @@ export const cacheStatusSchema = v.looseObject({
   defaultDirectory: v.string(),
   customDirectory: v.optional(nullableStringSchema),
   limitMb: v.number(),
+  directoryAvailable: v.optional(v.boolean(), true),
+  projectCaches: v.optional(v.array(projectCacheEntrySchema), []),
 });
 
 export const diagnosticExportResultSchema = v.looseObject({

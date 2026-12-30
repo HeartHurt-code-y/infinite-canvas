@@ -10,6 +10,7 @@ import { DOUBAO_TTS_REQUEST_PROFILE } from "../../lib/providerAdapters";
 import { listAudioProviderVoices } from "../workspace/CanvasAudioLibrary";
 import { CreateModeSelect } from "./CreateModeSelect";
 import { CreatePopover } from "./CreateParamControls";
+import { CreateReferenceImage } from "./CreateReferenceImage";
 import { CreateSelect } from "./CreateSelect";
 import { CreateVoicePicker } from "./CreateVoicePicker";
 import { JimengIcon } from "./JimengIcon";
@@ -65,7 +66,7 @@ function ReferenceSlot({ label, reference, anchorRef, onClick, onRemove }: {
   return <div className="create-special-slot" data-filled={Boolean(reference)}>
     <button type="button" ref={anchorRef} className="create-special-slot__main" aria-label={label}
       data-tooltip={reference?.name} onClick={onClick}>
-      {reference && src && reference.mediaType === "image" ? <img src={src} draggable={false} alt="" />
+      {reference && reference.mediaType === "image" ? <CreateReferenceImage reference={reference} iconSize="sm" />
         : reference && src && reference.mediaType === "video" ? <video src={src} muted preload="metadata" />
           : <>{reference ? <AudioLines size={20} /> : <Plus size={17} />}<span>{reference?.name ?? label}</span></>}
     </button>

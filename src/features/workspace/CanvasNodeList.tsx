@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, LoaderCircle, Minus, Navigation, TriangleAlert } from "lucide-react";
+import { Check, CheckSquare, LoaderCircle, Minus, Navigation, Star, TriangleAlert, X } from "lucide-react";
 import { useEscapeHandler } from "../../components/escapeArbiter";
 import { ImeInput } from "../../components/ImeTextField";
 import { toMediaProxyUrl } from "../../lib/mediaProxy";
@@ -61,9 +61,35 @@ export interface CanvasNodeListProps {
 }
 
 const VIEW_KEY = "canvas-node-list-view";
+const RATING_KEY = "canvas-node-list-ratings";
 const VIEWS = [["grid", "宫格", "layout-window"], ["list", "列表", "icon-list-bullets"]] as const;
+const RATINGS = [5, 4, 3, 2, 1] as const;
 const MENU_CLASS = "canvas-node-list-menu";
 const COLLATOR = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
+
+function readNodeRatings(): Record<string, number> {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(RATING_KEY) ?? "{}");
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const out: Record<string, number> = {};
+    for (const [key, value] of Object.entries(raw)) {
+      if (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 5) {
+        out[key] = value;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeNodeRatings(ratings: Record<string, number>) {
+  try {
+    localStorage.setItem(RATING_KEY, JSON.stringify(ratings));
+  } catch {
+    /* ignore storage errors */
+  }
+}
 
 function nodeTitle(node: CanvasDrawerNode) {
   return node.name.trim() || "未命名节点";
@@ -80,13 +106,18 @@ function NodeThumbnail({ node }: { readonly node: CanvasDrawerNode }) {
   </span>;
 }
 
-function NodeRow({ node, selected, view, referenceSelection, onLocate, onPick, onRename, onAction }: {
+function NodeRow({ node, selected, view, rating, batchMode, batchChecked, referenceSelection, onLocate, onPick, onToggleBatch, onRate, onRename, onAction }: {
   readonly node: CanvasDrawerNode;
   readonly selected: boolean;
   readonly view: View;
+  readonly rating: number;
+  readonly batchMode: boolean;
+  readonly batchChecked: boolean;
   readonly referenceSelection: CanvasNodeListProps["referenceSelection"];
   readonly onLocate: () => void;
   readonly onPick: () => void;
+  readonly onToggleBatch: () => void;
+  readonly onRate: (value: number) => void;
   readonly onRename: CanvasNodeListProps["onRenameNode"];
   readonly onAction: CanvasNodeListProps["onNodeAction"];
 }) {
@@ -119,7 +150,7 @@ function NodeRow({ node, selected, view, referenceSelection, onLocate, onPick, o
   };
 
   return <li className="canvas-node-list__node" data-node-list-key={node.id}
-    data-current={selected || undefined} data-picked={picked || undefined}>
+    data-current={selected || undefined} data-picked={(picked || batchChecked) || undefined}>
     {renaming ? (
       <div className="canvas-node-list__row">
         <NodeThumbnail node={node} />
@@ -134,28 +165,55 @@ function NodeRow({ node, selected, view, referenceSelection, onLocate, onPick, o
       </div>
     ) : <>
       <button type="button" ref={rowButton} className="canvas-node-list__row"
-        aria-current={selected ? "true" : undefined} aria-pressed={picking ? (picked ?? false) : undefined}
-        aria-label={picking ? (picked ? "取消选择 " : "选择 ") + name : locateLabel}
-        disabled={picking && picked === undefined} onClick={picking ? onPick : onLocate}
-        onDoubleClick={view === "list" && !referenceSelection && node.canRename ? beginRename : undefined}>
+        aria-current={selected ? "true" : undefined} aria-pressed={batchMode ? batchChecked : picking ? (picked ?? false) : undefined}
+        aria-label={batchMode ? (batchChecked ? "取消勾选 " : "勾选 ") + name : picking ? (picked ? "取消选择 " : "选择 ") + name : locateLabel}
+        disabled={picking && picked === undefined} onClick={batchMode ? onToggleBatch : picking ? onPick : onLocate}
+        onDoubleClick={view === "list" && !referenceSelection && !batchMode && node.canRename ? beginRename : undefined}>
         <NodeThumbnail node={node} />
         <span className="canvas-node-list__name">{name}</span>
-        {referenceSelection && (selected || picked) ? (
+        {rating > 0 && !batchMode ? (
+          <span className="canvas-node-list__rating" aria-label={`${rating} 星`} title={`${rating} 星`}>
+            <Star size={11} fill="currentColor" aria-hidden="true" />
+            <span>{rating}</span>
+          </span>
+        ) : null}
+        {batchMode ? (
+          <span className={`canvas-node-list__batch-check${batchChecked ? " is-checked" : ""}`} aria-hidden="true">
+            {batchChecked ? <Check size={12} /> : null}
+          </span>
+        ) : referenceSelection && (selected || picked) ? (
           <span className="canvas-node-list__mark" aria-hidden="true">{selected ? <Navigation size={14} /> : <Check size={14} />}</span>
         ) : null}
       </button>
-      {!referenceSelection ? (
+      {!referenceSelection && !batchMode ? (
         <div className="canvas-node-list__row-tools">
           {view === "list" ? <button type="button" className="canvas-node-list__row-tool"
             aria-label={"在画布中查看 " + name} data-tooltip="定位到节点" onClick={onLocate}>
             <LibTVMediaIcon name="node-list-locate" size={14} />
           </button> : null}
           <CanvasNodeActionsMenu label={"更多操作 " + name} triggerClassName="canvas-node-list__row-tool"
-            icon={<LibTVMediaIcon name="more-s" size={14} />} menuClassName={MENU_CLASS} menuWidth={160} menuAlign="end">
+            icon={<LibTVMediaIcon name="more-s" size={14} />} menuClassName={MENU_CLASS} menuWidth={176} menuAlign="end">
             {view === "list" && node.canRename ? <button type="button" onClick={beginRename}>重命名</button> : null}
             <button type="button" onClick={() => onAction(node.id, "duplicate")}>复制</button>
-            {node.canDownload ? <button type="button" onClick={() => onAction(node.id, "download")}>下载</button> : null}
+            {node.canDownload ? <button type="button" onClick={() => onAction(node.id, "download")}>另存为 / 下载</button> : null}
             {node.canSendToAgent ? <button type="button" onClick={() => onAction(node.id, "agent")}>添加到Agent</button> : null}
+            <div className="canvas-node-list-menu__divider" />
+            <div className="canvas-node-list-menu__heading">评级</div>
+            <div className="canvas-node-list-menu__stars" role="group" aria-label="设置节点评级">
+              {[1, 2, 3, 4, 5].map(star => (
+                <button
+                  key={star}
+                  type="button"
+                  className={`canvas-node-list-menu__star${rating >= star ? " is-active" : ""}`}
+                  aria-label={`${star} 星`}
+                  aria-pressed={rating === star}
+                  onClick={() => onRate(rating === star ? 0 : star)}
+                >
+                  <Star size={13} fill={rating >= star ? "currentColor" : "none"} />
+                </button>
+              ))}
+            </div>
+            <div className="canvas-node-list-menu__divider" />
             <button type="button" className="is-danger" onClick={() => onAction(node.id, "remove")}>删除</button>
           </CanvasNodeActionsMenu>
         </div>
@@ -210,6 +268,10 @@ export function CanvasNodeList({
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<CanvasDrawerNodeKind | "all">("all");
+  const [ratingFilter, setRatingFilter] = useState<number>(0);
+  const [ratings, setRatings] = useState<Record<string, number>>(() => readNodeRatings());
+  const [batchMode, setBatchMode] = useState(false);
+  const [batchSelected, setBatchSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [view, setView] = useState<View>(() => {
     try { return localStorage.getItem(VIEW_KEY) === "grid" ? "grid" : "list"; } catch { return "list"; }
   });
@@ -244,6 +306,8 @@ export function CanvasNodeList({
       closePreview();
       setSearchOpen(false);
       setQuery("");
+      setBatchMode(false);
+      setBatchSelected(new Set());
     } else if (searchRequest !== handledSearch.current) {
       handledSearch.current = searchRequest;
       setSearchOpen(true);
@@ -267,6 +331,7 @@ export function CanvasNodeList({
     const terms = needle ? needle.split(/\s+/) : [];
     for (const node of nodes) {
       if (filter !== "all" && filter !== node.kind) continue;
+      if (ratingFilter > 0 && (ratings[node.id] ?? 0) !== ratingFilter) continue;
       const termsIn = (nodeTitle(node) + " " + NODE_TYPES[node.kind][0] + " " + node.kind).toLocaleLowerCase();
       if (!terms.every(term => termsIn.includes(term))) continue;
       visibleNodes.set(node.id, node);
@@ -300,7 +365,39 @@ export function CanvasNodeList({
       }
     }
     return { rootBlocks, visibleGroups, visibleNodes };
-  }, [filter, groups, needle, nodes]);
+  }, [filter, groups, needle, nodes, ratingFilter, ratings]);
+
+  const setNodeRating = useCallback((id: string, value: number) => {
+    setRatings(previous => {
+      const next = { ...previous };
+      if (value >= 1 && value <= 5) next[id] = value;
+      else delete next[id];
+      writeNodeRatings(next);
+      return next;
+    });
+  }, []);
+
+  const toggleBatchNode = useCallback((id: string) => {
+    setBatchSelected(previous => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const batchNodes = useMemo(
+    () => [...batchSelected].flatMap(id => {
+      const node = visibleNodes.get(id);
+      return node ? [node] : [];
+    }),
+    [batchSelected, visibleNodes],
+  );
+
+  const exitBatchMode = () => {
+    setBatchMode(false);
+    setBatchSelected(new Set());
+  };
 
   const changeFolded = (groupIds: readonly string[], collapse: boolean) => {
     setFolded(previous => {
@@ -322,7 +419,12 @@ export function CanvasNodeList({
     <ul key={rowKey} className="canvas-node-list__rows" data-view={mode} aria-label="画布节点">
       {items.map(node => (
         <NodeRow key={node.id} node={node} view={mode} selected={selectedNodeKeys.has(node.id)}
+          rating={ratings[node.id] ?? 0}
+          batchMode={batchMode && !referenceSelection}
+          batchChecked={batchSelected.has(node.id)}
           referenceSelection={referenceSelection} onRename={onRenameNode} onAction={onNodeAction}
+          onToggleBatch={() => toggleBatchNode(node.id)}
+          onRate={value => setNodeRating(node.id, value)}
           onLocate={() => { closePreview(); onLocateNode(node.id); }}
           onPick={() => onPickReferences?.([node.id])} />
       ))}
@@ -351,7 +453,25 @@ export function CanvasNodeList({
           aria-label={"清除" + NODE_TYPES[filter][0] + "筛选"} onClick={() => changeFilter("all")}>
           {NODE_TYPES[filter][0]}<LibTVMediaIcon name="icon-close-medium" size={12} />
         </button> : null}
+        {ratingFilter > 0 ? <button type="button" className="canvas-node-list__filter-chip"
+          aria-label={`清除 ${ratingFilter} 星筛选`} onClick={() => setRatingFilter(0)}>
+          {ratingFilter} 星<LibTVMediaIcon name="icon-close-medium" size={12} />
+        </button> : null}
         <div className="canvas-node-list__tools">
+          {!referenceSelection ? (
+            <button type="button" className="canvas-node-list__tool"
+              aria-label={batchMode ? "退出批量选择" : "批量选择节点"}
+              aria-pressed={batchMode}
+              data-tooltip={batchMode ? "退出批量选择" : "批量选择"}
+              disabled={!nodes.length}
+              onClick={() => {
+                closePreview();
+                if (batchMode) exitBatchMode();
+                else setBatchMode(true);
+              }}>
+              <CheckSquare size={14} />
+            </button>
+          ) : null}
           <button type="button" ref={searchTrigger} className="canvas-node-list__tool"
             aria-label="搜索节点列表" aria-expanded={false} data-tooltip="搜索节点列表"
             disabled={!nodes.length && !Object.keys(groups).length} onClick={() => changeSearch(true)}>
@@ -371,6 +491,19 @@ export function CanvasNodeList({
                 </button>
               ))}
             </div>
+            <div className="canvas-node-list-menu__divider" />
+            <div className="canvas-node-list-menu__heading">评级</div>
+            <button type="button" aria-pressed={ratingFilter === 0} onClick={() => setRatingFilter(0)}>
+              <span>所有评级</span>
+              {ratingFilter === 0 ? <LibTVMediaIcon name="check" size={16} /> : null}
+            </button>
+            {RATINGS.map(star => (
+              <button key={star} type="button" aria-pressed={ratingFilter === star}
+                onClick={() => setRatingFilter(ratingFilter === star ? 0 : star)}>
+                <span>{star} 星</span>
+                {ratingFilter === star ? <LibTVMediaIcon name="check" size={16} /> : null}
+              </button>
+            ))}
             <div className="canvas-node-list-menu__divider" />
             <div className="canvas-node-list-menu__heading">视图</div>
             {VIEWS.map(([mode, label, icon]) => (
@@ -465,6 +598,31 @@ export function CanvasNodeList({
         {needle ? <button type="button" onClick={clearQuery}>清空关键词</button> : null}
       </div>
     )}
+    {batchMode && !referenceSelection && batchNodes.length > 0 ? (
+      <div className="canvas-node-list__batch" role="region" aria-label="批量操作">
+        <button type="button" className="canvas-node-list__tool" aria-label="清除选择" onClick={exitBatchMode}>
+          <X size={14} />
+        </button>
+        <span className="canvas-node-list__batch-count">已选 {batchNodes.length} 项</span>
+        <div className="canvas-node-list__batch-actions">
+          {batchNodes.some(node => node.canDownload) ? (
+            <button type="button" onClick={() => {
+              batchNodes.filter(node => node.canDownload).forEach(node => onNodeAction(node.id, "download"));
+            }}>下载</button>
+          ) : null}
+          {batchNodes.some(node => node.canSendToAgent) ? (
+            <button type="button" onClick={() => {
+              batchNodes.filter(node => node.canSendToAgent).forEach(node => onNodeAction(node.id, "agent"));
+              exitBatchMode();
+            }}>添加到Agent</button>
+          ) : null}
+          <button type="button" className="is-danger" onClick={() => {
+            batchNodes.forEach(node => onNodeAction(node.id, "remove"));
+            exitBatchMode();
+          }}>删除</button>
+        </div>
+      </div>
+    ) : null}
     {active && preview && previewNode && preview.anchor.isConnected ? (
       <NodePreview key={previewNode.id} anchor={preview.anchor} node={previewNode}
         onEnter={clearPreviewTimer} onLeave={schedulePreviewClose}

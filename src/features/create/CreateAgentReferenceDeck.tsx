@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "../../components/Icon";
 import { useEscapeHandler } from "../../components/escapeArbiter";
 import { agentReferencePreview } from "./CreateAgentReferenceMenu";
+import { CreateReferenceImage } from "./CreateReferenceImage";
 import type { AgentReferenceOption } from "./createAgentPromptDraft";
 import { useCreateFloatingLayerAnchor, useDismissOnOutside } from "./useFloatingLayerAnchor";
 
@@ -60,8 +61,13 @@ export function CreateAgentReferenceDeck({ options, onInsert, onMove, onReplace,
           data-tooltip={`引用 ${label} · ${reference.name}`} onClick={() => onInsert(option)}>
           {src && reference.mediaType === "video" ? (
             <video className="create-agent-reference__media" src={src} preload="metadata" muted draggable={false} />
-          ) : src && reference.mediaType === "image" ? (
-            <img className="create-agent-reference__media" src={src} alt="" draggable={false} />
+          ) : reference.mediaType === "image" ? (
+            <CreateReferenceImage
+              reference={reference}
+              className="create-agent-reference__media"
+              emptyClassName="create-agent-reference__media create-agent-reference__media--empty"
+              iconSize="xs"
+            />
           ) : (
             <span className="create-agent-reference__media create-agent-reference__media--empty" aria-hidden="true">
               <Icon name={reference.mediaType === "audio" ? "waveform" : "image-square"} size="xs" />

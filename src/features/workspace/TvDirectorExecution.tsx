@@ -90,7 +90,8 @@ export function TvDirectorExecution({ turn, runIds, describeRun, canRun, running
         </li>;
       })}
     </ul>
-    {turn.mediaError ? <ErrorAlert error={turn.mediaError} label="生成方案" hint="检查节点上的生成记录后，再核对并继续。" /> : null}
+    {turn.mediaError ? <ErrorAlert error={turn.mediaError} detailsText={turn.mediaErrorDetails} label="生成方案"
+      hint="可展开完整报错查看真实原因；若确认未出图，请在画布节点手动重试或切换模型，完成后再点「核对任务并继续」。" /> : null}
     {running ? <button type="button" onClick={onPause}>暂停后续提交</button> : canRun && !complete ? (
       turn.mediaDeferred ? <button type="button" onClick={() => onDefer(false)}>查看待确认任务</button> : <>
         <p>{recorded ? "将核对已提交的任务，再按顺序处理剩余节点。" : `确认后将提交 ${runIds.length} 项媒体任务。`}新的生成任务可能扣费。</p>

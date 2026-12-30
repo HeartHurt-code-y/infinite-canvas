@@ -1,8 +1,15 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useEscapeHandler } from "../../components/escapeArbiter";
+import { downloadPercent, useAppUpdate } from "../../lib/appUpdate";
 import { isDesktopRuntime } from "../../lib/backend";
 import { useDismissOnOutside, useFloatingLayerAnchor } from "../create/useFloatingLayerAnchor";
+import {
+  PROJECT_SESSION_LABELS,
+  useProjectSessionStates,
+  type ProjectSessionStatus,
+} from "../home/projectSessionState";
+import { readProjectCovers } from "../home/homeStorage";
 import { CanvasContextMenu } from "./CanvasContextMenu";
 import "./DesktopTabBar.css";
 
@@ -13,22 +20,43 @@ export interface DesktopTabItem {
 
 export interface DesktopTabBarProps {
   readonly tabs: readonly DesktopTabItem[];
+  /** 全部活跃项目（供 `+` 项目搜索/新建浮层检索与快速打开）。 */
+  readonly allProjects?: readonly DesktopTabItem[];
   readonly activeTabId: string | null;
   readonly homeActive: boolean;
   readonly busy?: boolean;
   readonly inert?: boolean;
+  /** 新建项目进行中时展示 `pending` 创建中标签态。 */
+  readonly pendingTabTitle?: string | null;
   readonly onGoHome: () => void;
   readonly onSelectTab: (id: string) => void;
+  readonly onOpenProject?: (id: string) => void;
   readonly onCloseTab: (id: string) => void;
   readonly onCloseOtherTabs: (id: string) => void;
   readonly onNewTab: () => void;
   readonly onRenameTab: (id: string, name: string) => void;
   readonly onDuplicateTab: (id: string) => void;
+  readonly onRefreshTab?: (id: string) => void;
   readonly onMoveTab: (sourceId: string, targetIndex: number) => void;
+  readonly onOpenSettings?: (section?: "general" | "models" | "about") => void;
   readonly onCloseWindow?: (() => void) | undefined;
 }
 
 const TAB_DRAG_MIME = "application/x-infinite-canvas-tab";
+
+function extractPastedProjectId(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^canvas-[a-zA-Z0-9_-]{4,}$/.test(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    const paramId = parsed.searchParams.get("projectId")?.trim() || parsed.searchParams.get("spaceId")?.trim();
+    if (paramId) return paramId;
+  } catch {
+    // Plain text keyword, not a URL.
+  }
+  return null;
+}
 
 function HomeIcon() {
   return (
@@ -50,6 +78,97 @@ function ProjectGraphIcon({ size = 16, active = true }: { readonly size?: number
         fillOpacity={active ? 1 : 0.6}
       />
     </svg>
+  );
+}
+
+function PickerFallbackIcon() {
+  return (
+    <svg width="18" height="18" stroke="currentColor" fill="none" aria-hidden="true">
+      <circle cx="4" cy="9" r="2" />
+      <circle cx="13" cy="4" r="2" />
+      <circle cx="13" cy="14" r="2" />
+      <path d="m6 8 5-3M6 10l5 3" />
+    </svg>
+  );
+}
+
+function UpdateDownloadIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+      <path
+        d="M1.5 8.625V7.375C1.5 7.16789 1.66789 7 1.875 7C2.08211 7 2.25 7.16789 2.25 7.375V8.625C2.25 9.24632 2.75368 9.75 3.375 9.75H8.625C9.24632 9.75 9.75 9.24632 9.75 8.625V7.375C9.75 7.16789 9.91789 7 10.125 7C10.3321 7 10.5 7.16789 10.5 7.375V8.625C10.5 9.66053 9.66053 10.5 8.625 10.5H3.375C2.33947 10.5 1.5 9.66053 1.5 8.625ZM5.625 1.875C5.625 1.66789 5.79289 1.5 6 1.5C6.2071 1.5 6.375 1.66789 6.375 1.875V6.59473L7.48486 5.48486C7.63131 5.33842 7.86869 5.33842 8.01514 5.48486C8.16158 5.63131 8.16158 5.86869 8.01514 6.01514L6.26514 7.76514C6.19481 7.83546 6.09945 7.875 6 7.875C5.90055 7.875 5.80519 7.83546 5.73486 7.76514L3.98486 6.01514C3.83842 5.86869 3.83842 5.63131 3.98486 5.48486C4.13131 5.33842 4.36869 5.33842 4.51514 5.48486L5.625 6.59473V1.875Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+function SessionStatusIcon({
+  status,
+  size = 16,
+}: {
+  readonly status: ProjectSessionStatus;
+  readonly size?: number;
+}) {
+  if (status === "running") {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 16 16"
+        fill="none"
+        className="desktop-project-session-icon"
+        data-project-session-status="running"
+        aria-label="执行中"
+      >
+        <path
+          d="M13.525 8C13.525 4.94863 11.0514 2.475 8 2.475C4.94863 2.475 2.475 4.94863 2.475 8C2.475 11.0514 4.94863 13.525 8 13.525C8.26924 13.525 8.4875 13.7433 8.4875 14.0125C8.4875 14.2817 8.26924 14.5 8 14.5C4.41015 14.5 1.5 11.5899 1.5 8C1.5 4.41015 4.41015 1.5 8 1.5C11.5899 1.5 14.5 4.41015 14.5 8C14.5 9.25153 14.1458 10.4218 13.532 11.4144C13.3904 11.6433 13.09 11.7145 12.861 11.5731C12.6321 11.4315 12.5607 11.1305 12.7023 10.9015C13.2237 10.0585 13.525 9.06526 13.525 8Z"
+          fill="currentColor"
+          fillOpacity="0.72"
+        />
+      </svg>
+    );
+  }
+  if (status === "waiting") {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 16 16"
+        fill="none"
+        className="desktop-project-session-icon"
+        data-project-session-status="waiting"
+        aria-label="待确认"
+      >
+        <circle cx="8" cy="8" r="6" stroke="#FF8A7A" strokeWidth="1.25" strokeDasharray="2.8 2.4" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      className="desktop-project-session-icon"
+      data-project-session-status="completed"
+      aria-label="已完成"
+    >
+      <path
+        d="M8 1.33301C11.6819 1.33301 14.667 4.3181 14.667 8C14.667 11.6819 11.6819 14.667 8 14.667C4.3181 14.667 1.33301 11.6819 1.33301 8C1.33301 4.3181 4.3181 1.33301 8 1.33301ZM8 2.33301C4.87039 2.33301 2.33301 4.87039 2.33301 8C2.33301 11.1296 4.87039 13.667 8 13.667C11.1296 13.667 13.667 11.1296 13.667 8C13.667 4.87039 11.1296 2.33301 8 2.33301ZM9.78027 5.85059C9.95514 5.63689 10.2697 5.60542 10.4834 5.78027C10.6968 5.9552 10.7285 6.2698 10.5537 6.4834L7.55371 10.1494C7.46425 10.2587 7.33245 10.3259 7.19141 10.333C7.0504 10.3399 6.91329 10.2864 6.81348 10.1865L5.47949 8.85352C5.28449 8.65832 5.28455 8.34172 5.47949 8.14648C5.6747 7.9513 5.99126 7.9514 6.18652 8.14648L7.12988 9.08887L9.78027 5.85059Z"
+        fill="#2ECC71"
+      />
+    </svg>
+  );
+}
+
+function ProjectSessionBadge({ status }: { readonly status: ProjectSessionStatus | undefined }) {
+  if (!status) return null;
+  return (
+    <span className="desktop-project-session-badge" data-project-session-status={status}>
+      <SessionStatusIcon status={status} size={14} />
+      <span>{PROJECT_SESSION_LABELS[status]}</span>
+    </span>
   );
 }
 
@@ -158,28 +277,66 @@ function TabTitleEditor({
 
 export const DesktopTabBar = memo(function DesktopTabBar({
   tabs,
+  allProjects,
   activeTabId,
   homeActive,
   busy = false,
   inert = false,
+  pendingTabTitle = null,
   onGoHome,
   onSelectTab,
+  onOpenProject,
   onCloseTab,
   onCloseOtherTabs,
   onNewTab,
   onRenameTab,
   onDuplicateTab,
+  onRefreshTab,
   onMoveTab,
+  onOpenSettings,
   onCloseWindow,
 }: DesktopTabBarProps) {
   const desktop = isDesktopRuntime();
   const isMacOS = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
   const stripRef = useRef<HTMLDivElement>(null);
+  const pendingRef = useRef<HTMLDivElement>(null);
   const allTabsTriggerRef = useRef<HTMLButtonElement>(null);
+  const pickerTriggerRef = useRef<HTMLButtonElement>(null);
+  const appMenuTriggerRef = useRef<HTMLButtonElement>(null);
+  const pickerInputRef = useRef<HTMLInputElement>(null);
+  const pickerListRef = useRef<HTMLDivElement>(null);
+
   const [allTabsOpen, setAllTabsOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [appMenuOpen, setAppMenuOpen] = useState(false);
+  const [pickerRawInput, setPickerRawInput] = useState("");
+  const [pickerQuery, setPickerQuery] = useState("");
+  const [pickerActiveIndex, setPickerActiveIndex] = useState(-1);
+  const pickerComposingRef = useRef(false);
+
   const [maximized, setMaximized] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{ readonly id: string; readonly x: number; readonly y: number } | null>(null);
+
+  const sessionStates = useProjectSessionStates();
+  const updateState = useAppUpdate();
+
+  const updatePill = useMemo(() => {
+    if (updateState.status === "ready") {
+      return { kind: "ready" as const, label: "重启更新" };
+    }
+    if (updateState.status === "downloading" || updateState.status === "preparing") {
+      const pct = downloadPercent(updateState.downloadedBytes, updateState.totalBytes);
+      return {
+        kind: "downloading" as const,
+        label: pct > 0 && pct < 100 ? `更新中 ${pct}%` : "更新中…",
+      };
+    }
+    if (updateState.status === "available" && updateState.availableVersion) {
+      return { kind: "available" as const, label: "有新版本" };
+    }
+    return { kind: "none" as const, label: "" };
+  }, [updateState.availableVersion, updateState.downloadedBytes, updateState.status, updateState.totalBytes]);
 
   const allTabsLayer = useFloatingLayerAnchor<HTMLElement>({
     open: allTabsOpen,
@@ -192,6 +349,17 @@ export const DesktopTabBar = memo(function DesktopTabBar({
     gap: 6,
   });
 
+  const pickerLayer = useFloatingLayerAnchor<HTMLDivElement>({
+    open: pickerOpen,
+    anchorRef: pickerTriggerRef,
+    align: "start",
+    preferAbove: false,
+    minWidth: 312,
+    maxWidth: 360,
+    maxHeight: 480,
+    gap: 6,
+  });
+
   useDismissOnOutside(
     allTabsOpen,
     allTabsLayer.ref,
@@ -199,22 +367,78 @@ export const DesktopTabBar = memo(function DesktopTabBar({
     () => setAllTabsOpen(false),
     allTabsLayer.layerId,
   );
+  useDismissOnOutside(
+    pickerOpen,
+    pickerLayer.ref,
+    pickerTriggerRef,
+    () => setPickerOpen(false),
+    pickerLayer.layerId,
+  );
   useEscapeHandler(
     {
-      canHandle: () => allTabsOpen,
+      canHandle: () => allTabsOpen || pickerOpen || appMenuOpen,
       handle: () => {
-        setAllTabsOpen(false);
-        allTabsTriggerRef.current?.focus({ preventScroll: true });
+        if (pickerOpen) {
+          setPickerOpen(false);
+          pickerTriggerRef.current?.focus({ preventScroll: true });
+          return;
+        }
+        if (allTabsOpen) {
+          setAllTabsOpen(false);
+          allTabsTriggerRef.current?.focus({ preventScroll: true });
+          return;
+        }
+        if (appMenuOpen) {
+          setAppMenuOpen(false);
+          appMenuTriggerRef.current?.focus({ preventScroll: true });
+        }
       },
     },
-    allTabsOpen,
+    allTabsOpen || pickerOpen || appMenuOpen,
   );
+
+  // 对齐 LibTV `product-tabs` ProjectPicker：250ms 防抖 + IME 组合保护。
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const trimmed = pickerRawInput.trim();
+    if (!trimmed) {
+      setPickerQuery("");
+      setPickerActiveIndex(-1);
+      return;
+    }
+    if (pickerComposingRef.current) return;
+    const timer = window.setTimeout(() => {
+      setPickerQuery(trimmed);
+      setPickerActiveIndex(-1);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [pickerOpen, pickerRawInput]);
+
+  useLayoutEffect(() => {
+    if (!pickerOpen) return;
+    pickerInputRef.current?.focus();
+    if (pickerListRef.current) pickerListRef.current.scrollTop = 0;
+  }, [pickerOpen]);
+
+  useLayoutEffect(() => {
+    if (pickerActiveIndex >= 0) {
+      pickerListRef.current
+        ?.querySelector('[aria-selected="true"]')
+        ?.scrollIntoView({ block: "nearest" });
+    }
+  }, [pickerActiveIndex]);
 
   useLayoutEffect(() => {
     stripRef.current
       ?.querySelector('[aria-selected="true"]')
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [activeTabId, homeActive, tabs.length]);
+
+  useLayoutEffect(() => {
+    if (pendingTabTitle) {
+      pendingRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [pendingTabTitle]);
 
   useEffect(() => {
     if (!desktop) return;
@@ -269,180 +493,436 @@ export const DesktopTabBar = memo(function DesktopTabBar({
     [desktop, onCloseWindow],
   );
 
+  const pickerCovers = useMemo(() => (pickerOpen ? readProjectCovers() : {}), [pickerOpen]);
+  const pickerProjects = useMemo(() => {
+    const source = allProjects ?? tabs;
+    if (!pickerQuery) return source;
+    const pastedId = extractPastedProjectId(pickerQuery);
+    const lower = pickerQuery.toLocaleLowerCase();
+    return source.filter((item) => {
+      if (pastedId && item.id === pastedId) return true;
+      return item.name.toLocaleLowerCase().includes(lower) || item.id.toLocaleLowerCase().includes(lower);
+    });
+  }, [allProjects, pickerQuery, tabs]);
+
+  // 对齐 LibTV `d2`: 无关键词时首行是 `null`（代表“新建项目”）。
+  const pickerRows: readonly (DesktopTabItem | null)[] = useMemo(
+    () => (pickerQuery ? pickerProjects : [null, ...pickerProjects]),
+    [pickerProjects, pickerQuery],
+  );
+
+  const handlePickerSelect = useCallback(
+    (entry: DesktopTabItem | null) => {
+      setPickerOpen(false);
+      setPickerRawInput("");
+      setPickerQuery("");
+      setPickerActiveIndex(-1);
+      if (entry === null) {
+        onNewTab();
+        return;
+      }
+      if (onOpenProject) onOpenProject(entry.id);
+      else onSelectTab(entry.id);
+    },
+    [onNewTab, onOpenProject, onSelectTab],
+  );
+
+  const appMenuPos = useMemo(() => {
+    if (!appMenuOpen || !appMenuTriggerRef.current) return null;
+    const rect = appMenuTriggerRef.current.getBoundingClientRect();
+    return { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) };
+  }, [appMenuOpen]);
+
   return (
-    <header
-      className={`desktop-tab-bar${isMacOS ? " is-darwin" : " is-win32"}`}
-      data-tauri-drag-region=""
-      inert={inert || undefined}
-      onDoubleClick={(event) => {
-        if (!desktop) return;
-        const target = event.target as HTMLElement | null;
-        if (target?.closest("button, input, [role='tab']")) return;
-        void runWindowAction("toggle-maximize");
-      }}
-    >
-      {isMacOS ? <div className="desktop-tab-bar__traffic-light-space" data-tauri-drag-region="" /> : null}
-      <button
-        type="button"
-        className={`desktop-tab-bar__icon-btn desktop-tab-bar__home${homeActive ? " is-selected" : ""}`}
-        aria-label="首页"
-        data-tooltip="首页"
-        disabled={busy}
-        onClick={onGoHome}
+    <>
+      <header
+        className={`desktop-tab-bar${isMacOS ? " is-darwin" : " is-win32"}`}
+        data-tauri-drag-region=""
+        inert={inert || undefined}
+        onDoubleClick={(event) => {
+          if (!desktop) return;
+          const target = event.target as HTMLElement | null;
+          if (target?.closest("button, input, [role='tab']")) return;
+          void runWindowAction("toggle-maximize");
+        }}
       >
-        <HomeIcon />
-      </button>
-      <span className="desktop-tab-bar__toolbar-sep" aria-hidden="true" />
-      <div className="desktop-tab-bar__middle" data-tauri-drag-region="">
-        <div
-          ref={stripRef}
-          className="desktop-tab-bar__strip"
-          role="tablist"
-          aria-label="项目标签页"
-        >
-          {tabs.map((tab, index) => {
-            const selected = !homeActive && tab.id === activeTabId;
-            const renaming = renamingId === tab.id;
-            return (
-              <div
-                key={tab.id}
-                role="tab"
-                aria-selected={selected}
-                tabIndex={selected ? 0 : -1}
-                className="desktop-tab-bar__tab"
-                draggable={!renaming}
-                title={tab.name}
-                onClick={() => {
-                  if (!renaming && !busy) onSelectTab(tab.id);
-                }}
-                onDoubleClick={(event) => {
-                  if (renaming || busy) return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setRenamingId(tab.id);
-                }}
-                onKeyDown={(event) => {
-                  if (renaming) return;
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    if (!busy) onSelectTab(tab.id);
-                  } else if (event.key === "F2") {
-                    event.preventDefault();
-                    if (!busy) setRenamingId(tab.id);
-                  }
-                }}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  setContextMenu({ id: tab.id, x: event.clientX, y: event.clientY });
-                }}
-                onDragStart={(event) => {
-                  event.dataTransfer.setData(TAB_DRAG_MIME, tab.id);
-                  event.dataTransfer.effectAllowed = "move";
-                }}
-                onDragOver={(event) => {
-                  if (event.dataTransfer.types.includes(TAB_DRAG_MIME)) {
-                    event.preventDefault();
-                  }
-                }}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  const sourceId = event.dataTransfer.getData(TAB_DRAG_MIME);
-                  if (sourceId && sourceId !== tab.id && tabs.some((item) => item.id === sourceId)) {
-                    onMoveTab(sourceId, index);
-                  }
-                }}
-              >
-                <span className="desktop-tab-bar__project-icon">
-                  <ProjectGraphIcon size={16} active={selected} />
-                </span>
-                <div className="desktop-tab-bar__label">
-                  {renaming ? (
-                    <TabTitleEditor
-                      initialValue={tab.name}
-                      onSave={(nextName) => {
-                        setRenamingId(null);
-                        onRenameTab(tab.id, nextName);
-                      }}
-                      onCancel={() => setRenamingId(null)}
-                    />
-                  ) : (
-                    <span className="desktop-tab-bar__title">{tab.name}</span>
-                  )}
-                </div>
-                <span className="desktop-tab-bar__tab-sep" aria-hidden="true" />
-                <button
-                  type="button"
-                  className="desktop-tab-bar__close"
-                  aria-label={`关闭 ${tab.name}`}
-                  disabled={busy}
-                  onDoubleClick={(event) => event.stopPropagation()}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onCloseTab(tab.id);
-                  }}
-                >
-                  <CloseSmallIcon />
-                </button>
-              </div>
-            );
-          })}
-        </div>
+        {isMacOS ? (
+          <div className="desktop-tab-bar__traffic-light-space" data-tauri-drag-region="" />
+        ) : (
+          <button
+            ref={appMenuTriggerRef}
+            type="button"
+            className={`desktop-tab-bar__app-menu${appMenuOpen ? " is-selected" : ""}`}
+            aria-label="应用菜单"
+            aria-haspopup="menu"
+            aria-expanded={appMenuOpen}
+            onClick={() => {
+              setAllTabsOpen(false);
+              setPickerOpen(false);
+              setAppMenuOpen((current) => !current);
+            }}
+          >
+            无限画布
+          </button>
+        )}
+
         <button
           type="button"
-          className="desktop-tab-bar__icon-btn desktop-tab-bar__new"
-          aria-label="新建项目"
-          data-tooltip="新建项目"
+          className={`desktop-tab-bar__icon-btn desktop-tab-bar__home${homeActive ? " is-selected" : ""}`}
+          aria-label="首页"
+          data-tooltip="首页"
           disabled={busy}
-          onClick={onNewTab}
+          onClick={onGoHome}
         >
-          <AddIcon />
+          <HomeIcon />
         </button>
-      </div>
-      <div className="desktop-tab-bar__drag-area" data-tauri-drag-region="" aria-hidden="true" />
-      <button
-        ref={allTabsTriggerRef}
-        type="button"
-        className={`desktop-tab-bar__icon-btn desktop-tab-bar__all-tabs${allTabsOpen ? " is-selected" : ""}`}
-        aria-label="全部标签页"
-        data-tooltip="全部标签页"
-        aria-haspopup="dialog"
-        aria-expanded={allTabsOpen}
-        onClick={() => setAllTabsOpen((current) => !current)}
-      >
-        <ChevronDownIcon />
-      </button>
-      {desktop && !isMacOS ? (
-        <div className="desktop-tab-bar__window-controls">
+
+        {updatePill.kind !== "none" ? (
           <button
             type="button"
-            aria-label="最小化"
-            onClick={() => {
-              void runWindowAction("minimize");
-            }}
+            className="desktop-tab-bar__update"
+            disabled={updatePill.kind === "downloading"}
+            onClick={() => onOpenSettings?.("about")}
           >
-            {"\uE921"}
+            <UpdateDownloadIcon />
+            <span>{updatePill.label}</span>
           </button>
+        ) : null}
+
+        <span className="desktop-tab-bar__toolbar-sep" aria-hidden="true" />
+
+        <div className="desktop-tab-bar__middle" data-tauri-drag-region="">
+          <div
+            ref={stripRef}
+            className="desktop-tab-bar__strip"
+            role="tablist"
+            aria-label="项目标签页"
+          >
+            {tabs.map((tab, index) => {
+              const selected = !homeActive && tab.id === activeTabId;
+              const renaming = renamingId === tab.id;
+              const status = sessionStates.get(tab.id);
+              return (
+                <div
+                  key={tab.id}
+                  role="tab"
+                  aria-selected={selected}
+                  tabIndex={selected ? 0 : -1}
+                  className="desktop-tab-bar__tab"
+                  draggable={!renaming}
+                  title={tab.name}
+                  onClick={() => {
+                    if (!renaming && !busy) onSelectTab(tab.id);
+                  }}
+                  onDoubleClick={(event) => {
+                    if (renaming || busy) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setRenamingId(tab.id);
+                  }}
+                  onKeyDown={(event) => {
+                    if (renaming) return;
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      if (!busy) onSelectTab(tab.id);
+                    } else if (event.key === "F2") {
+                      event.preventDefault();
+                      if (!busy) setRenamingId(tab.id);
+                    }
+                  }}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    setContextMenu({ id: tab.id, x: event.clientX, y: event.clientY });
+                  }}
+                  onDragStart={(event) => {
+                    event.dataTransfer.setData(TAB_DRAG_MIME, tab.id);
+                    event.dataTransfer.effectAllowed = "move";
+                  }}
+                  onDragOver={(event) => {
+                    if (event.dataTransfer.types.includes(TAB_DRAG_MIME)) {
+                      event.preventDefault();
+                    }
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const sourceId = event.dataTransfer.getData(TAB_DRAG_MIME);
+                    if (sourceId && sourceId !== tab.id && tabs.some((item) => item.id === sourceId)) {
+                      onMoveTab(sourceId, index);
+                    }
+                  }}
+                >
+                  <span className="desktop-tab-bar__project-icon">
+                    {status ? (
+                      <SessionStatusIcon status={status} size={16} />
+                    ) : (
+                      <ProjectGraphIcon size={16} active={selected} />
+                    )}
+                  </span>
+                  <div className="desktop-tab-bar__label">
+                    {renaming ? (
+                      <TabTitleEditor
+                        initialValue={tab.name}
+                        onSave={(nextName) => {
+                          setRenamingId(null);
+                          onRenameTab(tab.id, nextName);
+                        }}
+                        onCancel={() => setRenamingId(null)}
+                      />
+                    ) : (
+                      <span className="desktop-tab-bar__title">{tab.name}</span>
+                    )}
+                  </div>
+                  <span className="desktop-tab-bar__tab-sep" aria-hidden="true" />
+                  <button
+                    type="button"
+                    className="desktop-tab-bar__close"
+                    aria-label={`关闭 ${tab.name}`}
+                    disabled={busy}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onCloseTab(tab.id);
+                    }}
+                  >
+                    <CloseSmallIcon />
+                  </button>
+                </div>
+              );
+            })}
+            {pendingTabTitle ? (
+              <div
+                ref={pendingRef}
+                className="desktop-tab-bar__tab is-pending"
+                aria-busy="true"
+                aria-disabled="true"
+                data-pending="true"
+                title={pendingTabTitle}
+              >
+                <span className="desktop-tab-bar__project-icon">
+                  <SessionStatusIcon status="running" size={16} />
+                </span>
+                <div className="desktop-tab-bar__label">
+                  <span className="desktop-tab-bar__title">{pendingTabTitle}</span>
+                  <span className="desktop-tab-bar__sr-only">创建中</span>
+                </div>
+              </div>
+            ) : null}
+          </div>
+
           <button
+            ref={pickerTriggerRef}
             type="button"
-            aria-label={maximized ? "还原" : "最大化"}
+            className={`desktop-tab-bar__icon-btn desktop-tab-bar__new${pickerOpen ? " is-selected" : ""}`}
+            aria-label="新建项目"
+            aria-haspopup="dialog"
+            aria-expanded={pickerOpen}
+            data-tooltip={pickerOpen ? undefined : "新建项目"}
+            disabled={busy}
             onClick={() => {
-              void runWindowAction("toggle-maximize");
+              setAllTabsOpen(false);
+              setAppMenuOpen(false);
+              setPickerOpen((current) => {
+                if (current) return false;
+                setPickerRawInput("");
+                setPickerQuery("");
+                setPickerActiveIndex(-1);
+                return true;
+              });
             }}
           >
-            {maximized ? "\uE923" : "\uE922"}
-          </button>
-          <button
-            type="button"
-            className="desktop-tab-bar__close-win"
-            aria-label="关闭窗口"
-            onClick={() => {
-              void runWindowAction("close");
-            }}
-          >
-            {"\uE8BB"}
+            <AddIcon />
           </button>
         </div>
-      ) : null}
+
+        <div className="desktop-tab-bar__drag-area" data-tauri-drag-region="" aria-hidden="true" />
+
+        <button
+          ref={allTabsTriggerRef}
+          type="button"
+          className={`desktop-tab-bar__icon-btn desktop-tab-bar__all-tabs${allTabsOpen ? " is-selected" : ""}`}
+          aria-label="全部标签页"
+          data-tooltip="全部标签页"
+          aria-haspopup="dialog"
+          aria-expanded={allTabsOpen}
+          onClick={() => {
+            setPickerOpen(false);
+            setAppMenuOpen(false);
+            setAllTabsOpen((current) => !current);
+          }}
+        >
+          <ChevronDownIcon />
+        </button>
+
+        {desktop && !isMacOS ? (
+          <div className="desktop-tab-bar__window-controls">
+            <button
+              type="button"
+              aria-label="最小化"
+              onClick={() => {
+                void runWindowAction("minimize");
+              }}
+            >
+              {"\uE921"}
+            </button>
+            <button
+              type="button"
+              aria-label={maximized ? "还原" : "最大化"}
+              onClick={() => {
+                void runWindowAction("toggle-maximize");
+              }}
+            >
+              {maximized ? "\uE923" : "\uE922"}
+            </button>
+            <button
+              type="button"
+              className="desktop-tab-bar__close-win"
+              aria-label="关闭窗口"
+              onClick={() => {
+                void runWindowAction("close");
+              }}
+            >
+              {"\uE8BB"}
+            </button>
+          </div>
+        ) : null}
+      </header>
+
+      {pickerOpen
+        ? createPortal(
+            <div
+              ref={pickerLayer.ref}
+              className="desktop-project-picker"
+              role="dialog"
+              aria-label="新建或打开项目"
+              onKeyDown={(event) => {
+                if (pickerComposingRef.current || event.nativeEvent.isComposing) return;
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  event.preventDefault();
+                  if (!pickerRows.length) return;
+                  const nextIndex =
+                    event.key === "ArrowDown"
+                      ? Math.min(pickerRows.length - 1, pickerActiveIndex + 1)
+                      : pickerActiveIndex < 0
+                        ? pickerRows.length - 1
+                        : Math.max(0, pickerActiveIndex - 1);
+                  setPickerActiveIndex(nextIndex);
+                } else if (event.key === "Enter" && event.target === pickerInputRef.current) {
+                  event.preventDefault();
+                  const chosen = pickerRows[pickerActiveIndex < 0 ? 0 : pickerActiveIndex];
+                  if (chosen !== undefined) handlePickerSelect(chosen);
+                }
+              }}
+            >
+              <div className="desktop-project-picker__field">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
+                  <circle cx="7" cy="7" r="5.25" />
+                  <path d="m11 11 3.5 3.5" />
+                </svg>
+                <input
+                  ref={pickerInputRef}
+                  role="combobox"
+                  aria-expanded="true"
+                  aria-controls="desktop-picker-projects"
+                  aria-label="搜索全部项目，或粘贴项目 ID 打开"
+                  aria-activedescendant={
+                    pickerActiveIndex >= 0 ? `desktop-picker-row-${pickerActiveIndex}` : undefined
+                  }
+                  placeholder="搜索全部项目，或粘贴项目 ID 打开"
+                  value={pickerRawInput}
+                  maxLength={8192}
+                  onCompositionStart={() => {
+                    pickerComposingRef.current = true;
+                  }}
+                  onCompositionEnd={(event) => {
+                    pickerComposingRef.current = false;
+                    const nextVal = event.currentTarget.value;
+                    setPickerRawInput(nextVal);
+                    setPickerQuery(nextVal.trim());
+                  }}
+                  onChange={(event) => {
+                    setPickerRawInput(event.target.value);
+                  }}
+                />
+                {pickerRawInput ? (
+                  <button
+                    type="button"
+                    aria-label="清空搜索"
+                    onClick={() => {
+                      pickerComposingRef.current = false;
+                      setPickerRawInput("");
+                      setPickerQuery("");
+                      setPickerActiveIndex(-1);
+                      pickerInputRef.current?.focus();
+                    }}
+                  >
+                    ×
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="desktop-project-picker__title">
+                {pickerQuery ? "搜索结果" : "最近项目"}
+              </div>
+
+              <div
+                ref={pickerListRef}
+                id="desktop-picker-projects"
+                className="desktop-project-picker__list"
+                role="listbox"
+                aria-label={pickerQuery ? "搜索结果" : "最近项目"}
+              >
+                {pickerRows.map((entry, idx) => {
+                  const coverUrl = entry ? pickerCovers[entry.id] : undefined;
+                  return (
+                    <button
+                      key={entry ? entry.id : "create-new"}
+                      id={`desktop-picker-row-${idx}`}
+                      type="button"
+                      role="option"
+                      aria-selected={idx === pickerActiveIndex}
+                      tabIndex={-1}
+                      className="desktop-project-picker__row"
+                      title={entry?.name ?? "新建项目"}
+                      disabled={busy}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onMouseMove={() => setPickerActiveIndex(idx)}
+                      onMouseLeave={() => setPickerActiveIndex(-1)}
+                      onClick={() => handlePickerSelect(entry)}
+                    >
+                      <span className={`desktop-project-picker__cover${entry ? "" : " is-create"}`}>
+                        {entry ? (
+                          <PickerFallbackIcon />
+                        ) : (
+                          <svg width="20" height="20" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+                            <path d="M3 10h14M10 3v14" />
+                          </svg>
+                        )}
+                        {coverUrl ? (
+                          <img
+                            src={coverUrl}
+                            alt=""
+                            referrerPolicy="no-referrer"
+                            onError={(event) => {
+                              event.currentTarget.hidden = true;
+                            }}
+                          />
+                        ) : null}
+                      </span>
+                      <span className="desktop-project-picker__name">
+                        {entry ? entry.name : "新建项目"}
+                      </span>
+                    </button>
+                  );
+                })}
+                {pickerQuery && pickerRows.length === 0 ? (
+                  <div className="desktop-project-picker__message">无结果</div>
+                ) : null}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
+
       {allTabsOpen
         ? createPortal(
             <section
@@ -454,6 +934,7 @@ export const DesktopTabBar = memo(function DesktopTabBar({
               <div className={tabs.length === 0 ? "desktop-all-tabs-empty" : "desktop-all-tabs-list"}>
                 {tabs.map((tab) => {
                   const selected = !homeActive && tab.id === activeTabId;
+                  const status = sessionStates.get(tab.id);
                   return (
                     <div key={tab.id} className="desktop-all-tabs-row">
                       <button
@@ -468,6 +949,7 @@ export const DesktopTabBar = memo(function DesktopTabBar({
                       >
                         <ProjectGraphIcon size={18} active />
                         <span className="desktop-all-tabs-title">{tab.name}</span>
+                        <ProjectSessionBadge status={status} />
                       </button>
                       <button
                         type="button"
@@ -503,24 +985,46 @@ export const DesktopTabBar = memo(function DesktopTabBar({
             document.body,
           )
         : null}
+
       <CanvasContextMenu
         open={contextMenu !== null}
         position={contextMenu}
         onClose={() => setContextMenu(null)}
         items={[
           { id: "rename", label: "重命名", shortcut: "F2" },
-          { id: "duplicate", label: "复制项目" },
-          { id: "close", label: "关闭标签页", separatorBefore: true },
+          { id: "duplicate", label: "创建副本" },
+          ...(onRefreshTab ? [{ id: "refresh", label: "刷新项目" }] : []),
+          { id: "close", label: "关闭项目", separatorBefore: true },
           { id: "close-others", label: "关闭其他标签页", disabled: tabs.length <= 1 },
         ]}
         onSelect={(action) => {
           if (!contextMenu) return;
           if (action === "rename") setRenamingId(contextMenu.id);
           if (action === "duplicate") onDuplicateTab(contextMenu.id);
+          if (action === "refresh") onRefreshTab?.(contextMenu.id);
           if (action === "close") onCloseTab(contextMenu.id);
           if (action === "close-others") onCloseOtherTabs(contextMenu.id);
         }}
       />
-    </header>
+
+      <CanvasContextMenu
+        open={appMenuOpen && appMenuPos !== null}
+        position={appMenuPos}
+        onClose={() => setAppMenuOpen(false)}
+        items={[
+          ...(onOpenSettings ? [{ id: "about", label: "关于无限画布" }] : []),
+          { id: "home", label: "返回首页" },
+          ...(onOpenSettings ? [{ id: "settings", label: "设置", separatorBefore: true }] : []),
+          ...(desktop ? [{ id: "close-window", label: "关闭窗口", separatorBefore: true }] : []),
+        ]}
+        onSelect={(action) => {
+          setAppMenuOpen(false);
+          if (action === "about") onOpenSettings?.("about");
+          if (action === "home") onGoHome();
+          if (action === "settings") onOpenSettings?.("general");
+          if (action === "close-window") void runWindowAction("close");
+        }}
+      />
+    </>
   );
 });

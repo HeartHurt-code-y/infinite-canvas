@@ -399,7 +399,7 @@ CREATE TABLE IF NOT EXISTS staging_object_targets (
 /// 用户填入 API Key 后即可启用。使用稳定 ID + INSERT OR IGNORE，
 /// 这样既能为旧数据库补齐模板，也不会覆盖用户已经编辑过的连接信息。
 /// 第四个元素为适配器 ID（魔芋 `moyu_v1` / 火山引擎方舟 `volcengine_ark_v1`）。
-const DEFAULT_PROVIDER_CONNECTIONS: [(&str, &str, &str, &str); 9] = [
+const DEFAULT_PROVIDER_CONNECTIONS: [(&str, &str, &str, &str); 10] = [
     (
         "provider-fzy-ai",
         "饭众烟 AI（图片与视频）",
@@ -476,6 +476,15 @@ const DEFAULT_PROVIDER_CONNECTIONS: [(&str, &str, &str, &str); 9] = [
         "Atlas Cloud",
         "https://api.atlascloud.ai",
         "atlascloud_v1",
+    ),
+    (
+        // X6.AI 统一大模型网关：模型目录与对话/多模态请求统一走 OpenAI 兼容
+        // `/v1/chat/completions`（含 `google/gemini-4-neon-default` 等满血型号，
+        // 按原模型 ID 请求，不改写别名）。该连接只开放模型目录与生成接口，没有云端素材库。
+        "provider-x6-ai",
+        "X6.AI（Gemini 4 / 多模态）",
+        "https://api.x6.ai",
+        "moyu_v1",
     ),
 ];
 

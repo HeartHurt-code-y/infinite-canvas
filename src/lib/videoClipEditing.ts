@@ -23,7 +23,7 @@ export interface ClipEdit {
   readonly volume: number;
   readonly fade: boolean;
   readonly caption: string;
-  readonly transition?: { readonly kind: "fade" | "black" | "white"; readonly seconds: number } | null;
+  readonly transition?: { readonly kind: "fade" | "black" | "white" | "fadein" | "fadeout" | "dip"; readonly seconds: number } | null;
 }
 export interface ClipOverlay {
   readonly id: string;
@@ -104,7 +104,7 @@ const settingsSchema = v.object({
   visuals: v.optional(v.pipe(v.array(visualSchema), v.maxLength(30)), []),
   audioMuted: v.optional(v.boolean(), false), localOnly: v.optional(v.boolean(), false),
 });
-const clipSchema = v.object({ target: targetSchema, sourceIdentity: v.exactOptional(v.nullable(v.string())), name: v.string(), start: secondsSchema, end: secondsSchema, volume: v.pipe(v.number(), v.finite(), v.minValue(0), v.maxValue(2)), fade: v.boolean(), caption: v.pipe(v.string(), v.maxLength(2000)), transition: v.exactOptional(v.nullable(v.object({ kind: v.picklist(["fade", "black", "white"]), seconds: v.pipe(v.number(), v.finite(), v.minValue(0.04), v.maxValue(2)) }))) });
+const clipSchema = v.object({ target: targetSchema, sourceIdentity: v.exactOptional(v.nullable(v.string())), name: v.string(), start: secondsSchema, end: secondsSchema, volume: v.pipe(v.number(), v.finite(), v.minValue(0), v.maxValue(2)), fade: v.boolean(), caption: v.pipe(v.string(), v.maxLength(2000)), transition: v.exactOptional(v.nullable(v.object({ kind: v.picklist(["fade", "black", "white", "fadein", "fadeout", "dip"]), seconds: v.pipe(v.number(), v.finite(), v.minValue(0.04), v.maxValue(2)) }))) });
 const projectSchema = v.object({ version: v.literal(1), name: v.string(), params: v.object({
   aspectRatio: v.picklist(["21:9", "16:9", "9:16", "1:1", "4:3", "3:4"]),
   durationSeconds: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(300)), resolution: v.picklist(["480P", "720P", "1080P"]),

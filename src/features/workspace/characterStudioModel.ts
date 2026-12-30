@@ -75,6 +75,7 @@ export const CHARACTER_IMAGE_DRAFTS = [
   { id: "full_body", label: "全身", role: "full_body", instruction: "完整全身站立造型，从头到脚清晰可见，服装细节完整，背景干净。" },
   { id: "expression", label: "表情", role: "expression", instruction: "同一角色的表情设定图，清晰展示自然、微笑、严肃、惊讶四种表情，保持五官与造型一致。" },
   { id: "turnaround", label: "三视图", role: "three_quarter", instruction: "角色三视图设定图，横向并排展示正面、侧面、背面，统一比例、站姿、服装和背景。" },
+  { id: "face_turnaround", label: "脸部三视图", role: "profile", instruction: "角色脸部特写三视图，横向并排展示正面、45度半侧面与90度正侧面，五官、发际线与妆容完全一致，纯色棚拍背景。" },
 ] as const;
 
 export interface CharacterMediaSource {

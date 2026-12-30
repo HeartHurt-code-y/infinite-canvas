@@ -265,11 +265,50 @@
   overflow: hidden;
 }
 
-.canvas-local-folders__thumb img {
+.canvas-local-folders__thumb img,
+.canvas-local-folders__thumb video {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+.canvas-local-folders__star-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 55%);
+  color: #ffffffb3;
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 140ms ease, background-color 140ms ease;
+}
+
+.canvas-local-folders__star-btn.is-rated {
+  opacity: 1;
+  color: #facc15;
+}
+
+.canvas-local-folders__item.is-grid .canvas-local-folders__star-btn {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+}
+
+.canvas-local-folders__item:hover .canvas-local-folders__star-btn,
+.canvas-local-folders__item:focus-within .canvas-local-folders__star-btn {
+  opacity: 1;
+}
+
+.canvas-local-folders__star-btn:hover {
+  background: rgb(0 0 0 / 80%);
 }
 
 .canvas-local-folders__name {

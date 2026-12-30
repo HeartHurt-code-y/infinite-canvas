@@ -1,11 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowLeft, Box, Camera, Check, ChevronDown, Circle, Clock3, Download, Expand, Film, Folder, Lightbulb, Maximize, MousePointer2, Move, PanelRight, Pause, Pencil, Play, Plus, Redo2, Rotate3D, Scan, Share2, Trash2, Triangle, Undo2, UserRound, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import * as v from "valibot";
+import { Activity, ArrowLeft, Box, Camera, Check, ChevronDown, Circle, Clock3, Cylinder, Disc, Download, Expand, FileJson, Film, Folder, Grid3X3, Lightbulb, Maximize, MousePointer2, Move, PanelRight, Pause, Pencil, Play, Plus, Radio, Redo2, Rotate3D, Scan, Share2, Sparkles, Trash2, Triangle, Undo2, UserRound, Users, X } from "lucide-react";
 import { isDesktopRuntime, type PromptReferenceInput } from "../../lib/backend";
 import { BoxComposer, BoxPopover, RatioMenu } from "./BoxComposer";
-import { actorMotions, aspect, makeObject, objectLabels, saveModel, shotAt, totalSeconds, type AssetPart, type BoxModel, type BoxObject, type BoxProject, type Kind, type PartEdit, type Vec } from "./boxProject";
+import { ACTOR_PRESETS, actorMotions, aspect, makeObject, objectLabels, saveModel, saveSplatFile, sceneSchema, shotAt, totalSeconds, type ActorPreset, type AssetPart, type BoxModel, type BoxObject, type BoxProject, type Kind, type PartEdit, type Vec } from "./boxProject";
 import { BoxViewport, videoTypes } from "./boxViewport";
 import { pickBoxFile, saveBoxArchive } from "./boxArchive";
 import { BoxAssetTree, BoxSeparator, type AssetAddress } from "./BoxAssetTree";
+import { BoxCompositionGuides, BoxDirectorLiveToolsModal, BoxKeyframeAndPathPanel, BoxPoseEditorPanel, COMPOSITION_GUIDES, type CompositionGuide } from "./BoxDirectorPanels";
+import { SPLAT_QUALITY_LIMITS, type SplatQuality } from "./boxGaussianSplat";
+import type { ActorPoseMap } from "./boxRigging";
 
 export function Tool({ label, children, action, pressed, disabled }: { label: string; children: ReactNode;
   action: () => void; pressed?: boolean; disabled?: boolean | undefined }) {
@@ -15,8 +19,8 @@ export function Tool({ label, children, action, pressed, disabled }: { label: st
 type ExportMode = "video" | "image" | "glb";
 type EditorTool = "orbit" | "translate" | "rotate" | "scale" | "path";
 const clock = (time: number) => `${Math.floor(time / 60).toString().padStart(2, "0")}:${Math.floor(time % 60).toString().padStart(2, "0")}`;
-const icons: Record<Kind, typeof Box> = { sphere: Circle, box: Box, pyramid: Triangle, actor: UserRound,
-  sun: Lightbulb, point: Lightbulb, spot: Lightbulb, camera: Camera, glb: Box };
+const icons: Record<Kind, typeof Box> = { sphere: Circle, box: Box, pyramid: Triangle, cylinder: Cylinder, torus: Disc, cone: Triangle, actor: UserRound,
+  sun: Lightbulb, point: Lightbulb, spot: Lightbulb, camera: Camera, glb: Box, splat: Sparkles };
 
 export function BoxEditor({ project, model, models, changeModel, onChange, onHome, onCreate, onDelete, onError, onGenerate,
   onSendToCanvas, busy }: {
@@ -44,12 +48,21 @@ export function BoxEditor({ project, model, models, changeModel, onChange, onHom
   const [mime, setMime] = useState(() => videoTypes()[0] ?? "");
   const [sharing, setSharing] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [crowdOpen, setCrowdOpen] = useState(false);
+  const [crowdPresetId, setCrowdPresetId] = useState<string>(ACTOR_PRESETS[0]!.id);
+  const [crowdRows, setCrowdRows] = useState(3);
+  const [crowdCols, setCrowdCols] = useState(3);
+  const [crowdSpacing, setCrowdSpacing] = useState(1.6);
+  const [lastCrowdIds, setLastCrowdIds] = useState<readonly string[]>([]);
   const [assetWidth, setAssetWidth] = useState(240);
   const [assetHeight, setAssetHeight] = useState(160);
+  const [guide, setGuide] = useState<CompositionGuide>("none");
+  const [liveTool, setLiveTool] = useState<"vcam" | "mocap" | "json" | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const monitor = useRef<HTMLCanvasElement>(null);
   const scene = useRef<BoxViewport | null>(null);
   const glb = useRef<HTMLInputElement>(null);
+  const splatInput = useRef<HTMLInputElement>(null);
   const exportDialog = useRef<HTMLDialogElement>(null);
   const shareDialog = useRef<HTMLDialogElement>(null);
   const exportAbort = useRef<AbortController>(null);
@@ -145,6 +158,56 @@ export function BoxEditor({ project, model, models, changeModel, onChange, onHom
     if (blobKey) entry.blobKey = blobKey;
     commit(p => ({ ...p, objects: [...p.objects, entry] })); selectAsset({ objectId: entry.id });
   }
+  function addActorPreset(preset: ActorPreset) {
+    if (blockEdits) return;
+    const count = project.objects.filter(o => o.kind === "actor").length + 1;
+    const entry: BoxObject = {
+      ...makeObject("actor", `${preset.label} ${count}`),
+      scale: [...preset.scale] as Vec,
+      color: preset.color,
+    };
+    commit(p => ({ ...p, objects: [...p.objects, entry] }));
+    selectAsset({ objectId: entry.id });
+  }
+  function addCrowdGrid(replacePrevious = false) {
+    if (blockEdits) return;
+    const preset = ACTOR_PRESETS.find(item => item.id === crowdPresetId) ?? ACTOR_PRESETS[0]!;
+    const rows = Math.max(1, Math.min(8, Math.round(crowdRows)));
+    const cols = Math.max(1, Math.min(8, Math.round(crowdCols)));
+    const spacing = Math.max(0.6, Math.min(6, Number(crowdSpacing) || 1.6));
+    const created: BoxObject[] = [];
+    const offsetX = ((cols - 1) * spacing) / 2;
+    const offsetZ = ((rows - 1) * spacing) / 2;
+    let index = 1;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        created.push({
+          ...makeObject("actor", `群众 ${preset.label} ${index++}`),
+          position: [Number((c * spacing - offsetX).toFixed(2)), 0.5, Number((r * spacing - offsetZ).toFixed(2))],
+          scale: [...preset.scale] as Vec,
+          color: preset.color,
+        });
+      }
+    }
+    const prevSet = replacePrevious ? new Set(lastCrowdIds) : null;
+    commit(p => ({
+      ...p,
+      objects: [
+        ...(prevSet ? p.objects.filter(o => !prevSet.has(o.id)) : p.objects),
+        ...created,
+      ],
+    }));
+    setLastCrowdIds(created.map(item => item.id));
+    if (created[0]) selectAsset({ objectId: created[0].id });
+    setCrowdOpen(false);
+  }
+  function undoLastCrowd() {
+    if (blockEdits || !lastCrowdIds.length) return;
+    const prevSet = new Set(lastCrowdIds);
+    commit(p => ({ ...p, objects: p.objects.filter(o => !prevSet.has(o.id)) }));
+    setLastCrowdIds([]);
+    if (selected && prevSet.has(selected)) select(null);
+  }
   async function importGlb(file?: File) {
     try {
       const selected = file ?? await pickBoxFile("glb", "导入 GLB 模型");
@@ -153,6 +216,82 @@ export function BoxEditor({ project, model, models, changeModel, onChange, onHom
       if (mounted.current) add("glb", selected.name, key);
     } catch (error) { onError(error); }
   }
+  async function importSplat(file: File) {
+    try {
+      const key = await saveSplatFile(project.id, file);
+      if (!mounted.current) return;
+      const entry: BoxObject = {
+        ...makeObject("splat", file.name.replace(/\.(splat|ply)$/i, "")),
+        position: [0, 0, 0],
+        blobKey: key,
+        splatQuality: "standard",
+        splatShowCollision: true,
+        splatFileName: file.name,
+      };
+      commit(p => ({ ...p, objects: [...p.objects, entry] }));
+      selectAsset({ objectId: entry.id });
+    } catch (error) { onError(error); }
+  }
+  function snapAllActorsToGround() {
+    commit(p => ({
+      ...p,
+      objects: p.objects.map(o =>
+        o.kind === "actor" || o.kind === "glb"
+          ? { ...o, position: [o.position[0], 0, o.position[2]] as Vec }
+          : o,
+      ),
+    }));
+  }
+  function importSceneJson(raw: string) {
+    try {
+      const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+      const parsed = v.safeParse(sceneSchema, JSON.parse(cleaned));
+      if (!parsed.success) throw new Error("场景 JSON 缺少有效的 objects 或 shots 字段");
+      commit(p => ({ ...p, objects: parsed.output.objects as BoxObject[], shots: parsed.output.shots }));
+    } catch (error) {
+      onError(error);
+    }
+  }
+  const applyLiveCameraPose = useCallback((cameraId: string, patch: Partial<BoxObject>, recordTime?: number) => {
+    const base = lastChange.current;
+    const nextObjects = base.objects.map(item => {
+      if (item.id !== cameraId) return item;
+      const updated = { ...item, ...patch };
+      if (recordTime === undefined) return updated;
+      const kf = {
+        id: crypto.randomUUID(),
+        time: recordTime,
+        position: updated.position,
+        rotation: updated.rotation,
+        ...(updated.fov !== undefined ? { fov: updated.fov } : {}),
+        easing: "smooth" as const,
+      };
+      return { ...updated, keyframes: [...(item.keyframes ?? []).filter(k => Math.abs(k.time - recordTime) > 0.04), kf] };
+    });
+    const next = { ...base, objects: nextObjects, updatedAt: Date.now() };
+    lastChange.current = next;
+    onChange(next);
+  }, [onChange]);
+  const applyLiveActorPose = useCallback((actorId: string, pose: ActorPoseMap, recordTime?: number) => {
+    const base = lastChange.current;
+    const nextObjects = base.objects.map(item => {
+      if (item.id !== actorId) return item;
+      const updated: BoxObject = { ...item, pose };
+      if (recordTime === undefined) return updated;
+      const kf = {
+        id: crypto.randomUUID(),
+        time: recordTime,
+        position: updated.position,
+        rotation: updated.rotation,
+        pose,
+        easing: "linear" as const,
+      };
+      return { ...updated, keyframes: [...(item.keyframes ?? []).filter(k => Math.abs(k.time - recordTime) > 0.08), kf] };
+    });
+    const next = { ...base, objects: nextObjects, updatedAt: Date.now() };
+    lastChange.current = next;
+    onChange(next);
+  }, [onChange]);
   const addShot = () => {
     if (object?.kind !== "camera") return;
     commit(p => ({ ...p, shots: [...p.shots, { id: crypto.randomUUID(), cameraId: object.id, name: object.name, seconds: 5 }] }));
@@ -236,10 +375,12 @@ export function BoxEditor({ project, model, models, changeModel, onChange, onHom
     <div className="box-editor__work" style={{ gridTemplateColumns: sidebar && !preview ? `minmax(0,1fr) ${assetWidth}px` : "minmax(0,1fr)" }}>
       <div className="box-editor__stage">
         <div className="box-editor__viewport" ref={host} data-tool={tool}/>
+        <BoxCompositionGuides guide={guide} />
         <div className="box-editor__left">
           <BoxPopover label="项目菜单" trigger={<><Box size={16}/><ChevronDown size={12}/></>}>{close => <>
             <button type="button" onClick={returnHome}><ArrowLeft size={14}/>查看全部 3D-BOX</button>
             <button type="button" onClick={onCreate}><Plus size={14}/>创建新 3D-BOX</button>
+            <button type="button" onClick={() => { setLiveTool("json"); close(); }}><FileJson size={14}/>粘贴 JSON 导入场景</button>
             <button type="button" onClick={() => { onChange(lastChange.current); close(); }}><Check size={14}/>保存 3D-BOX</button>
             <button type="button" onClick={onDelete}><Trash2 size={14}/>删除当前 3D-BOX</button>
           </>}</BoxPopover>
@@ -250,6 +391,15 @@ export function BoxEditor({ project, model, models, changeModel, onChange, onHom
         <div className="box-editor__ops">
           <Tool label={timeline ? "关闭时间轴" : "打开时间轴"} pressed={timeline} action={() => setTimeline(!timeline)}><Clock3 size={15}/></Tool>
           <Tool label="截取当前视窗" action={() => void exportFile("image", false, true)} disabled={blockEdits}><Camera size={15}/></Tool>
+          <BoxPopover label="构图参考线" trigger={<Grid3X3 size={15}/>}>{close => <>
+            {COMPOSITION_GUIDES.map(g => (
+              <button key={g.id} type="button" aria-pressed={guide === g.id} onClick={() => { setGuide(g.id); close(); }}>
+                {g.label}
+              </button>
+            ))}
+          </>}</BoxPopover>
+          <Tool label="手机 Wi-Fi 虚拟相机 (Phone VCam)" pressed={liveTool === "vcam"} action={() => setLiveTool(liveTool === "vcam" ? null : "vcam")}><Radio size={15}/></Tool>
+          <Tool label="实时动作捕捉 (Mocap)" pressed={liveTool === "mocap"} action={() => setLiveTool(liveTool === "mocap" ? null : "mocap")}><Activity size={15}/></Tool>
           <RatioMenu ratio={project.ratio} change={ratio => commit(p => ({ ...p, ratio }))}/>
           <Tool label="撤销" action={() => restore(true)} disabled={!past.length || blockEdits}><Undo2 size={15}/></Tool>
           <Tool label="重做" action={() => restore(false)} disabled={!future.length || blockEdits}><Redo2 size={15}/></Tool>
@@ -290,18 +440,75 @@ export function BoxEditor({ project, model, models, changeModel, onChange, onHom
         <div className="box-editor__aside-top"><Tool label="收起项目资产" action={() => setSidebar(false)}><PanelRight size={16}/></Tool><span/>
           <Tool label="分享 3D-BOX" action={() => shareDialog.current?.showModal()}><Share2 size={15}/></Tool><button type="button" className="box-primary" onClick={() => exportDialog.current?.showModal()}><Download size={14}/>导出</button></div>
         <div className="box-editor__aside-title"><Folder size={15}/> 项目资产 <Tool label="添加到场景 · Shift+A" pressed={adding} action={() => setAdding(!adding)} disabled={blockEdits}><Plus size={16}/></Tool></div>
-        {adding && <div className="box-add-menu">{Object.entries(objectLabels).map(([id, label]) => {
-          const kind = id as Kind; const Icon = icons[kind];
-          return <button key={id} type="button" onClick={() => {
-            setAdding(false);
-            if (kind !== "glb") add(kind);
-            else if (isDesktopRuntime()) void importGlb();
-            else glb.current?.click();
-          }}><Icon size={15}/>{label}</button>;
-        })}</div>}
+        {adding && <div className="box-add-menu box-add-menu--grouped">
+          <div className="box-add-menu__section">人体素体</div>
+          <div className="box-add-menu__grid">
+            {ACTOR_PRESETS.map(preset => (
+              <button key={preset.id} type="button" onClick={() => { setAdding(false); addActorPreset(preset); }}>
+                <UserRound size={14}/>{preset.label}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="box-add-menu__crowd-btn" onClick={() => { setAdding(false); setCrowdOpen(true); }}>
+            <Users size={15}/>群众 ({crowdRows}×{crowdCols})
+          </button>
+          <div className="box-add-menu__section">基础几何</div>
+          <div className="box-add-menu__grid">
+            {(["sphere", "box", "pyramid", "cylinder", "torus", "cone"] as const).map(kind => {
+              const Icon = icons[kind];
+              return <button key={kind} type="button" onClick={() => { setAdding(false); add(kind); }}>
+                <Icon size={14}/>{objectLabels[kind]}
+              </button>;
+            })}
+          </div>
+          <div className="box-add-menu__section">灯光、机位与外部 3D</div>
+          {(["sun", "point", "spot", "camera", "glb", "splat"] as const).map(kind => {
+            const Icon = icons[kind];
+            return <button key={kind} type="button" onClick={() => {
+              setAdding(false);
+              if (kind === "splat") splatInput.current?.click();
+              else if (kind !== "glb") add(kind);
+              else if (isDesktopRuntime()) void importGlb();
+              else glb.current?.click();
+            }}><Icon size={15}/>{kind === "splat" ? "导入高斯泼溅 (.splat/.ply)" : objectLabels[kind]}</button>;
+          })}
+        </div>}
+        {crowdOpen && <div className="box-crowd-panel" role="dialog" aria-label="群众设置">
+          <header>
+            <strong>群众设置</strong>
+            <Tool label="关闭群众设置" action={() => setCrowdOpen(false)}><X size={14}/></Tool>
+          </header>
+          <label>素体
+            <select value={crowdPresetId} onChange={e => setCrowdPresetId(e.target.value)}>
+              {ACTOR_PRESETS.map(preset => <option key={preset.id} value={preset.id}>{preset.label}</option>)}
+            </select>
+          </label>
+          <div className="box-crowd-panel__row">
+            <label>行数<input type="number" min={1} max={8} value={crowdRows} onChange={e => setCrowdRows(Number(e.target.value) || 1)}/></label>
+            <label>列数<input type="number" min={1} max={8} value={crowdCols} onChange={e => setCrowdCols(Number(e.target.value) || 1)}/></label>
+            <label>间距<input type="number" min={0.6} max={6} step={0.2} value={crowdSpacing} onChange={e => setCrowdSpacing(Number(e.target.value) || 1.6)}/></label>
+          </div>
+          {lastCrowdIds.length > 0 ? (
+            <p className="box-crowd-panel__notice">
+              已添加 {lastCrowdIds.length} 人。重新添加会从原点开始，可能重叠；可先撤销已添加的群众。
+            </p>
+          ) : null}
+          <footer>
+            {lastCrowdIds.length > 0 ? (
+              <button type="button" onClick={undoLastCrowd}>撤销已添加群众</button>
+            ) : null}
+            <button type="button" className="box-primary" onClick={() => addCrowdGrid(false)}>
+              {lastCrowdIds.length > 0 ? "保留已添加群众，重新开始" : "添加群众"}
+            </button>
+          </footer>
+        </div>}
         <input ref={glb} type="file" accept=".glb,model/gltf-binary" hidden onChange={e => {
           const file = e.target.files?.[0]; e.currentTarget.value = ""; if (!file) return;
           void importGlb(file);
+        }}/>
+        <input ref={splatInput} type="file" accept=".splat,.ply" hidden onChange={e => {
+          const file = e.target.files?.[0]; e.currentTarget.value = ""; if (!file) return;
+          void importSplat(file);
         }}/>
         <BoxAssetTree objects={project.objects} parts={assetParts} height={assetHeight} disabled={blockEdits}
           selected={selected ? { objectId: selected, ...(selectedPart ? { part: selectedPart } : {}) } : null}
@@ -339,6 +546,21 @@ export function BoxEditor({ project, model, models, changeModel, onChange, onHom
           {object.kind === "camera" && <label>视野<input key={object.fov ?? 42} type="number" min={10} max={120} defaultValue={object.fov ?? 42} disabled={blockEdits}
             onBlur={e => { const value = Number(e.target.value); if (value >= 10 && value <= 120 && value !== (object.fov ?? 42)) updateObject(object.id, { fov: value }); }}/></label>}
           <label>隐藏<input type="checkbox" checked={!!object.hidden} disabled={blockEdits} onChange={e => updateObject(object.id, { hidden: e.target.checked })}/></label>
+          {object.kind === "actor" && <BoxPoseEditorPanel object={object} disabled={blockEdits} onChangePose={pose => updateObject(object.id, { pose })} />}
+          {object.kind === "splat" && <section className="box-subpanel" aria-label="高斯泼溅与地面吸附">
+            <div className="box-subpanel__head"><strong>3D 高斯泼溅设置</strong></div>
+            <label>渲染档位<select value={object.splatQuality ?? "standard"} disabled={blockEdits}
+              onChange={e => updateObject(object.id, { splatQuality: e.target.value as SplatQuality })}>
+              {Object.entries(SPLAT_QUALITY_LIMITS).map(([k, info]) => <option key={k} value={k}>{info.label}</option>)}
+            </select></label>
+            <label className="box-inline-check"><input type="checkbox" checked={object.splatShowCollision === true} disabled={blockEdits}
+              onChange={e => updateObject(object.id, { splatShowCollision: e.target.checked })} />显示地面碰撞调试面</label>
+            <button type="button" disabled={blockEdits} onClick={snapAllActorsToGround}>吸附角色/模型至检测地面</button>
+          </section>}
+          <BoxKeyframeAndPathPanel object={object} time={time} disabled={blockEdits}
+            onUpdateObject={patch => updateObject(object.id, patch)}
+            onSeek={t => { play(false); setTime(t); }}
+            onStartDrawPath={() => { play(false); setPreview(false); setTool("path"); }} />
           {object.path?.length ? <button type="button" disabled={blockEdits} onClick={() => updateObject(object.id, { path: [] })}>清除轨迹</button> : null}
           {object.kind === "camera" && <button type="button" disabled={blockEdits} onClick={addShot}><Plus size={14}/>添加镜头</button>}
           <button type="button" disabled={blockEdits} onClick={() => remove(object.id)}><Trash2 size={14}/>删除元素</button>
@@ -367,6 +589,20 @@ export function BoxEditor({ project, model, models, changeModel, onChange, onHom
         </div>)}</div>}
       </div></div>
     </section>}
+    {liveTool ? (
+      <BoxDirectorLiveToolsModal
+        mode={liveTool}
+        selectedCamera={object?.kind === "camera" ? object : (project.objects.find(o => o.kind === "camera") ?? null)}
+        selectedActor={object?.kind === "actor" ? object : (project.objects.find(o => o.kind === "actor") ?? null)}
+        actorCount={project.objects.filter(o => o.kind === "actor").length}
+        currentTime={time}
+        onClose={() => setLiveTool(null)}
+        onApplyCameraPose={applyLiveCameraPose}
+        onApplyActorPose={applyLiveActorPose}
+        onImportSceneJson={importSceneJson}
+        onError={onError}
+      />
+    ) : null}
     <dialog className="box-dialog" ref={exportDialog} aria-label="导出" onCancel={e => { if (exportAbort.current) e.preventDefault(); }}>
       <header><strong>{project.name}</strong><Tool label="关闭导出" action={() => exportDialog.current?.close()} disabled={exportProgress !== null}><X size={18}/></Tool></header>
       <div role="tablist" aria-label="导出类型">{([['video','视频'],['image','图片'],['glb','3D 资产']] as const).map(([value, label]) =>

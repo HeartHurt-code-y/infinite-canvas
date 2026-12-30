@@ -4,6 +4,9 @@ import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
 import { aspect, readModel, shotAt, totalSeconds, type AssetPart, type BoxObject, type BoxProject, type Vec } from "./boxProject";
+import { applyActorPoseToRig, buildArticulatedActor, type ArticulatedActorRig } from "./boxRigging";
+import { evaluateKeyframes, smoothMotionPath } from "./boxAnimation";
+import { buildGaussianSplatMesh, parseGaussianSplatBuffer } from "./boxGaussianSplat";
 
 const vector = (v: Vec) => new T.Vector3(...v);
 const geometry = new Set<T.BufferGeometry>();
@@ -11,8 +14,9 @@ const remember = <G extends T.BufferGeometry>(g: G) => { geometry.add(g); return
 const cube = remember(new T.BoxGeometry(1, 1, 1));
 const sphere = remember(new T.SphereGeometry(0.55, 24, 16));
 const pyramid = remember(new T.ConeGeometry(0.78, 1.2, 4));
-const body = remember(new T.CapsuleGeometry(0.24, 0.66, 6, 12));
-const head = remember(new T.SphereGeometry(0.18, 16, 12));
+const cylinder = remember(new T.CylinderGeometry(0.48, 0.48, 1.2, 24));
+const torus = remember(new T.TorusGeometry(0.45, 0.16, 16, 32));
+const cone = remember(new T.ConeGeometry(0.55, 1.2, 24));
 const cameraShape = remember(new T.ConeGeometry(0.42, 0.48, 4));
 const markerSphere = remember(new T.SphereGeometry(0.18, 12, 8));
 
@@ -49,7 +53,7 @@ interface ViewEntry {
   parts?: Map<string, { node: T.Object3D; visible: boolean }>;
   mixer?: T.AnimationMixer;
   aim?: T.Curve<T.Vector3>;
-  actor?: { root: T.Group; limbs: T.Group[] };
+  actor?: ArticulatedActorRig;
 }
 
 export class BoxViewport {
@@ -137,28 +141,50 @@ export class BoxViewport {
     };
     for (const [id, entry] of this.entries) if (!ids.has(id)) remove(id, entry);
     for (const item of items) {
-      const signature = JSON.stringify([item.kind, item.color, item.blobKey, item.path, item.target, item.aimPath]);
+      const signature = JSON.stringify([item.kind, item.color, item.blobKey, item.path, item.target, item.aimPath, item.splatQuality, item.splatShowCollision]);
       let entry = this.entries.get(item.id);
       if (entry && entry.signature !== signature) { remove(item.id, entry); entry = undefined; }
       if (!entry) {
         const group = new T.Group(); group.userData["id"] = item.id;
         entry = { group, signature }; this.entries.set(item.id, entry); this.objects.add(group);
-        if (item.kind === "box" || item.kind === "sphere" || item.kind === "pyramid") {
-          group.add(mesh(item.kind === "box" ? cube : item.kind === "sphere" ? sphere : pyramid, item.color));
+        if (
+          item.kind === "box" ||
+          item.kind === "sphere" ||
+          item.kind === "pyramid" ||
+          item.kind === "cylinder" ||
+          item.kind === "torus" ||
+          item.kind === "cone"
+        ) {
+          const geo =
+            item.kind === "box"
+              ? cube
+              : item.kind === "sphere"
+                ? sphere
+                : item.kind === "pyramid"
+                  ? pyramid
+                  : item.kind === "cylinder"
+                    ? cylinder
+                    : item.kind === "torus"
+                      ? torus
+                      : cone;
+          group.add(mesh(geo, item.color));
         } else if (item.kind === "actor") {
-          const root = new T.Group();
-          const torso = mesh(body, item.color); torso.position.y = 0.4;
-          const face = mesh(head, "#e2c8ad"); face.position.y = 1.08;
-          const limbs = [[-0.15, 0.11, 0.49], [0.15, 0.11, 0.49], [-0.31, 0.71, 0.45], [0.31, 0.71, 0.45]].map(([x, y, length]) => {
-            const pivot = new T.Group();
-            pivot.position.set(x!, y!, 0);
-            const limb = mesh(cube, item.color);
-            limb.scale.set(0.16, length!, 0.18);
-            limb.position.y = -length! / 2;
-            pivot.add(limb); return pivot;
-          });
-          root.add(torso, face, ...limbs); group.add(root);
-          entry.actor = { root, limbs };
+          const rig = buildArticulatedActor(item.color);
+          group.add(rig.root);
+          entry.actor = rig;
+        } else if (item.kind === "splat" && item.blobKey) {
+          const key = item.blobKey;
+          const quality = item.splatQuality ?? "standard";
+          const showCollision = item.splatShowCollision === true;
+          const fileName = item.splatFileName ?? `${item.name}.splat`;
+          void readModel(key).then(async data => {
+            if (!data) throw new Error(`找不到高斯泼溅资产：${item.name}`);
+            const cloud = parseGaussianSplatBuffer(await data.arrayBuffer(), fileName, quality);
+            if (this.entries.get(item.id)?.group !== group || this.#disposed) return;
+            const splatGroup = buildGaussianSplatMesh(cloud, quality, showCollision);
+            group.add(splatGroup);
+            this.draw();
+          }).catch(error => { if (!this.#disposed && this.entries.get(item.id)?.group === group) this.callbacks.error(error); });
         } else if (item.kind === "glb" && item.blobKey) {
           const key = item.blobKey;
           void readModel(key).then(async data => {
@@ -282,7 +308,11 @@ export class BoxViewport {
     if (this.#path) {
       this.#addInk(e);
       const id = this.#options?.selected;
-      if (id && this.#path.length > 1) this.callbacks.path(id, this.#path);
+      const selectedObj = this.#options?.project.objects.find(o => o.id === id);
+      if (id && this.#path.length > 1) {
+        const finalPoints = selectedObj?.pathKind === "pencil" ? smoothMotionPath(this.#path, 2) : this.#path;
+        this.callbacks.path(id, finalPoints);
+      }
     } else if (!this.#transforming && Math.hypot(e.clientX - start[0], e.clientY - start[1]) < 5) {
       this.#point(e.clientX, e.clientY);
       const hit = this.ray.intersectObjects([...this.entries.values()].flatMap(entry => entry.group.visible ?
@@ -323,35 +353,48 @@ export class BoxViewport {
     if (!project) return;
     const current = shotAt(project.shots, time);
     const camera = project.objects.find(o => o.id === current?.shot.cameraId);
+    let activeCameraKf: ReturnType<typeof evaluateKeyframes> = null;
     for (const o of project.objects) {
       const entry = this.entries.get(o.id);
       if (!entry) continue;
       entry.mixer?.setTime(time);
+      const kf = evaluateKeyframes(o.keyframes, time);
+      if (o === camera) activeCameraKf = kf;
       const t = o.kind === "camera" ? o === camera ? current?.progress ?? 0 : 0 : Math.min(1, time / Math.max(0.1, totalSeconds(project.shots)));
-      const point = entry.track?.getPointAt(t) ?? vector(o.position);
-      if (!this.#transforming || this.transform.object !== entry.group) entry.group.position.copy(point);
-      if (entry.actor) this.poseActor(entry, o, time, t);
+      const point = kf?.position ? vector(kf.position) : (entry.track?.getPointAt(t) ?? vector(o.position));
+      if (!this.#transforming || this.transform.object !== entry.group) {
+        entry.group.position.copy(point);
+        if (kf?.rotation) entry.group.rotation.set(...kf.rotation);
+        else if (entry.track && o.orientAlongPath !== false && o.kind !== "actor" && o.kind !== "camera") {
+          const tan = entry.track.getTangentAt(t);
+          if (Math.abs(tan.x) + Math.abs(tan.z) > 0.0001) entry.group.rotation.y = Math.atan2(tan.x, tan.z);
+        }
+        if (kf?.scale) entry.group.scale.fromArray(kf.scale);
+      }
+      if (entry.actor) this.poseActor(entry, o, time, t, kf?.pose);
       if (entry.marker) { entry.marker.position.copy(entry.group.position); entry.marker.visible = !o.hidden; }
     }
     const position = camera && this.entries.get(camera.id)?.group.position;
     this.filmCamera.position.copy(position ?? new T.Vector3(9, 5, 10));
-    const aim = camera && this.entries.get(camera.id)?.aim?.getPoint(current?.progress ?? 0);
+    const aim = activeCameraKf?.target
+      ? vector(activeCameraKf.target)
+      : (camera && this.entries.get(camera.id)?.aim?.getPoint(current?.progress ?? 0));
     this.filmCamera.lookAt(aim || vector(camera?.target ?? [0, 0.8, 0]));
     if (camera) {
-      const [x, y, z] = camera.rotation;
+      const [x, y, z] = activeCameraKf?.rotation ?? camera.rotation;
       this.filmCamera.rotateX(x); this.filmCamera.rotateY(y); this.filmCamera.rotateZ(z);
     }
-    this.filmCamera.fov = camera?.fov ?? 42;
+    this.filmCamera.fov = activeCameraKf?.fov ?? camera?.fov ?? 42;
     this.filmCamera.aspect = aspect(project.ratio);
     this.filmCamera.updateProjectionMatrix();
   }
-  poseActor(entry: ViewEntry, object: BoxObject, time: number, progress: number) {
+  poseActor(entry: ViewEntry, object: BoxObject, time: number, progress: number, kfPose?: BoxObject["pose"]) {
     if (!entry.actor) return;
     const { root, limbs } = entry.actor;
-    for (const joint of limbs) joint.rotation.set(0, 0, 0);
+    applyActorPoseToRig(entry.actor, kfPose ?? object.pose);
     root.position.y = 0;
     root.rotation.y = 0;
-    if (entry.track) {
+    if (entry.track && object.orientAlongPath !== false) {
       const t = entry.track.getTangentAt(progress);
       if (Math.abs(t.x) + Math.abs(t.z) > 0.0001) root.rotation.y = Math.atan2(t.x, t.z);
     }
@@ -361,9 +404,9 @@ export class BoxViewport {
       const phase = time * (running ? 13 : 7.5);
       const swing = Math.sin(phase) * (running ? 0.9 : 0.47);
       root.position.y = Math.abs(Math.sin(phase)) * (running ? 0.09 : 0.03);
-      limbs.forEach((joint, i) => { joint.rotation.x = i % 2 === 0 ? swing : -swing; });
+      limbs.forEach((joint, i) => { joint.rotation.x += i % 2 === 0 ? swing : -swing; });
     } else if (motion === "gesture" && limbs[3]) {
-      limbs[3].rotation.z = 2.22 + Math.sin(time * 5) * 0.28;
+      limbs[3].rotation.z = -2.22 + Math.sin(time * 5) * 0.28;
     } else if (motion === "turn") {
       root.rotation.y += progress * Math.PI * 2;
     }

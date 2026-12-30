@@ -586,6 +586,9 @@ pub struct GenerationTaskEvent {
 pub struct TextGenerationOutputRecord {
     pub optimized_prompt: String,
     pub raw_model_output: String,
+    /// Gemini 原生响应中可原样回传的模型 parts（含 `thoughtSignature`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gemini_parts: Option<Vec<Value>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

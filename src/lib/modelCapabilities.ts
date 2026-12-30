@@ -12,6 +12,23 @@ export type ModelParameterValue = string | number | boolean;
 
 export const MOYU_KLING_IMAGE_PROFILE = "moyu_kling_image_v1";
 
+/**
+ * 聚合网关（如 x6.ai）的模型 ID 常见 `厂商/模型名` 形式。
+ * 去掉命名空间前缀并按小写比较，避免 `google/gemini-*` 这类 ID 被家族判断漏掉。
+ */
+export function bareModelName(modelId: string): string {
+  const normalized = modelId.trim().toLocaleLowerCase();
+  const slash = normalized.lastIndexOf("/");
+  return slash >= 0 ? normalized.slice(slash + 1) : normalized;
+}
+
+/** Gemini 多模态文本模型：可经 Gemini 原生接口随请求发送图片、音视频与文档素材。 */
+export function isGeminiMultimodalTextModel(modelId: string): boolean {
+  const bare = bareModelName(modelId);
+  return bare.startsWith("gemini-") && !bare.startsWith("gemini-embedding-")
+    && !bare.includes("nano-banana") && !/image|tts|live/i.test(bare);
+}
+
 export function moyuKlingLongSkill(values: Readonly<Record<string, unknown>>): "webpage" | "ecommerce" | null {
   const skill = values["skill"];
   if (skill === "webpage" || skill === "ecommerce") return skill;

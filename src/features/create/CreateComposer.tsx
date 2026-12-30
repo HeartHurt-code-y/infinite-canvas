@@ -13,7 +13,6 @@
  * 参数条本身复用创作台的 CreateToolbar——它就是照原站这一排做的，
  * 两页共用一份实现，浮层的定位策略也只维护一处。
  */
-import { convertFileSrc } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "../../components/Icon";
 import { toast } from "../../lib/toast";
@@ -22,6 +21,7 @@ import { ImeTextarea } from "../../components/ImeTextField";
 import { isDesktopRuntime } from "../../lib/backend";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { CreateReferenceImage } from "./CreateReferenceImage";
 import { CreateSubjectPicker } from "./CreateSubjectPicker";
 import { CreateToolbar } from "./CreateToolbar";
 import { CreatePopover } from "./CreateParamControls";
@@ -82,13 +82,6 @@ function fileName(path: string): string {
   const parts = path.split(/[\\/]/);
   const last = parts.at(-1);
   return last !== undefined && last !== "" ? last : path;
-}
-
-/** 参考素材的缩略图地址。 */
-function referenceSrc(reference: CreateReference): string | null {
-  if (reference.previewUrl) return reference.previewUrl;
-  if (reference.kind === "local_file" && reference.path) return convertFileSrc(reference.path);
-  return null;
 }
 
 export function CreateComposer({
@@ -288,22 +281,17 @@ export function CreateComposer({
         <div className="create-dock__content">
           <div className="create-dock__references">
             {references.map((reference, referenceIndex) => {
-              const src = referenceSrc(reference);
               return (
                 <div
-                  key={`${reference.kind}-${reference.assetId ?? reference.path}`}
+                  key={`${reference.kind}-${reference.assetId ?? reference.path ?? `${reference.generationTaskId ?? ""}-${reference.resultIndex ?? referenceIndex}`}`}
                   className="create-reference"
                 >
-                  {src ? (
-                    <img className="create-reference__media" src={src} alt="" />
-                  ) : (
-                    <span
-                      className="create-reference__media create-reference__media--empty"
-                      aria-hidden="true"
-                    >
-                      <Icon name="image-square" size="xs" />
-                    </span>
-                  )}
+                  <CreateReferenceImage
+                    reference={reference}
+                    className="create-reference__media"
+                    emptyClassName="create-reference__media create-reference__media--empty"
+                    iconSize="xs"
+                  />
                   <button
                     type="button"
                     className="create-reference__remove"

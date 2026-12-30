@@ -1,4 +1,4 @@
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, Ellipsis } from "lucide-react";
 import { Fragment, useEffect, useId, useRef, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { useEscapeHandler } from "../../components/escapeArbiter";
@@ -73,7 +73,12 @@ export function CanvasZoomMenu({
       <button type="button" ref={trigger} className="canvas-zoom-menu__trigger" aria-label="缩放选项"
         aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
         onClick={() => onOpenChange(!open)}>
-        {zoom}% <ChevronDown size={11} strokeWidth={1.6} aria-hidden="true" className="canvas-zoom-menu__chevron" />
+        <span className="canvas-zoom-menu__label-face">
+          {zoom}% <ChevronDown size={11} strokeWidth={1.6} aria-hidden="true" className="canvas-zoom-menu__chevron" />
+        </span>
+        <span className="canvas-zoom-menu__dots-face" aria-hidden="true">
+          <Ellipsis size={14} strokeWidth={1.6} />
+        </span>
       </button>
       {open ? createPortal(
         <div ref={panel.ref} id={menuId} role="menu" aria-label="缩放" className="canvas-zoom-menu__panel" onKeyDown={navigate}>

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { CHARACTER_MARKS, type CharacterMark, type CharacterVisual } from "./characterStudioModel";
+import { CharacterGpuRenderer, detectFaceRegionAuto, type DetectedFaceRegion } from "./characterGpuRenderer";
 
 const DEFAULT_FACE = { x: 0.5, y: 0.28, radius: 0.24 };
 const FULL_BODY_FACE = { x: 0.5, y: 0.14, radius: 0.12 };
@@ -165,20 +166,49 @@ export function CharacterStudioPreview({
   readonly disabled: boolean;
   readonly comparing: boolean;
 }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const cpuCanvas = useRef<HTMLCanvasElement>(null);
+  const gpuCanvas = useRef<HTMLCanvasElement>(null);
+  const marksCanvas = useRef<HTMLCanvasElement>(null);
+  const gpuRendererRef = useRef<CharacterGpuRenderer | null>(null);
+  const loadedImageRef = useRef<HTMLImageElement | null>(null);
+  const [gpuFailed, setGpuFailed] = useState(false);
+  const [gpuReady, setGpuReady] = useState<{ src: string; width: number; height: number } | null>(null);
   const [source, setSource] = useState<{ src: string; pixels: ImageData } | null>(null);
+  const [autoFace, setAutoFace] = useState<{ src: string; region: DetectedFaceRegion } | null>(null);
   const [unreadable, setUnreadable] = useState<string | null>(null);
   const original = comparing;
   const [locating, setLocating] = useState(false);
   const pixels = source?.src === src ? source?.pixels : undefined;
+  const gpuActive = !gpuFailed && gpuReady?.src === src && process.env.NODE_ENV !== "test";
   const changed = Object.values(visual.adjustments).some(Boolean) || visual.marks.length > 0;
-  const face = visual.face ?? (fullBody || (pixels && pixels.height >= pixels.width * 1.65) ? FULL_BODY_FACE : DEFAULT_FACE);
+  const detectedFace = autoFace && autoFace.src === src ? autoFace.region : undefined;
+  const face = visual.face ?? detectedFace ?? (fullBody || (pixels && pixels.height >= pixels.width * 1.65) ? FULL_BODY_FACE : DEFAULT_FACE);
   const faceView = mode === "face" && !locating;
   const framing: CSSProperties | undefined = faceView ? {
     transformOrigin: `${face.x * 100}% ${face.y * 100}%`,
     transform: `translate(${(0.5 - face.x) * 100}%, ${(0.34 - face.y) * 100}%) scale(2.25)`,
   } : undefined;
   const alternate = comparing ? compareSrc : candidateSrc;
+
+  // 初始化 WebGL2 GPU 精修渲染器
+  useEffect(() => {
+    const canvas = gpuCanvas.current;
+    if (gpuFailed || !canvas || process.env.NODE_ENV === "test") return;
+    try {
+      const renderer = new CharacterGpuRenderer(canvas, () => {
+        setGpuFailed(true);
+        setGpuReady(null);
+      });
+      gpuRendererRef.current = renderer;
+      return () => {
+        renderer.dispose();
+        gpuRendererRef.current = null;
+      };
+    } catch {
+      setGpuFailed(true);
+      return undefined;
+    }
+  }, [gpuFailed]);
 
   useEffect(() => {
     if (!src) return;
@@ -187,6 +217,18 @@ export function CharacterStudioPreview({
     image.crossOrigin = "anonymous";
     image.onload = () => {
       if (!active) return;
+      loadedImageRef.current = image;
+      // 1. 尝试上传至 WebGL2 GPU（最高 1536px）
+      if (gpuRendererRef.current && !gpuFailed) {
+        try {
+          const dims = gpuRendererRef.current.uploadImage(image);
+          setGpuReady({ src, width: dims.width, height: dims.height });
+        } catch {
+          setGpuFailed(true);
+          setGpuReady(null);
+        }
+      }
+      // 2. 同时构建 CPU 2D 兜底缓冲（720px）
       const buffer = document.createElement("canvas");
       const scale = Math.min(1, 720 / Math.max(image.naturalWidth, image.naturalHeight));
       buffer.width = Math.max(1, Math.round(image.naturalWidth * scale));
@@ -200,18 +242,44 @@ export function CharacterStudioPreview({
       } catch {
         setUnreadable(src);
       }
+      // 3. 本地自动人脸关键区检测（零外网）
+      void detectFaceRegionAuto(image, fullBody).then((region) => {
+        if (active && region) setAutoFace({ src, region });
+      });
     };
     image.onerror = () => { if (active) setUnreadable(src); };
     image.src = src;
     return () => { active = false; image.onload = null; image.onerror = null; };
-  }, [src]);
+  }, [src, fullBody, gpuFailed]);
 
+  // GPU 60fps 渲染 + 透明标记叠层
   useEffect(() => {
-    const element = canvas.current;
-    if (!pixels || !element) return;
+    if (!gpuActive || !gpuRendererRef.current || !gpuReady) return;
+    const frame = requestAnimationFrame(() => {
+      gpuRendererRef.current?.render(visual, face, original);
+      const overlay = marksCanvas.current;
+      if (overlay) {
+        if (overlay.width !== gpuReady.width || overlay.height !== gpuReady.height) {
+          overlay.width = gpuReady.width;
+          overlay.height = gpuReady.height;
+        }
+        const ctx = overlay.getContext("2d");
+        if (ctx) {
+          ctx.clearRect(0, 0, overlay.width, overlay.height);
+          if (!original) drawMarks(ctx, visual.marks);
+        }
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [gpuActive, gpuReady, visual, face, original]);
+
+  // CPU 2D 自动降级渲染
+  useEffect(() => {
+    const element = cpuCanvas.current;
+    if (gpuActive || !pixels || !element) return;
     const frame = requestAnimationFrame(() => drawCharacter(element, pixels, { ...visual, face }, original));
     return () => cancelAnimationFrame(frame);
-  }, [pixels, visual, face, original]);
+  }, [gpuActive, pixels, visual, face, original]);
 
   function place(event: MouseEvent<HTMLCanvasElement>) {
     if (original || alternate || disabled || (!mark && !locating)) return;
@@ -226,31 +294,68 @@ export function CharacterStudioPreview({
     }
   }
 
-  return <div className="character-studio__preview">
+  async function rerunAutoDetect() {
+    const img = loadedImageRef.current;
+    if (!img) return;
+    const region = await detectFaceRegionAuto(img, fullBody);
+    if (region) {
+      if (src) setAutoFace({ src, region });
+      onChange({ ...visual, face: { x: region.x, y: region.y, radius: region.radius } });
+    }
+  }
+
+  function exportPreviewPng() {
+    if (gpuActive && gpuCanvas.current && gpuReady) {
+      gpuRendererRef.current?.render(visual, face, false);
+      const merged = document.createElement("canvas");
+      merged.width = gpuReady.width;
+      merged.height = gpuReady.height;
+      const ctx = merged.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(gpuCanvas.current, 0, 0);
+      drawMarks(ctx, visual.marks);
+      onSavePreview(merged.toDataURL("image/png"));
+      return;
+    }
+    if (cpuCanvas.current && pixels) {
+      drawCharacter(cpuCanvas.current, pixels, { ...visual, face }, false);
+      onSavePreview(cpuCanvas.current.toDataURL("image/png"));
+    }
+  }
+
+  const interactiveReady = gpuActive || Boolean(pixels);
+
+  return <div className="character-studio__preview" data-preview-engine={gpuActive ? "webgl2" : "cpu2d"}>
     <div className="character-studio__preview-picture">
-      {pixels ? <canvas ref={canvas} width={pixels.width} height={pixels.height}
+      <canvas ref={gpuCanvas} className="character-studio__pixels" hidden={!gpuActive}
+        data-place={!original && !alternate && (locating || !!mark)} onClick={place}
+        style={framing} aria-label={original ? "原始参考图" : "GPU 角色造型预览"} />
+      {gpuActive ? <canvas ref={marksCanvas} className="character-studio__marks-overlay" style={framing} aria-hidden="true" /> : null}
+      {!gpuActive && pixels ? <canvas ref={cpuCanvas} width={pixels.width} height={pixels.height}
         className="character-studio__pixels" data-place={!original && !alternate && (locating || !!mark)} onClick={place}
         style={framing}
-        aria-label={original ? "原始参考图" : "角色造型预览"} /> :
-        src ? <img src={src} alt="角色参考图" style={framing} /> : <CharacterMannequin />}
+        aria-label={original ? "原始参考图" : "角色造型预览"} /> : null}
+      {!interactiveReady ? (src ? <img src={src} alt="角色参考图" style={framing} /> : <CharacterMannequin />) : null}
       {alternate && alternate !== src ? <img className="character-studio__comparison" src={alternate}
         alt={comparing ? "原始参考图" : "待采用的造型"} style={framing} /> : null}
     </div>
-    <p role="status">{original ? "原图对比" : candidateSrc ? "候选造型预览" : !src ? "选一张参考图，即可预览造型" :
-      unreadable === src ? "此图可用于生成，实时预览需要可读的本机参考图" :
-      mode === "face" && !original && pixels && locating ? "在原图上点击脸部中心" :
-      pixels && mark ? `在预览上点击放置${CHARACTER_MARKS[mark]}` :
-      mode === "face" ? "脸部预览" : "全身预览"}</p>
+    <p role="status">
+      {interactiveReady ? <span className={`character-studio__engine-tag${gpuActive ? " is-gpu" : ""}`}>{gpuActive ? "WebGL2 GPU" : "CPU 2D"}</span> : null}
+      {original ? "原图对比" : candidateSrc ? "候选造型预览" : !src ? "选一张参考图，即可预览造型" :
+        unreadable === src ? "此图可用于生成，实时预览需要可读的本机参考图" :
+        mode === "face" && !original && interactiveReady && locating ? "在原图上点击脸部中心" :
+        interactiveReady && mark ? `在预览上点击放置${CHARACTER_MARKS[mark]}` :
+        mode === "face" ? (detectedFace && !visual.face ? "脸部预览（已自动识别人脸）" : "脸部预览") : "全身预览"}
+    </p>
     <div className="character-studio__actions">
       {!src ? <button type="button" onClick={onPick}>选择参考图</button> : null}
-      {pixels && mode === "face" && !candidateSrc ? <button type="button" aria-pressed={locating} disabled={disabled || original}
-        onClick={() => setLocating(value => !value)}>{locating ? "返回脸部预览" : "定位脸部"}</button> : null}
-      {pixels && changed && !candidateSrc ? <>
-        <button type="button" disabled={disabled || original} onClick={() => {
-          if (!canvas.current) return;
-          drawCharacter(canvas.current, pixels, { ...visual, face }, false);
-          onSavePreview(canvas.current.toDataURL("image/png"));
-        }}>保存预览为参考图</button>
+      {interactiveReady && mode === "face" && !candidateSrc ? <>
+        <button type="button" disabled={disabled || original} onClick={() => { void rerunAutoDetect(); }}>自动识别脸部</button>
+        <button type="button" aria-pressed={locating} disabled={disabled || original}
+          onClick={() => setLocating(value => !value)}>{locating ? "返回脸部预览" : "手动定位脸部"}</button>
+      </> : null}
+      {interactiveReady && changed && !candidateSrc ? <>
+        <button type="button" disabled={disabled || original} onClick={exportPreviewPng}>保存预览为参考图</button>
       </> : null}
     </div>
   </div>;

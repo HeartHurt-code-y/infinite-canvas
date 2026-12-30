@@ -4,8 +4,17 @@ import { createPortal } from "react-dom";
 import { ErrorAlert } from "../../components/ErrorAlert";
 import { CanvasSelect } from "../../components/CanvasSelect";
 import { ArrowLeft, AudioLines, ChevronDown, Eye, EyeOff, GalleryHorizontalEnd, Grid3X3, List, Maximize2, Minimize2, PanelRight, Redo2, Scissors, Settings2, SkipBack, SkipForward, Subtitles, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut } from "lucide-react";
-import { backendErrorMessage, type MediaReferenceTarget } from "../../lib/backend";
+import { backendErrorMessage, isDesktopRuntime, type MediaReferenceTarget } from "../../lib/backend";
+import { avSeparationActive, avSeparationClient, type AvSeparationMode } from "../../lib/avSeparation";
 import { ClipTimelinePlayer } from "./ClipTimelinePlayer";
+import {
+  buildTimelineHandoffPayload,
+  clearResumableClipSession,
+  dispatchTimelineHandoffEvent,
+  readResumableClipSession,
+  saveResumableClipSession,
+  type ClipResumableSession,
+} from "./clipSessionHandoff";
 import { ClipTimelineAudioWave } from "./ClipTimelineAudioWave";
 import { useLocalVideoPoster } from "./localVideoPoster";
 import { ClipTextControls } from "./ClipTextControls";
@@ -106,6 +115,31 @@ const CLIP_EDITOR_SIDE_TABS = [
 ] as const;
 type ClipEditorSideTab = (typeof CLIP_EDITOR_SIDE_TABS)[number]["key"];
 
+const CLIP_TRANSITION_LIBRARY = [
+  { kind: "fade", label: "叠化", desc: "柔和交叉溶解过渡，适合镜头自然衔接", defaultSeconds: 0.4 },
+  { kind: "black", label: "闪黑", desc: "穿黑转场（导出帧率下至少需 3 帧）", defaultSeconds: 0.3 },
+  { kind: "white", label: "闪白", desc: "穿白转场（导出帧率下至少需 3 帧）", defaultSeconds: 0.3 },
+  { kind: "fadein", label: "淡入", desc: "柔和淡入衔接下一镜头，保留前半段余韵", defaultSeconds: 0.4 },
+  { kind: "fadeout", label: "淡出", desc: "先平稳淡出再揭示下一镜头，适合情绪收尾", defaultSeconds: 0.4 },
+  { kind: "dip", label: "渐隐渐显", desc: "平滑渐暗后渐亮切入，适合转场或时间跳跃", defaultSeconds: 0.5 },
+] as const;
+
+const CLIP_GUIDE_STORAGE_KEY = "libtv-clip-editor-guide-v1";
+const CLIP_GUIDE_STEPS = [
+  { title: "从左侧快速添加素材与转场", desc: "在左侧「画布 / 转场」面板点击即可加入轨道或为片段衔接应用叠化、闪黑、闪白转场。" },
+  { title: "在时间轴精准分割与吸附", desc: "拖动播放头后点击剪刀图标分割片段，开启吸附可自动对齐片段与字幕边界。" },
+  { title: "一键去停顿与智能字幕", desc: "顶部「素材粗剪」可分析并移除原声停顿，「口播智能剪辑」与字幕轨支持批量样式同步。" },
+  { title: "高清导出到本地或画布", desc: "完成编辑后点击右上角「导出」，支持导出 MP4 / WEBM 成片、SRT 字幕与工程文件。" },
+] as const;
+
+function readClipGuideDismissed(): boolean {
+  try { return localStorage.getItem(CLIP_GUIDE_STORAGE_KEY) === "1"; } catch { return true; }
+}
+
+function dismissClipGuideStorage() {
+  try { localStorage.setItem(CLIP_GUIDE_STORAGE_KEY, "1"); } catch { /* ignore */ }
+}
+
 export function VideoClipTimeline({ name, inputs, saved, savedSettings, params, jobs, autoStart, onSave, onRender, onCancelJob, onResumeJob, onClose, locateMix, readError, onRefresh, onImportParams, onCanvasExport, onUseCompleted, models, modelOptions, onModelChange, onRunAgent, nodeError, timelineAddon, startWithSubtitle, autoRecognizeSubtitles, subtitleRecognizer, dock }: VideoClipTimelineProps) {
   const docked = dock !== undefined;
   const titleId = useId();
@@ -118,6 +152,31 @@ export function VideoClipTimeline({ name, inputs, saved, savedSettings, params, 
   const [selected, setSelected] = useState(-1);
   const [selectedOverlay, setSelectedOverlay] = useState<string | null>(null);
   const [selectedAudio, setSelectedAudio] = useState<string | null>(null);
+  const [separatingStem, setSeparatingStem] = useState<AvSeparationMode | null>(null);
+  const sessionKey = useMemo(() => (name || "default").slice(0, 80), [name]);
+  const [resumableSession, setResumableSession] = useState<ClipResumableSession | null>(() => {
+    if (autoStart) return null;
+    const existing = readResumableClipSession((name || "default").slice(0, 80));
+    if (!existing || existing.clips.length === 0) return null;
+    const savedSig = JSON.stringify({ clips: saved ?? [], settings: savedSettings ?? DEFAULT_CLIP_SETTINGS });
+    const resumeSig = JSON.stringify({ clips: existing.clips, settings: existing.settings });
+    return savedSig === resumeSig ? null : existing;
+  });
+  useEffect(() => {
+    if (autoStart || clips.length === 0) return;
+    const timer = window.setTimeout(() => {
+      saveResumableClipSession({
+        version: 1,
+        sessionKey,
+        name,
+        updatedAt: Date.now(),
+        clips,
+        settings,
+        params,
+      });
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [autoStart, clips, name, params, sessionKey, settings]);
   const [playingAsset, setPlayingAsset] = useState<string | null>(null);
   const [seek, setSeek] = useState<{ index: number; nonce: number; time?: number }>({ index: 0, nonce: 0 });
   const [timelineTime, setTimelineTime] = useState(0);
@@ -144,6 +203,7 @@ export function VideoClipTimeline({ name, inputs, saved, savedSettings, params, 
   const [editorSideTab, setEditorSideTab] = useState<ClipEditorSideTab>("canvas");
   const [editorSideWidth, setEditorSideWidth] = useState(CLIP_EDITOR_SIDE_MIN);
   const editorSideDrag = useRef<{ id: number; x: number; width: number } | null>(null);
+  const [guideStep, setGuideStep] = useState<number | null>(() => (!dock && !timelineAddon && !readClipGuideDismissed() ? 0 : null));
   const [snap, setSnap] = useState(true);
   const [assetFilter, setAssetFilter] = useState("");
   const [assetGrid, setAssetGrid] = useState(false);
@@ -495,6 +555,20 @@ export function VideoClipTimeline({ name, inputs, saved, savedSettings, params, 
     const typographyIssue = settings.overlays.map(clipTypographyIssue).find(Boolean);
     if (typographyIssue) { setError(new Error(typographyIssue)); return; }
     if (!valid(clips, settings) || clips.some(clip => clip.end > (durations.get(JSON.stringify(clip.target)) ?? Infinity) + 0.01)) { setError(new Error("裁切或文字轨时间无效，请检查开始和结束时间。")); return; }
+    const exportFps = 30;
+    const minBlackWhiteSec = 3 / exportFps;
+    if (
+      clips.some(
+        (clip, idx) =>
+          idx < clips.length - 1 &&
+          clip.transition &&
+          (clip.transition.kind === "black" || clip.transition.kind === "white") &&
+          clip.transition.seconds < minBlackWhiteSec - 1e-4,
+      )
+    ) {
+      setError(new Error("穿黑 / 穿白转场在导出帧率下至少需要三帧，请提高导出帧率或延长转场时长"));
+      return;
+    }
     if (!intelligent && total > 300.1) { setError(new Error("手动剪辑总时长不能超过300秒，请裁短素材。")); return; }
     sendingRef.current = true; setSending(true); setError(null);
     try {
@@ -645,8 +719,99 @@ export function VideoClipTimeline({ name, inputs, saved, savedSettings, params, 
     if (dock) { dock.onResize(Math.max(160, Math.min(window.innerHeight - 160, height))); return; }
     setTrackHeight(Math.max(CLIP_TIMELINE_MIN_HEIGHT, Math.min(Math.min(CLIP_TIMELINE_MAX_HEIGHT, window.innerHeight - 160), Math.round(height))));
   };
+  const exportTimelineHandoff = async (format: "edl" | "json") => {
+    setExportMenu(false);
+    const payload = buildTimelineHandoffPayload(name, params, clips, settings);
+    dispatchTimelineHandoffEvent(payload);
+    const ext = format === "edl" ? "edl" : "handoff.json";
+    const text = format === "edl" ? payload.edl : JSON.stringify(payload, null, 2);
+    const safeName = `${(name || "timeline").replace(/[<>:"/\\|?*]/g, "_")}.${ext}`;
+    try {
+      if (isDesktopRuntime()) {
+        const [{ save }, { writeTextFile }] = await Promise.all([
+          import("@tauri-apps/plugin-dialog"),
+          import("@tauri-apps/plugin-fs"),
+        ]);
+        const target = await save({
+          defaultPath: safeName,
+          filters: [{ name: format === "edl" ? "EDL 时间线" : "时间线交接包", extensions: [format === "edl" ? "edl" : "json"] }],
+        });
+        if (!target) return;
+        await writeTextFile(target, text);
+      } else {
+        const blob = new Blob([text], { type: format === "edl" ? "text/plain;charset=utf-8" : "application/json;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = safeName;
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+      }
+    } catch (failure) {
+      setError(failure);
+    }
+  };
+
+  const separateSelectedClipAudio = async (mode: "vocals" | "background") => {
+    if (!selectedClip || separatingStem || !isDesktopRuntime()) return;
+    if (selectedClip.target.kind === "url") {
+      setError(new Error("外链视频暂不支持轨内直接人声分离，请先将素材缓存或导入本地。"));
+      return;
+    }
+    setError(null);
+    setSeparatingStem(mode);
+    try {
+      const jobId = `clip-sep-${crypto.randomUUID()}`;
+      const canvasId = `clip-editor-${sessionKey}`;
+      let status = await avSeparationClient.start({
+        jobId,
+        canvasId,
+        sourceNodeKey: selectedClip.target.canvasNodeKey ?? `clip-${selected}`,
+        source: selectedClip.target as MediaReferenceTarget,
+        name: selectedClip.name,
+        mode,
+      });
+      const startedAt = Date.now();
+      while (avSeparationActive(status) && Date.now() - startedAt < 180_000) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1200));
+        const jobsList = await avSeparationClient.list(canvasId);
+        const found = jobsList.find((item) => item.jobId === jobId);
+        if (found) status = found;
+      }
+      if (status.status !== "completed") {
+        throw new Error(status.message || "音轨分离未完成，请稍后重试。");
+      }
+      const audioOut = status.outputs.find((o) => o.kind === "audio");
+      if (!audioOut) throw new Error("未返回可插入时间线的分离音频文件。");
+      const target = { kind: "local_file" as const, path: audioOut.path, mediaType: "audio" as const };
+      const probe = await clipRenderClient.probeAudio(target);
+      const offset = layout[selected]?.start ?? timelineTime;
+      const trackDuration = Math.min(probe.durationSeconds, Math.max(0.2, selectedClip.end - selectedClip.start));
+      const newTrack: ClipAudio = {
+        id: crypto.randomUUID(),
+        target,
+        sourceIdentity: probe.sourceIdentity,
+        name: `${selectedClip.name} · ${mode === "vocals" ? "人声" : "伴奏"}`,
+        offset,
+        start: 0,
+        end: trackDuration,
+        volume: 1,
+        fade: false,
+        role: mode === "vocals" ? "narration" : "background_music",
+      };
+      changeSettings({ audio: [...settings.audio, newTrack] });
+      setSelectedAudio(newTrack.id);
+      await avSeparationClient.acknowledge(jobId, canvasId).catch(() => undefined);
+    } catch (failure) {
+      setError(failure);
+    } finally {
+      setSeparatingStem(null);
+    }
+  };
+
   return createPortal(<dialog ref={dialogRef} className={docked ? "clip-timeline clip-timeline--docked" : "clip-timeline"}
     style={dock ? { "--clip-dock-height": `${dock.height}px` } as React.CSSProperties : undefined}
+    data-clip-canvas-fullscreen={!docked && !timelineAddon ? "" : undefined}
     data-episode-timeline={!!timelineAddon || undefined} aria-labelledby={titleId} onCancel={event => event.preventDefault()}
     onKeyDown={event => {
       if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -717,8 +882,28 @@ export function VideoClipTimeline({ name, inputs, saved, savedSettings, params, 
         <button type="button" className="clip-timeline__export-button" disabled={blocked || Boolean(roughCutIssue)} onClick={() => { void analyzeRoughCut(); }}>{roughCut === "analyzing" ? "正在分析原声…" : "分析停顿"}</button>
       </div>}
     </section> : null}
+    {resumableSession ? (
+      <div className="clip-timeline__resume-banner" role="status">
+        <span>检测到上次未保存的剪辑进度（{resumableSession.clips.length} 段素材 · {new Date(resumableSession.updatedAt).toLocaleTimeString()}）</span>
+        <div>
+          <button type="button" onClick={() => {
+            change(resumableSession.clips, 0, resumableSession.settings);
+            onImportParams(resumableSession.params);
+            setResumableSession(null);
+          }}>恢复进度</button>
+          <button type="button" onClick={() => {
+            clearResumableClipSession(sessionKey);
+            setResumableSession(null);
+          }}>丢弃</button>
+        </div>
+      </div>
+    ) : null}
     {exportMenu ? <div className="clip-timeline__export-menu" aria-label="导出位置"><span>导出位置</span>
       {([true, false] as const).map(local => <button type="button" key={String(local)} onClick={() => { setExportMenu(false); setExportDraft({ local, format: settings.format, resolution: params.resolution }); }}>{local ? "导出到本地" : "导出到画布"}</button>)}
+      <hr className="clip-timeline__menu-sep" />
+      <span>时间线交接（Handoff）</span>
+      <button type="button" onClick={() => { void exportTimelineHandoff("edl"); }}>导出 EDL 时间线（DaVinci / PR）</button>
+      <button type="button" onClick={() => { void exportTimelineHandoff("json"); }}>导出时间线交接包 (.json)</button>
     </div> : null}
     {exportDraft ? <section className="clip-timeline__export-menu clip-timeline__export-dialog" aria-label="导出设置">
       <strong>导出设置</strong>
@@ -727,6 +912,49 @@ export function VideoClipTimeline({ name, inputs, saved, savedSettings, params, 
       <label>格式<CanvasSelect ariaLabel="选择格式" value={exportDraft.format} options={[{ value: "mp4", label: "MP4" }, { value: "webm", label: "WEBM" }]} onChange={value => setExportDraft({ ...exportDraft, format: value as ClipTimelineSettings["format"] })} /></label>
       <div className="clip-timeline__actions"><button type="button" onClick={() => setExportDraft(null)}>取消</button><button type="button" className="clip-timeline__export-button" disabled={blocked || preparingAudio} onClick={() => { void render(false, exportDraft); }}>确认</button></div>
     </section> : null}
+    {!docked && !timelineAddon && guideStep !== null && CLIP_GUIDE_STEPS[guideStep] ? (
+      <aside className="clip-guide-card" role="dialog" aria-label={`智能剪辑引导 ${guideStep + 1}/${CLIP_GUIDE_STEPS.length}`}>
+        <div className="clip-guide-card__head">
+          <strong>{CLIP_GUIDE_STEPS[guideStep]!.title}</strong>
+          <button
+            type="button"
+            className="clip-guide-card__close"
+            aria-label="关闭引导"
+            onClick={() => {
+              dismissClipGuideStorage();
+              setGuideStep(null);
+            }}
+          >
+            <X size={14} />
+          </button>
+        </div>
+        <p className="clip-guide-card__desc">{CLIP_GUIDE_STEPS[guideStep]!.desc}</p>
+        <footer className="clip-guide-card__footer">
+          <span className="clip-guide-card__step">{guideStep + 1}/{CLIP_GUIDE_STEPS.length}</span>
+          <div className="clip-guide-card__actions">
+            {guideStep > 0 ? (
+              <button type="button" className="clip-guide-card__secondary" onClick={() => setGuideStep(guideStep - 1)}>
+                上一步
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="clip-guide-card__primary"
+              onClick={() => {
+                if (guideStep >= CLIP_GUIDE_STEPS.length - 1) {
+                  dismissClipGuideStorage();
+                  setGuideStep(null);
+                } else {
+                  setGuideStep(guideStep + 1);
+                }
+              }}
+            >
+              {guideStep >= CLIP_GUIDE_STEPS.length - 1 ? "知道了" : "下一步"}
+            </button>
+          </div>
+        </footer>
+      </aside>
+    ) : null}
     <div className="clip-timeline__body"
       style={{ ...(trackHeight == null ? {} : { "--clip-track-height": `${trackHeight}px` }), ...(docked ? {} : { "--clip-editor-side": `${editorSideWidth}px` }) } as React.CSSProperties}>
       {!docked ? <>
@@ -751,7 +979,62 @@ export function VideoClipTimeline({ name, inputs, saved, savedSettings, params, 
                   ))}
                 </div>
               ) : <p className="clip-editor-assets__empty">暂无可用素材</p>
-            ) : <p className="clip-editor-assets__empty">{editorSideTab === "assets" ? "暂无可用资产" : editorSideTab === "local" ? "暂无已连接本地文件夹" : "暂无可用转场"}</p>}
+            ) : editorSideTab === "transitions" ? (
+              clips.length >= 2 ? (
+                <div className="clip-editor-assets__list clip-editor-transitions">
+                  {CLIP_TRANSITION_LIBRARY.map((preset) => {
+                    const targetIndex = selected >= 0 && selected < clips.length - 1 ? selected : 0;
+                    const activeKind = clips[targetIndex]?.transition?.kind === preset.kind;
+                    return (
+                      <button
+                        key={preset.kind}
+                        type="button"
+                        className={`clip-editor-assets__item clip-editor-transition-card${activeKind ? " is-active" : ""}`}
+                        disabled={blocked}
+                        onClick={() => {
+                          setSelected(targetIndex);
+                          change(
+                            clips.map((clip, index) =>
+                              index === targetIndex
+                                ? { ...clip, transition: { kind: preset.kind, seconds: preset.defaultSeconds } }
+                                : clip,
+                            ),
+                            targetIndex,
+                          );
+                        }}
+                      >
+                        <div className="clip-editor-transition-card__body">
+                          <span className="clip-editor-assets__item-name">{preset.label}</span>
+                          <small>{preset.desc}</small>
+                        </div>
+                        <small>{activeKind ? "已应用" : `${preset.defaultSeconds}s`}</small>
+                      </button>
+                    );
+                  })}
+                  {(() => {
+                    const targetIndex = selected >= 0 && selected < clips.length - 1 ? selected : 0;
+                    return clips[targetIndex]?.transition ? (
+                      <button
+                        type="button"
+                        className="clip-editor-assets__item"
+                        disabled={blocked}
+                        onClick={() => {
+                          change(
+                            clips.map((clip, index) =>
+                              index === targetIndex ? { ...clip, transition: null } : clip,
+                            ),
+                            targetIndex,
+                          );
+                        }}
+                      >
+                        <span className="clip-editor-assets__item-name">移除当前转场</span>
+                        <small>无转场</small>
+                      </button>
+                    ) : null;
+                  })()}
+                </div>
+              ) : <p className="clip-editor-assets__empty">至少添加 2 段视频后可应用转场效果</p>
+            ) : <p className="clip-editor-assets__empty">{editorSideTab === "assets" ? "请在画布左侧「资产库」将素材添加到当前剪辑节点" : "请在画布「本地文件夹」将本地音视频添加到当前剪辑节点"}</p>}
           </div>
         </aside>
         <div className="clip-editor-side-splitter" role="separator" aria-label="调整来源面板宽度"
@@ -841,13 +1124,23 @@ export function VideoClipTimeline({ name, inputs, saved, savedSettings, params, 
           <label>结束（秒）<input type="number" min={0} max={duration} step={0.01} value={Number.isFinite(selectedClip.end) ? selectedClip.end : ""} onChange={event => patch({ end: event.target.valueAsNumber })} /></label>
           <label>音量 {Math.round(selectedClip.volume * 100)}%<input type="range" min={0} max={2} step={0.01} value={selectedClip.volume} onChange={event => patch({ volume: event.target.valueAsNumber })} /></label>
           <label className="clip-timeline__check"><input type="checkbox" checked={selectedClip.fade} onChange={event => patch({ fade: event.target.checked })} />片段首尾淡入淡出</label>
-          {selected < clips.length - 1 ? <><label>与下一段的转场<CanvasSelect ariaLabel="片段转场" value={selectedClip.transition?.kind ?? "none"} options={[{ value: "none", label: "无转场" }, { value: "fade", label: "淡入淡出" }, { value: "black", label: "黑场过渡" }, { value: "white", label: "白场过渡" }]} onChange={value => patch({ transition: value === "none" ? null : { kind: value as "fade" | "black" | "white", seconds: selectedClip.transition?.seconds ?? 0.3 } })} /></label>
+          {selected < clips.length - 1 ? <><label>与下一段的转场<CanvasSelect ariaLabel="片段转场" value={selectedClip.transition?.kind ?? "none"} options={[{ value: "none", label: "无转场" }, { value: "fade", label: "叠化" }, { value: "black", label: "闪黑" }, { value: "white", label: "闪白" }, { value: "fadein", label: "淡入" }, { value: "fadeout", label: "淡出" }, { value: "dip", label: "渐隐渐显" }]} onChange={value => patch({ transition: value === "none" ? null : { kind: value as "fade" | "black" | "white" | "fadein" | "fadeout" | "dip", seconds: selectedClip.transition?.seconds ?? 0.35 } })} /></label>
             {selectedClip.transition ? <label>转场时长（秒）<input type="number" min={0.04} max={2} step={0.01} value={Number.isFinite(selectedClip.transition.seconds) ? selectedClip.transition.seconds : ""} onChange={event => patch({ transition: { ...selectedClip.transition!, seconds: event.target.valueAsNumber } })} /><small>实际重叠 {clipOverlap(selectedClip, clips[selected + 1]!).toFixed(2)} 秒，不超过相邻片段的一半。</small></label> : null}</> : null}
           <label>片段字幕<textarea value={selectedClip.caption} maxLength={2000} rows={2} onChange={event => patch({ caption: event.target.value })} /></label>
           {timelineAddon ? <div className="clip-timeline__actions">
             <button type="button" disabled={!canTrim} onClick={() => editAtPlayhead("left")}>向左裁剪</button>
             <button type="button" disabled={!canTrim} onClick={() => editAtPlayhead("right")}>向右裁剪</button>
           </div> : null}
+          {isDesktopRuntime() ? (
+            <div className="clip-timeline__actions clip-timeline__stem-actions">
+              <button type="button" disabled={blocked || separatingStem !== null || settings.audio.length >= 30} onClick={() => { void separateSelectedClipAudio("vocals"); }}>
+                {separatingStem === "vocals" ? "提取人声中…" : "分离人声到音轨"}
+              </button>
+              <button type="button" disabled={blocked || separatingStem !== null || settings.audio.length >= 30} onClick={() => { void separateSelectedClipAudio("background"); }}>
+                {separatingStem === "background" ? "提取伴奏中…" : "分离伴奏到音轨"}
+              </button>
+            </div>
+          ) : null}
           <div className="clip-timeline__actions"><button type="button" disabled={selected === 0} onClick={() => moveClip(selected, selected - 1)}>前移片段</button><button type="button" disabled={selected === clips.length - 1} onClick={() => moveClip(selected, selected + 1)}>后移片段</button><button type="button" disabled={clips.length < 2} onClick={() => change(clips.filter((_, index) => index !== selected))}>删除片段</button></div>
         </fieldset> : timelineAddon ? <div className="drama-score-inspector-empty"><strong>片段设置</strong><p>选择片段或字幕后进行调整。</p></div> : null}
       </section> : null}
@@ -895,9 +1188,9 @@ export function VideoClipTimeline({ name, inputs, saved, savedSettings, params, 
             {!timelineAddon ? <button type="button" aria-label="添加字幕" title="添加字幕" disabled={blocked || !clips.length || settings.overlays.length >= 200} onClick={() => addOverlay("subtitle")}><Subtitles size={16} /></button> : null}
             <div className="clip-timeline__transition">
               <button type="button" aria-label="添加转场" title="添加转场" aria-expanded={transitionMenu} disabled={blocked || clips.length < 2} onClick={() => setTransitionMenu(value => !value)}><GalleryHorizontalEnd size={16} /></button>
-              {transitionMenu ? <div>{([{ kind: "fade", label: "淡入淡出" }, { kind: "black", label: "黑场过渡" }, { kind: "white", label: "白场过渡" }] as const).map(item => <button type="button" key={item.kind} onClick={() => {
+              {transitionMenu ? <div>{CLIP_TRANSITION_LIBRARY.map(item => <button type="button" key={item.kind} onClick={() => {
                 const index = Math.min(clips.length - 2, selected >= 0 ? selected : (layout.filter(item => item.start <= timelineTime).at(-1)?.index ?? 0));
-                change(clips.map((clip, i) => i === index ? { ...clip, transition: { kind: item.kind, seconds: 0.3 } } : clip), index);
+                change(clips.map((clip, i) => i === index ? { ...clip, transition: { kind: item.kind, seconds: item.defaultSeconds } } : clip), index);
                 setSelectedAudio(null); setSelectedOverlay(null); setTransitionMenu(false);
               }}>{item.label}</button>)}</div> : null}
             </div>

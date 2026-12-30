@@ -118,10 +118,11 @@ fn model_catalog_path(adapter_id: &str) -> &'static str {
 ///
 /// Seedance 2.5 RD 网关只有免费的 `POST /v1/assets/uploads` 素材上传（生成输入
 /// 中转用），没有素材库浏览/导入接口，不作为素材库来源。
+/// x6.ai 统一模型网关只提供模型目录与生成接口，同样没有云端素材库。
 /// 素材库请求在解析阶段就按主机挡掉，避免把上游 404 原样当成「素材库故障」展示；
 /// 判定口径与前端 `src/lib/assetLibrarySupport.ts` 保持一致。
 /// 实测记录见 `docs/integrations/rd-video-api.md`。
-const HOSTS_WITHOUT_ASSET_LIBRARY: [&str; 2] = ["101.34.211.152", "maas.aliyuncs.com"];
+const HOSTS_WITHOUT_ASSET_LIBRARY: [&str; 3] = ["101.34.211.152", "maas.aliyuncs.com", "x6.ai"];
 
 /// 提交请求「剥离不认识字段后重发」的最大轮数。gpt-image-2.5 系在只讲 OpenAI
 /// images 契约的网关上会被先后拒绝 `aspect_ratio`、`resolution` 两轮，留出余量
@@ -499,10 +500,10 @@ struct TextCallRequest<'a> {
     fallback_reason: Option<&'a str>,
 }
 
-/// 等待响应头的上限。超过它说明上游在生成完成前完全不回传数据，这正是非流式请求
-/// 触发反向代理零字节超时（如 Cloudflare 100 秒后的 524）的原因，因此提前给出
-/// 指向明确的本机错误，而不是让代理层返回一个无法归因的状态码。
-const FIRST_BYTE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+/// 等待响应头的上限。该窗口覆盖建连/代理回退、请求体上传以及上游首包前的思考阶段；
+/// 与 `STREAM_IDLE_TIMEOUT` 对齐为 180 秒，既给多图上传与深度推理模型留出余量，也避免
+/// 在反向代理返回明确上游状态码（如 Cloudflare 约 125 秒的 524）前被本机提前截断。
+const FIRST_BYTE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 /// 流式响应的块间空闲上限。正常增量通常毫秒级到达；部分网关在正文（甚至
 /// `finish_reason`）已经发完后仍不关闭连接、也不再推 `[DONE]` / usage，这时
 /// 已组装出可交付结果就回收，而不是把整轮生成判失败。
@@ -908,6 +909,7 @@ struct AnthropicMessagesDialect {
     id: Option<String>,
     model: Option<String>,
     stop_reason: Option<String>,
+    message_stopped: bool,
     text: String,
     input_tokens: Option<u64>,
     output_tokens: Option<u64>,
@@ -954,12 +956,19 @@ impl DialectSink for AnthropicMessagesDialect {
                     self.output_tokens = Some(tokens.max(self.output_tokens.unwrap_or(0)));
                 }
             }
+            "message_stop" => {
+                self.message_stopped = true;
+            }
             _ => {}
         }
     }
 
     fn text(&self) -> &str {
         &self.text
+    }
+
+    fn output_finished(&self) -> bool {
+        self.stop_reason.is_some() || self.message_stopped
     }
 }
 
@@ -1003,10 +1012,57 @@ impl SseDialect for AnthropicMessagesDialect {
 /// `GenerateContentResponse`，`candidates[0].content.parts[].text` 是正文增量，
 /// `usageMetadata` 随分片逐步补齐。终态还原为 `candidates[0]` + `usageMetadata`，
 /// 与非流式响应形状一致。
+///
+/// 合并模型 parts 时保留 `thoughtSignature` 等不透明字段，供客户端在下一轮
+/// 历史中原样回传（Google 官方 generateContent 的思考签名要求）。
+fn merge_gemini_stream_part(parts: &mut Vec<Value>, part: &Value) {
+    let Some(incoming) = part.as_object() else {
+        return;
+    };
+    let signature = incoming
+        .get("thoughtSignature")
+        .filter(|value| !value.is_null());
+    let text_only = incoming
+        .keys()
+        .all(|key| matches!(key.as_str(), "text" | "thoughtSignature"));
+    if text_only
+        && (incoming.contains_key("text") || signature.is_some())
+        && let Some(previous) = parts.last_mut().and_then(Value::as_object_mut)
+    {
+        let previous_text_only = previous
+            .keys()
+            .all(|key| matches!(key.as_str(), "text" | "thoughtSignature"));
+        let previous_signed = previous
+            .get("thoughtSignature")
+            .is_some_and(|value| !value.is_null());
+        if previous_text_only && (!previous_signed || signature.is_some()) {
+            if let Some(piece) = incoming.get("text").and_then(Value::as_str)
+                && !piece.is_empty()
+            {
+                let combined = format!(
+                    "{}{}",
+                    previous
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                    piece
+                );
+                previous.insert("text".to_string(), Value::String(combined));
+            }
+            if let Some(signature) = signature {
+                previous.insert("thoughtSignature".to_string(), signature.clone());
+            }
+            return;
+        }
+    }
+    parts.push(part.clone());
+}
+
 #[derive(Default)]
 struct GeminiContentDialect {
     model_version: Option<String>,
     text: String,
+    parts: Vec<Value>,
     finish_reason: Option<String>,
     usage: Option<Value>,
     prompt_feedback: Option<Value>,
@@ -1030,12 +1086,17 @@ impl DialectSink for GeminiContentDialect {
         let Some(candidates) = value.get("candidates").and_then(Value::as_array) else {
             return;
         };
+        // 只保存单一候选的原始 parts；多候选并非本应用请求的形状。
+        let single_candidate = candidates.len() == 1;
         for candidate in candidates {
             if let Some(parts) = candidate
                 .pointer("/content/parts")
                 .and_then(Value::as_array)
             {
                 for part in parts {
+                    if single_candidate {
+                        merge_gemini_stream_part(&mut self.parts, part);
+                    }
                     // 带 thought=true 的分片是思维链，不算交付正文。
                     if part.get("thought").and_then(Value::as_bool) == Some(true) {
                         continue;
@@ -1058,14 +1119,23 @@ impl DialectSink for GeminiContentDialect {
     fn text(&self) -> &str {
         &self.text
     }
+
+    fn output_finished(&self) -> bool {
+        self.finish_reason.is_some()
+    }
 }
 
 impl SseDialect for GeminiContentDialect {
     fn finish(&self) -> Value {
         let mut candidate = serde_json::Map::new();
+        let parts = if self.parts.is_empty() {
+            json!([{ "text": self.text }])
+        } else {
+            Value::Array(self.parts.clone())
+        };
         candidate.insert(
             "content".to_string(),
-            json!({ "role": "model", "parts": [{ "text": self.text }] }),
+            json!({ "role": "model", "parts": parts }),
         );
         candidate.insert(
             "finishReason".to_string(),
@@ -1202,6 +1272,7 @@ fn parse_complete_json_payload(transcript: &str) -> Option<Value> {
             // Gemini 分片列表：正文按顺序拼接，用量取最后一个非空 usageMetadata，
             // 终态原因沿用最后一个非空 finishReason。
             let mut text = String::new();
+            let mut model_parts: Vec<Value> = Vec::new();
             let mut usage = None;
             let mut finish_reason = None;
             let mut last: Option<Value> = None;
@@ -1224,6 +1295,7 @@ fn parse_complete_json_payload(transcript: &str) -> Option<Value> {
                     .and_then(Value::as_array)
                 {
                     for part in parts {
+                        merge_gemini_stream_part(&mut model_parts, part);
                         if part.get("thought").and_then(Value::as_bool) == Some(true) {
                             continue;
                         }
@@ -1236,10 +1308,15 @@ fn parse_complete_json_payload(transcript: &str) -> Option<Value> {
             }
             let mut payload = last.unwrap_or_else(|| json!({}));
             if let Some(object) = payload.as_object_mut() {
+                let content_parts = if model_parts.is_empty() {
+                    json!([{ "text": text }])
+                } else {
+                    Value::Array(model_parts)
+                };
                 object.insert(
                     "candidates".to_string(),
                     json!([{
-                        "content": { "role": "model", "parts": [{ "text": text }] },
+                        "content": { "role": "model", "parts": content_parts },
                         "finishReason": finish_reason.unwrap_or(Value::Null),
                     }]),
                 );
@@ -3201,7 +3278,7 @@ impl ProviderRuntime {
             Err(_) => {
                 let backend_error = BackendError::protocol(
                     format!(
-                        "provider did not send response headers within {}s",
+                        "供应商在 {} 秒内未返回响应头（可能上游通道挂起、模型思考耗时过长或请求体上传缓慢）",
                         FIRST_BYTE_TIMEOUT.as_secs()
                     ),
                     json!({ "callId": call_id, "timeoutSeconds": FIRST_BYTE_TIMEOUT.as_secs() }),
@@ -3305,7 +3382,7 @@ impl ProviderRuntime {
             Err(()) => {
                 let backend_error = BackendError::protocol(
                     format!(
-                        "provider stream stalled for {}s",
+                        "供应商流式响应已连续 {} 秒无数据，连接中断",
                         STREAM_IDLE_TIMEOUT.as_secs()
                     ),
                     json!({
@@ -8035,9 +8112,10 @@ fn parse_atlascloud_image_submission(
 }
 
 fn fzy_ambiguous_submission_error(error: BackendError) -> BackendError {
-    BackendError::protocol(
-        "饭众烟出图的提交结果尚未确认，任务可能已经创建。请保留本次记录和请求编号，联系管理员核查回执后再决定是否重新生成。",
-        json!({ "ambiguousPaidSubmission": true, "source": error.runtime_record() }),
+    wrap_ambiguous_paid_submission(
+        error,
+        "饭众烟出图的提交结果尚未确认",
+        "，任务可能已经创建。请保留本次记录和请求编号，联系管理员核查回执后再决定是否重新生成。",
     )
 }
 
@@ -8075,15 +8153,10 @@ fn parse_atlascloud_video_task_id(response: &CapturedHttpResponse) -> BackendRes
 /// Atlas Cloud 视频提交结果不明确时的错误包装：平台可能已受理并计费，不能让
 /// 任务层自动重发（那会变成第二次计费）。本地校验类错误原样返回。
 fn atlascloud_ambiguous_submission_error(error: BackendError) -> BackendError {
-    if matches!(
+    wrap_ambiguous_paid_submission(
         error,
-        BackendError::Validation { .. } | BackendError::Url(_)
-    ) {
-        return error;
-    }
-    BackendError::protocol(
-        "Atlas Cloud 视频提交结果尚未确认，平台可能已受理并计费。请保留本次记录和请求编号，先到供应商后台确认这次请求是否扣费，再决定是否重新生成。",
-        json!({ "ambiguousPaidSubmission": true, "source": error.runtime_record() }),
+        "Atlas Cloud 视频提交结果尚未确认",
+        "，平台可能已受理并计费。请保留本次记录和请求编号，先到供应商后台确认这次请求是否扣费，再决定是否重新生成。",
     )
 }
 
@@ -8575,28 +8648,10 @@ fn sp25_response_error(status: u16, raw: &str, fallback: &str) -> BackendError {
 }
 
 fn seedance_ambiguous_submission_error(error: BackendError) -> BackendError {
-    // A failed connection/request construction cannot create a paid remote task.
-    if matches!(&error, BackendError::Transport(transport) if is_dispatch_failure(transport)) {
-        return error;
-    }
-    if matches!(
+    wrap_ambiguous_paid_submission(
         error,
-        BackendError::Validation { .. } | BackendError::Url(_)
-    ) {
-        return error;
-    }
-    /*
-     * 已经带精确标记的错误原样保留：`acceptedWithoutRemoteId` 说的是「上游**确定**
-     * 已受理（2xx）、只是回执里没有任务号」，比 `ambiguousPaidSubmission` 的
-     * 「可能已受理」更准确 —— 改写会丢掉这个区分，而界面正是靠它告诉用户
-     * 「可能已计费，先去核对」。
-     */
-    if has_paid_submission_marker(&error) {
-        return error;
-    }
-    BackendError::protocol(
-        "Seedance 视频提交结果无法确认，平台可能已受理；请先核对远程任务，避免重复扣费",
-        json!({ "ambiguousPaidSubmission": true, "source": error.runtime_record() }),
+        "Seedance 视频提交结果无法确认",
+        "，平台可能已受理；请先核对远程任务，避免重复扣费",
     )
 }
 
@@ -8614,17 +8669,10 @@ fn parse_seedance_draft_task_id(response: &CapturedHttpResponse) -> BackendResul
 }
 
 fn sp25_ambiguous_submission_error(error: BackendError) -> BackendError {
-    // The HTTP request may already have reached the paid endpoint when a read or
-    // lifecycle write fails. Only URL/validation errors are known to occur before send.
-    if matches!(
+    wrap_ambiguous_paid_submission(
         error,
-        BackendError::Validation { .. } | BackendError::Url(_)
-    ) {
-        return error;
-    }
-    BackendError::protocol(
-        "按次视频提交结果无法确认，平台可能已受理；请先核对远程任务，避免重复扣费",
-        json!({ "ambiguousPaidSubmission": true, "source": error.runtime_record() }),
+        "按次视频提交结果无法确认",
+        "，平台可能已受理；请先核对远程任务，避免重复扣费",
     )
 }
 
@@ -8858,23 +8906,174 @@ fn header_value(headers: &Value, name: &str) -> Option<String> {
 /// - 上游回了 2xx / 4xx → 原样返回。2xx 说明请求已被受理（回执读不出来是
 ///   另一类问题，且不会被自动重发）；4xx 是上游明确拒绝，没有计费。两者都
 ///   不构成重复扣费，不改写它们。
-fn ambiguous_paid_submission(task_id: &str, error: BackendError) -> BackendError {
+fn ambiguous_paid_submission(task_id: &str, mut error: BackendError) -> BackendError {
     // 已经带标记的错误原样保留：供应商专用分支与 FZY 出图的既有语义不动。
     if has_paid_submission_marker(&error) {
+        return error;
+    }
+    if let BackendError::Protocol { details, .. } = &mut error
+        && details
+            .get("httpStatus")
+            .and_then(Value::as_u64)
+            .is_some_and(|status| status >= 500)
+        && is_definite_pre_charge_gateway_rejection(details)
+    {
+        // 聚合网关（如 new-api / one-api）在选路阶段就拒绝的 5xx（无可用渠道、
+        // 模型不存在等）尚未转发上游模型，不存在扣费；标记 noChargeTerminal 以
+        // 阻止无意义自动重试，同时直接透出原始报错，不误导为「可能已计费」。
+        if let Some(map) = details.as_object_mut() {
+            map.insert("noChargeTerminal".into(), json!(true));
+            map.insert("retryable".into(), json!(false));
+        }
         return error;
     }
     if !is_ambiguous_paid_submission(&error) {
         return error;
     }
+    let reason = ambiguous_submission_reason(&error);
     warn!(
-        "[provider] 付费提交回执不明确，已阻止自动重发: taskId={}, kind={}",
+        "[provider] 付费提交回执不明确，已阻止自动重发: taskId={}, kind={}, reason={}",
         task_id,
         error.payload().kind,
+        reason,
     );
+    let message = if reason.is_empty() {
+        "提交结果无法确认，平台可能已受理并计费；请先核对远程任务，避免重复扣费".to_string()
+    } else {
+        format!("提交结果无法确认（{reason}），平台可能已受理并计费；请先核对远程任务，避免重复扣费")
+    };
     BackendError::protocol(
-        "提交结果无法确认，平台可能已受理并计费；请先核对远程任务，避免重复扣费",
+        message,
         json!({ "ambiguousPaidSubmission": true, "source": error.runtime_record() }),
     )
+}
+
+/// 专用付费提交通道共享的「回执不明确」错误包装：
+/// 1. 已带精确标记（`ambiguousPaidSubmission` / `noChargeTerminal` / `acceptedWithoutRemoteId`）原样保留；
+/// 2. 请求尚未发出的本地错误或建连前失败（DNS/拒绝连接/请求构造）原样返回，避免把未发出请求误标为可能已计费；
+/// 3. 聚合网关选路前置拒绝的 5xx（无可用渠道、模型不存在等）标为 `noChargeTerminal`，直接透出真实错误；
+/// 4. 其余真正回执不明的错误在摘要中附带底层原因，同时保留完整 `source`。
+pub(super) fn wrap_ambiguous_paid_submission(
+    mut error: BackendError,
+    prefix: &str,
+    suffix: &str,
+) -> BackendError {
+    if has_paid_submission_marker(&error) {
+        return error;
+    }
+    if matches!(
+        &error,
+        BackendError::Validation { .. }
+            | BackendError::Url(_)
+            | BackendError::Credential(_)
+            | BackendError::NotFound(_)
+            | BackendError::Conflict(_)
+            | BackendError::CanvasRevisionConflict { .. }
+            | BackendError::Database(_)
+            | BackendError::Io(_)
+            | BackendError::Desktop(_)
+    ) || matches!(&error, BackendError::Transport(transport) if is_dispatch_failure(transport))
+    {
+        return error;
+    }
+    if let BackendError::Protocol { details, .. } = &mut error
+        && details
+            .get("httpStatus")
+            .and_then(Value::as_u64)
+            .is_some_and(|status| status >= 500)
+        && is_definite_pre_charge_gateway_rejection(details)
+    {
+        if let Some(map) = details.as_object_mut() {
+            map.insert("noChargeTerminal".into(), json!(true));
+            map.insert("retryable".into(), json!(false));
+        }
+        return error;
+    }
+    let reason = ambiguous_submission_reason(&error);
+    let message = if reason.is_empty() {
+        format!("{prefix}{suffix}")
+    } else {
+        format!("{prefix}（{reason}）{suffix}")
+    };
+    BackendError::protocol(
+        message,
+        json!({ "ambiguousPaidSubmission": true, "source": error.runtime_record() }),
+    )
+}
+
+/// 聚合网关在转发上游模型之前就明确拒绝的 5xx（如 new-api/one-api 返回 HTTP 503
+/// `get_channel_failed` / `no_available_channel` /「无可用渠道」）：请求从未送达
+/// 上游计费端点，不应归类为「可能已计费」。
+fn is_definite_pre_charge_gateway_rejection(details: &Value) -> bool {
+    let parsed_raw = details
+        .get("rawResponse")
+        .and_then(Value::as_str)
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+    let payload = parsed_raw.as_ref().unwrap_or(details);
+    let code = payload
+        .pointer("/error/code")
+        .or_else(|| payload.get("code"))
+        .or_else(|| payload.pointer("/error/type"))
+        .or_else(|| payload.get("type"))
+        .and_then(Value::as_str)
+        .map(|value| value.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    if matches!(
+        code.as_str(),
+        "get_channel_failed"
+            | "no_available_channel"
+            | "channel_not_found"
+            | "model_not_found"
+            | "group_not_found"
+            | "distributor_error"
+            | "not_implemented"
+    ) {
+        return true;
+    }
+    let message = payload
+        .pointer("/error/message")
+        .or_else(|| payload.get("message"))
+        .or_else(|| payload.get("error"))
+        .and_then(Value::as_str)
+        .map(|value| value.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    message.contains("无可用渠道")
+        || message.contains("no available channel")
+        || message.contains("channel not found")
+        || message.contains("get channel failed")
+        || message.contains("model not found")
+        || (message.contains("does not exist") && message.contains("model"))
+}
+
+/// 提取精简人话原因附在「提交结果无法确认」摘要里，避免原始 HTTP 状态码或超时原因被吞掉。
+fn ambiguous_submission_reason(error: &BackendError) -> String {
+    match error {
+        BackendError::Transport(transport) => {
+            if transport.is_timeout() {
+                "请求超时".to_string()
+            } else if transport.is_body() || transport.is_decode() {
+                "读取响应中断".to_string()
+            } else {
+                "网络连接中断".to_string()
+            }
+        }
+        BackendError::Protocol { message, details } => {
+            let trimmed = message.trim();
+            let compact: String = trimmed.chars().take(120).collect();
+            let compact = if trimmed.chars().count() > 120 {
+                format!("{compact}…")
+            } else {
+                compact
+            };
+            match details.get("httpStatus").and_then(Value::as_u64) {
+                Some(status) if compact.is_empty() => format!("HTTP {status}"),
+                Some(status) if compact.contains(&status.to_string()) => compact,
+                Some(status) => format!("HTTP {status}：{compact}"),
+                None => compact,
+            }
+        }
+        _ => error.payload().message.chars().take(120).collect(),
+    }
 }
 
 /// 这次失败是不是「上游可能已经受理并计费、但我们没拿到回执」。
@@ -8949,8 +9148,7 @@ fn parse_sp25_video_task_id(response: &CapturedHttpResponse) -> BackendResult<St
             sp25_response_error(response.status, &response.body, "按次视频任务提交失败");
         if let BackendError::Protocol { details, .. } = &mut error {
             let no_charge = response.status < 500
-                || details.pointer("/error/code").and_then(Value::as_str)
-                    == Some("get_channel_failed");
+                || is_definite_pre_charge_gateway_rejection(details);
             if let Some(details) = details.as_object_mut() {
                 details.insert(
                     if no_charge {

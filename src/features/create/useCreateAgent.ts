@@ -1,7 +1,7 @@
-import { convertFileSrc } from "@tauri-apps/api/core";
 import { useMemo } from "react";
 import { toast } from "../../lib/toast";
 import { updateCreateArchive, useCreateArchive } from "./createArchive";
+import { resolveCreateReferenceSrc } from "./CreateReferenceImage";
 import {
   AGENT_REFERENCE_LIMITS,
   AGENT_SKILL_CATALOG,
@@ -33,7 +33,9 @@ export function useCreateAgent(library: readonly SeedreamSubject[]) {
   const subjects = useMemo<readonly (AgentSubject & { readonly references: readonly CreateReference[] })[]>(() => library.flatMap(subject => {
     const first = subject.references[0];
     if (!first) return [];
-    const thumbnail = first.previewUrl || (first.mediaType === "image" && first.path ? convertFileSrc(first.path) : undefined);
+    const thumbnail = first.mediaType === "image"
+      ? (resolveCreateReferenceSrc(first) ?? undefined)
+      : (first.previewUrl ?? undefined);
     return [{
       subjectId: subject.id, dataId: "local", referenceId: agentSubjectReferenceId(subject.id, "local"),
       name: subject.name, type: first.mediaType, category: subject.category,

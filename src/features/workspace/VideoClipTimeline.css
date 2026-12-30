@@ -233,10 +233,98 @@
 .clip-editor-assets__item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .clip-editor-assets__item small { flex: none; color: #8a8a8a; font-size: 11px; }
 .clip-editor-assets__empty { margin: 22px 8px; color: #8a8a8a; font-size: 12px; }
+.clip-editor-transition-card { align-items: flex-start; border: 1px solid #ffffff12; background: #181818; }
+.clip-editor-transition-card.is-active { border-color: #3fdafd; background: rgb(63 218 253 / 10%); }
+.clip-editor-transition-card__body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.clip-guide-card {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 60;
+  width: min(320px, calc(100vw - 32px));
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: #3fdafd;
+  color: #000000;
+  box-shadow: 0 16px 24px -8px rgb(0 0 0 / 28%), 0 4px 10px -2px rgb(0 0 0 / 20%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.clip-guide-card__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.clip-guide-card__head strong { font-size: 14px; font-weight: 600; line-height: 20px; color: #000000; }
+.clip-guide-card__close { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: rgb(0 0 0 / 70%); cursor: pointer; }
+.clip-guide-card__close:hover { background: rgb(0 0 0 / 10%); color: #000000; }
+.clip-guide-card__desc { margin: 0; font-size: 13px; line-height: 19px; color: rgb(0 0 0 / 80%); }
+.clip-guide-card__footer { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
+.clip-guide-card__step { font-size: 12px; font-weight: 500; color: rgb(0 0 0 / 70%); }
+.clip-guide-card__actions { display: flex; align-items: center; gap: 6px; }
+.clip-guide-card__secondary { height: 28px; padding: 0 10px; border: 0; border-radius: 999px; background: rgb(0 0 0 / 10%); color: #000000; font-size: 12px; font-weight: 500; cursor: pointer; }
+.clip-guide-card__secondary:hover { background: rgb(0 0 0 / 18%); }
+.clip-guide-card__primary { height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: #242424; color: #ffffff; font-size: 12px; font-weight: 500; cursor: pointer; }
+.clip-guide-card__primary:hover { background: #0d0d0d; }
 .clip-editor-side-splitter { grid-column: 2; grid-row: 1; width: 12px; cursor: col-resize; touch-action: none; }
 .clip-editor-side-splitter:hover { background: #ffffff0d; }
 .clip-editor-side-splitter:focus-visible { outline: 1px solid #a7a7a7; outline-offset: -2px; }
 @media (max-width: 980px) {
   .clip-timeline:not(.clip-timeline--docked) .clip-timeline__body { grid-template-columns: min(var(--clip-editor-side, 320px), 40vw) 12px minmax(0, 1fr); }
   .clip-timeline:not(.clip-timeline--docked) .clip-timeline__editor { padding: 12px; }
+}
+.clip-timeline__gpu-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  pointer-events: none;
+}
+.clip-timeline__gpu-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  background: rgb(255 255 255 / 6%);
+  color: rgb(255 255 255 / 72%);
+  font-size: 11px;
+  cursor: pointer;
+}
+.clip-timeline__gpu-pill.is-active {
+  border-color: rgb(63 218 253 / 50%);
+  background: rgb(63 218 253 / 15%);
+  color: #3fdafd;
+}
+.clip-timeline__resume-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 14px;
+  background: rgb(63 218 253 / 12%);
+  border-bottom: 1px solid rgb(63 218 253 / 28%);
+  color: #e6fbff;
+  font-size: 12px;
+}
+.clip-timeline__resume-banner > div {
+  display: flex;
+  gap: 6px;
+}
+.clip-timeline__resume-banner button {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 22%);
+  background: rgb(255 255 255 / 10%);
+  color: #fff;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.clip-timeline__menu-sep {
+  border: 0;
+  border-top: 1px solid rgb(255 255 255 / 10%);
+  margin: 4px 0;
+}
+.clip-timeline__stem-actions {
+  margin-top: 4px;
 }

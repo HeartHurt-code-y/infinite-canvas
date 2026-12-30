@@ -1,9 +1,9 @@
-import { convertFileSrc } from "@tauri-apps/api/core";
 import type { Ref } from "react";
 import { Icon } from "../../components/Icon";
 import { JimengIcon } from "./JimengIcon";
 import { AGENT_COPY, type AgentPromptContent, type AgentSubject } from "./createAgentModel";
 import type { AgentReferenceOption } from "./createAgentPromptDraft";
+import { resolveCreateReferenceSrc } from "./CreateReferenceImage";
 import { createReferenceDisplayName, type CreateReference } from "./useCreateSession";
 
 export type AgentReferenceContent = Extract<AgentPromptContent, { type: "subject" | "reference-resource" }>;
@@ -21,8 +21,7 @@ export interface AgentReferenceChoice {
 const categories = ["全部", "角色", "场景", "道具", "产品", "风格", "其他"];
 
 export function agentReferencePreview(reference: CreateReference) {
-  if (reference.previewUrl) return reference.previewUrl;
-  return reference.kind === "local_file" && reference.path ? convertFileSrc(reference.path) : null;
+  return resolveCreateReferenceSrc(reference);
 }
 
 export function agentReferenceChoices(

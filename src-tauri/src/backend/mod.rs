@@ -59,6 +59,7 @@ pub mod storage;
 pub mod system_ffmpeg;
 pub mod tasks;
 pub mod thumbnail;
+pub mod vcam_server;
 pub mod tos_sign;
 pub mod types;
 pub(crate) mod update_origin;

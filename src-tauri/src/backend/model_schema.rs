@@ -830,10 +830,31 @@ pub fn infer_catalog_schema(item: &Value, model_id: &str, display_name: &str) ->
         }
         return default_model_schema(model_id, &[GenerationOperation::TextToImage]);
     }
-    if is_text_model_identity(&identity) {
+    if catalog_declares_text_only_output(item) || is_text_model_identity(&identity) {
         return default_model_schema(model_id, &[GenerationOperation::TextGeneration]);
     }
     Value::Object(Map::new())
+}
+
+/// 模型目录条目明确声明输出只有文本时（例如 x6.ai 的
+/// `architecture.output_modalities: ["text"]`），无需依赖模型命名约定即可判定为文本模型。
+fn catalog_declares_text_only_output(item: &Value) -> bool {
+    let Some(outputs) = item
+        .pointer("/architecture/output_modalities")
+        .or_else(|| item.pointer("/architecture/outputModalities"))
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    let mut has_text = false;
+    for output in outputs {
+        if output.as_str() == Some("text") {
+            has_text = true;
+        } else {
+            return false;
+        }
+    }
+    has_text
 }
 
 /// 判断身份串中是否包含一个由非字母数字分隔的完整 ASCII 标记。
@@ -1537,8 +1558,14 @@ fn seedream_image_version(model_id: &str) -> Option<&'static str> {
     }
 }
 
+/// 聚合网关（如 x6.ai）发布的模型 ID 可能带 `厂商/` 命名空间前缀
+/// （例如 `google/gemini-4-neon-default`）；家族识别同时检查完整身份与去掉前缀的裸模型名。
+fn bare_model_name(identity: &str) -> &str {
+    identity.rsplit('/').next().unwrap_or(identity)
+}
+
 /// 按模型 ID / 显示名特征识别文本（对话）模型。
-/// 供应商（moyu 聚合平台）的 `/v1/models` 不返回模型能力分类，只能按命名约定推断；
+/// 供应商（moyu、x6.ai 等聚合平台）的 `/v1/models` 不返回模型能力分类，只能按命名约定推断；
 /// 视频模型（seedance）与图片模型（gpt-image / dall-e）已在调用方先行排除。
 fn is_text_model_identity(identity: &str) -> bool {
     const TEXT_MODEL_PREFIXES: [&str; 15] = [
@@ -1548,21 +1575,26 @@ fn is_text_model_identity(identity: &str) -> bool {
     const TEXT_MODEL_CONTAINS: [&str; 8] = [
         "moonshot", "llama", "mistral", "mixtral", "minimax", "step-", "-chat", "chat-",
     ];
+    let model_token = identity.split_whitespace().next().unwrap_or(identity);
+    let bare = bare_model_name(model_token);
     // 精确前缀（如 gpt-4o、o3-mini、glm-4）。
     if TEXT_MODEL_PREFIXES
         .iter()
-        .any(|prefix| identity.starts_with(prefix))
+        .any(|prefix| identity.starts_with(prefix) || bare.starts_with(prefix))
     {
         return true;
     }
     TEXT_MODEL_CONTAINS
         .iter()
-        .any(|fragment| identity.contains(fragment))
+        .any(|fragment| identity.contains(fragment) || bare.contains(fragment))
 }
 
 /// 按模型 ID 推断文本接口的请求档案（request profile）。
-/// moyu 聚合平台同时代理 OpenAI 兼容、Anthropic Messages、Gemini generateContent
+/// moyu 等聚合平台同时代理 OpenAI 兼容、Anthropic Messages、Gemini generateContent
 /// 三种文本接口，运行时按该档案自动适配请求与响应格式。
+/// 带厂商命名空间前缀的型号（如 `google/gemini-4-neon-default`、`anthropic/claude-*`）
+/// 属于统一 OpenAI 兼容网关（如 x6.ai），走 `/v1/chat/completions`，避免命中聚合网关
+/// 不稳定的 `/v1beta` 兼容层导致响应头长时间挂起。
 pub fn text_request_profile(model_id: &str) -> &'static str {
     let identity = model_id.to_ascii_lowercase();
     if identity.starts_with("claude") {

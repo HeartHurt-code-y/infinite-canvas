@@ -12,12 +12,14 @@ import {
   notifyAgentCompletion,
 } from "../../lib/agentNotification";
 import {
-  backendErrorMessage, formatRawBackendError, generalSettingsClient, generationClient, getAgentAutoGenerateEnabled,
+  backendErrorDetails, backendErrorMessage, formatRawBackendError, generalSettingsClient, generationClient, getAgentAutoGenerateEnabled,
   getAgentCompletionNotification, isDesktopRuntime, pickPromptMultimodalFiles, promptMultimodalDefinitionForPath,
   promptNodeClient, subscribeAgentSettings, subscribeGenerationTextDeltas,
   readPromptMultimodalFiles, type AgentCompletionNotification, type GenerationTaskSummary, type PromptMultimodalInput, type PromptReferenceInput,
+  type PromptGeminiPart,
 } from "../../lib/backend";
 import type { HomeComposerAttachment, HomeComposerPluginMention } from "../home/DesktopHomePluginCatalog";
+import { setProjectSessionStatus } from "../home/projectSessionState";
 import {
   buildDesktopAgentPrompt,
   executeDesktopAgentToolCall,
@@ -86,6 +88,8 @@ import {
   type AgentQueuedCommandRecord,
 } from "./agentLocalRuntime";
 import {
+  TvDirectorComputerUseStrip,
+  TvDirectorContextMeter,
   TvDirectorDesktopHotPresets,
   TvDirectorMcpQuickEntry,
   TvDirectorPermissionDialog,
@@ -321,8 +325,9 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
   const [pendingApproval, setPendingApproval] = useState<{
     readonly turnId: string;
     readonly request: DesktopAgentApprovalRequest;
-    readonly resolve: (approved: boolean) => void;
+    readonly resolve: (decision: "once" | "session" | "deny") => void;
   } | null>(null);
+  const sessionApprovedKindsRef = useRef<Set<string>>(new Set());
   const [pendingHomeAutoSend, setPendingHomeAutoSend] = useState<HomeDirectorLaunchRequest | null>(null);
   const [queuedCommands, setQueuedCommands] = useState<readonly AgentQueuedCommandRecord[]>([]);
   const [mcpQuickOpen, setMcpQuickOpen] = useState(false);
@@ -341,6 +346,21 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [clarificationQuestions, setClarificationQuestions] = useState<readonly AgentClarificationQuestion[]>([]);
   const [compacting, setCompacting] = useState(false);
+  const prevDirectorActiveRef = useRef(false);
+  useEffect(() => {
+    const waiting = pendingApproval !== null || clarificationQuestions.length > 0;
+    const running = runningTurn !== null || busy;
+    if (waiting) {
+      prevDirectorActiveRef.current = true;
+      setProjectSessionStatus(canvasId, "waiting");
+    } else if (running) {
+      prevDirectorActiveRef.current = true;
+      setProjectSessionStatus(canvasId, "running");
+    } else if (prevDirectorActiveRef.current) {
+      prevDirectorActiveRef.current = false;
+      setProjectSessionStatus(canvasId, "completed");
+    }
+  }, [busy, canvasId, clarificationQuestions.length, pendingApproval, runningTurn]);
   const runControl = useRef<AbortController | null>(null);
   const [notification, setNotification] = useState<AgentCompletionNotification>(() =>
     isDesktopRuntime() ? getAgentCompletionNotification() : loadDirectorNotification());
@@ -1501,7 +1521,8 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
 
       const historySlice = current.turns.filter(item => item.plan).slice(-8).flatMap(item => [
         { role: "user" as const, content: item.input.slice(0, 1600) },
-        { role: "assistant" as const, content: (item.plan?.reply ?? "").slice(0, 4000) },
+        { role: "assistant" as const, content: (item.plan?.reply ?? "").slice(0, 4000),
+          ...(item.geminiParts?.length ? { geminiParts: item.geminiParts } : {}) },
       ]);
       const referencesForModel = [
         ...activeAttachments.flatMap(attachment => attachment.reference ? [attachment.reference] : []),
@@ -1510,6 +1531,7 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
 
       let response: ReturnType<typeof parseDirectorReply>;
       let folderPromptReason: string | undefined;
+      let turnGeminiParts: readonly PromptGeminiPart[] | undefined = undefined;
 
       if (useDesktopAgentLoop) {
         const MAX_ROUNDS = 6;
@@ -1587,6 +1609,7 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
             multimodalInputs: [...(round === 0 ? visualMultimodalOnly : []), ...toolScreenshots],
             referenceInputs: round === 0 ? referencesForModel : [],
           });
+          turnGeminiParts = stepResult.geminiParts;
 
           const parsedRound = parseDesktopAgentModelOutput(stepResult.optimizedPrompt);
 
@@ -1606,13 +1629,20 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
                 if (agentPermission.policy === "full_access" && capAllowed) {
                   return true;
                 }
+                const sessionKey = `${current.id}:${request.kind}`;
+                if (sessionApprovedKindsRef.current.has(sessionKey)) {
+                  return true;
+                }
                 return new Promise<boolean>((resolve) => {
                   setPendingApproval({
                     turnId: turn.id,
                     request,
-                    resolve: (approved) => {
+                    resolve: (decision) => {
+                      if (decision === "session") {
+                        sessionApprovedKindsRef.current.add(sessionKey);
+                      }
                       setPendingApproval(null);
-                      resolve(approved);
+                      resolve(decision !== "deny");
                     },
                   });
                 });
@@ -1753,6 +1783,7 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
           multimodalInputs: files,
           referenceInputs: referencesForModel,
         }, scriptOriginal ? turn.id : undefined);
+        turnGeminiParts = result.geminiParts;
         response = parseDirectorReply(result.optimizedPrompt, turn.sources, turn.roleCreation, turn.mediaModels, turn.skillCreation);
       }
 
@@ -1768,6 +1799,7 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
       const split = splitReasoningAndContent(rawPlan.reply);
       const plan = split.reasoning ? { ...rawPlan, reply: split.answer || rawPlan.reply } : rawPlan;
       const saved = updateTurn(turn.id, previous => ({ ...previous, status: "complete", plan,
+        ...(turnGeminiParts?.length ? { geminiParts: [...turnGeminiParts] } : {}),
         ...(split.reasoning ? { reasoning: split.reasoning } : {}),
         ...(folderPromptReason ? { folderPromptReason } : {}),
         toolSteps: directorToolSteps(previous, { id: "plan", status: "complete", detail: model.label }) }));
@@ -1816,8 +1848,9 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
           toolSteps: directorToolSteps(previous, { id: "plan", status: "paused" }) }));
         return;
       }
+      const errorDetails = backendErrorDetails(error) ?? (scriptOriginal ? formatRawBackendError(error) : undefined);
       updateTurn(turn.id, previous => ({ ...previous, status: "failed", error: detail,
-        ...(scriptOriginal ? { errorDetails: formatRawBackendError(error) } : {}),
+        ...(errorDetails ? { errorDetails } : {}),
         toolSteps: directorToolSteps(previous, { id: tool, status: "failed", detail }) }));
     } finally {
       await preparedSkill?.release();
@@ -1830,7 +1863,7 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
     }
   }
 
-  async function settleScreenplay(turn: DirectorTurn, output: string) {
+  async function settleScreenplay(turn: DirectorTurn, output: string, geminiParts?: readonly PromptGeminiPart[]) {
     const step = turn.screenplay!;
     const result = parseScreenplayStage(step, output);
     if (result.sections?.length) {
@@ -1848,6 +1881,7 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
     const next = { ...step, choices: brief, sections: result.sections?.map(({ title, label }) => ({ title, label })) };
     const plan = { reply: result.reply.slice(0, 24000), nodes: [], links: [] };
     if (!updateTurn(turn.id, previous => ({ ...previous, status: "complete", screenplay: next, plan,
+      ...(geminiParts?.length ? { geminiParts: [...geminiParts] } : {}),
       error: undefined, errorDetails: undefined }))) throw new Error("未能保存本轮剧本对话。");
     if (result.conversationTitle) {
       const previous = historyRef.current;
@@ -1950,7 +1984,7 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
           userPrompt: screenplayStagePrompt(step, userPrompt, premise, scriptSettings, original?.document ?? "", context, selections),
           multimodalInputs: stageFiles, referenceInputs: stageReferences,
         }, turn.id);
-        const finished = await settleScreenplay(turn, reply.optimizedPrompt);
+        const finished = await settleScreenplay(turn, reply.optimizedPrompt, reply.geminiParts);
         if (step.phase === "episode" || step.phase === "revision") {
           notifyAgentCompletion("剧本已写入画布。", notificationsRef.current, "创作Agent");
         }
@@ -2033,11 +2067,12 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
       } else if (task.status === "succeeded") {
         const detail = await generationClient.get(task.id);
         const output = detail.textOutput?.optimizedPrompt ?? "";
-        if (turn.screenplay) await settleScreenplay(turn, output);
+        if (turn.screenplay) await settleScreenplay(turn, output, detail.textOutput?.geminiParts);
         else {
           const response = parseDirectorReply(output, turn.sources, turn.roleCreation, turn.mediaModels, turn.skillCreation);
           const plan = turn.intent === "script_original" ? screenplayDirectorPlan(response) : response;
           updateTurn(turn.id, previous => ({ ...previous, status: "complete", plan,
+            ...(detail.textOutput?.geminiParts?.length ? { geminiParts: [...detail.textOutput.geminiParts] } : {}),
             toolSteps: directorToolSteps(previous, { id: "plan", status: "complete" }) }));
         }
       } else if (task.status === "cancelled" && turn.intent === "script_original") {
@@ -2046,7 +2081,9 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
       } else if (["failed", "interrupted", "unknown", "cancelled"].includes(task.status)) {
         const detail = await generationClient.get(task.id);
         const error = detail.finalError ? backendErrorMessage(detail.finalError) : "请求已结束，未收到完整回复。";
+        const errorDetails = detail.finalError ? formatRawBackendError(detail.finalError) : undefined;
         updateTurn(turn.id, previous => ({ ...previous, status: "failed", error,
+          ...(errorDetails ? { errorDetails } : {}),
           toolSteps: directorToolSteps(previous, { id: "plan", status: "failed", detail: error }) }));
       } else {
         setIssue("供应商还在处理这一轮，请稍后查询。");
@@ -2079,7 +2116,7 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
           draftId: id, taskId: await directorMediaTaskId(turn.id, id), status: "ready",
         })));
       controller.signal.throwIfAborted();
-      if (!updateTurn(turn.id, currentTurn => ({ ...currentTurn, jobs, mediaDeferred: undefined, mediaError: undefined,
+      if (!updateTurn(turn.id, currentTurn => ({ ...currentTurn, jobs, mediaDeferred: undefined, mediaError: undefined, mediaErrorDetails: undefined,
         toolSteps: directorToolSteps(currentTurn, { id: "media", status: "running" }) }))) return;
       await onRun(turn, jobs, job => {
         if (!updateTurn(turn.id, currentTurn => ({
@@ -2092,9 +2129,15 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
       saveToolSteps(turn.id, { id: "media", status: "complete" });
     } catch (error) {
       const detail = controller.signal.aborted ? undefined : backendErrorMessage(error);
+      const rawErrorDetails = controller.signal.aborted
+        ? undefined
+        : error != null && typeof error === "object" && "details" in error && (error as { details?: unknown }).details != null
+          ? formatRawBackendError((error as { details?: unknown }).details)
+          : backendErrorDetails(error) ?? undefined;
       updateTurn(turn.id, currentTurn => ({
         ...currentTurn, mediaDeferred: controller.signal.aborted || undefined,
-        mediaError: detail, toolSteps: directorToolSteps(currentTurn, { id: "media", status: detail ? "failed" : "paused", detail }),
+        mediaError: detail, mediaErrorDetails: rawErrorDetails,
+        toolSteps: directorToolSteps(currentTurn, { id: "media", status: detail ? "failed" : "paused", detail }),
       }));
     } finally {
       runControl.current = null;
@@ -2472,7 +2515,13 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
             <Minimize2 size={15} aria-hidden="true" />{compacting ? "正在压缩上下文…" : "压缩当前会话上下文"}
           </button>
           <button type="button" disabled={current.turns.length === 0} onClick={() => {
-            const md = formatThreadAsShareMarkdown(current.title, current.turns.map(t => ({ input: t.input, reply: t.plan?.reply })));
+            const md = formatThreadAsShareMarkdown(
+              current.title,
+              current.turns.map(t => ({
+                input: t.input,
+                ...(t.plan?.reply !== undefined ? { reply: t.plan.reply } : {}),
+              })),
+            );
             void navigator.clipboard.writeText(md)
               .then(() => toast.success("已复制当前对话 Markdown 分享文本"))
               .catch(() => toast.error("复制分享内容失败"));
@@ -2587,72 +2636,108 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
               <div className="tv-director__reply">
                 <strong>TV Director</strong>
                 <TvDirectorToolSteps turn={turn} active={inFlight.current === turn.id} mediaActive={runningTurn === turn.id} />
-                {turn.desktopTools && turn.desktopTools.length > 0 ? (
-                  <div className="tv-director__desktop-tools" aria-label="桌面 Agent 工具执行记录">
-                    {turn.desktopTools.map((toolItem) => (
-                      <div key={toolItem.id} className="tv-director__desktop-tool" data-state={toolItem.status}>
-                        <div className="tv-director__desktop-tool-head">
-                          <strong>{toolItem.label}</strong>
-                          <span>
-                            {toolItem.status === "running"
-                              ? "执行中"
-                              : toolItem.status === "complete"
-                                ? "已完成"
-                                : toolItem.status === "awaiting_approval"
-                                  ? "待授权"
-                                  : toolItem.status === "rejected"
-                                    ? "已拒绝"
-                                    : "失败"}
-                          </span>
-                        </div>
-                        <small>{toolItem.summary}</small>
-                        {toolItem.commandText ? <code className="tv-director__desktop-tool-cmd">{toolItem.commandText}</code> : null}
-                        {toolItem.previewImages && toolItem.previewImages.length > 0 ? (
-                          <div className="tv-director__desktop-tool-gallery">
-                            {toolItem.previewImages.map((img) => (
-                              <figure key={img.localPath} className="tv-director__desktop-tool-thumb" title={`${img.title} (${img.width}×${img.height})`}>
-                                <img src={img.previewUrl} alt={img.title} loading="lazy" />
-                              </figure>
-                            ))}
+                {turn.desktopTools && turn.desktopTools.length > 0 ? (() => {
+                  const cuaTool = [...turn.desktopTools]
+                    .reverse()
+                    .find((t) => /computer|browser|chrome|search_images|window/i.test(t.name));
+                  return (
+                    <>
+                      {cuaTool ? (
+                        <TvDirectorComputerUseStrip
+                          label={cuaTool.label}
+                          summary={cuaTool.summary}
+                          running={cuaTool.status === "running" || cuaTool.status === "awaiting_approval"}
+                          previewImageUrl={cuaTool.previewImages?.[0]?.previewUrl}
+                          onOpenPermissions={() => setPermissionDialogOpen(true)}
+                        />
+                      ) : null}
+                      <div className="tv-director__desktop-tools" aria-label="桌面 Agent 工具执行记录">
+                        {turn.desktopTools.map((toolItem) => (
+                          <div key={toolItem.id} className="tv-director__desktop-tool" data-state={toolItem.status}>
+                            <div className="tv-director__desktop-tool-head">
+                              <strong>{toolItem.label}</strong>
+                              <span>
+                                {toolItem.status === "running"
+                                  ? "执行中"
+                                  : toolItem.status === "complete"
+                                    ? "已完成"
+                                    : toolItem.status === "awaiting_approval"
+                                      ? "待授权"
+                                      : toolItem.status === "rejected"
+                                        ? "已拒绝"
+                                        : "失败"}
+                              </span>
+                            </div>
+                            <small>{toolItem.summary}</small>
+                            {toolItem.commandText ? <code className="tv-director__desktop-tool-cmd">{toolItem.commandText}</code> : null}
+                            {toolItem.previewImages && toolItem.previewImages.length > 0 ? (
+                              <div className="tv-director__desktop-tool-gallery">
+                                {toolItem.previewImages.map((img) => (
+                                  <figure key={img.localPath} className="tv-director__desktop-tool-thumb" title={`${img.title} (${img.width}×${img.height})`}>
+                                    <img src={img.previewUrl} alt={img.title} loading="lazy" />
+                                  </figure>
+                                ))}
+                              </div>
+                            ) : null}
+                            {toolItem.outputPaths && toolItem.outputPaths.length > 0 && onImportLocalPaths && toolItem.name !== "import_files_to_canvas" ? (
+                              <div className="tv-director__desktop-tool-actions">
+                                <button
+                                  type="button"
+                                  onClick={() => void onImportLocalPaths(toolItem.outputPaths!).catch(err => setIssue(backendErrorMessage(err)))}
+                                >
+                                  导入 {toolItem.outputPaths.length} 个产物到画布
+                                </button>
+                              </div>
+                            ) : null}
                           </div>
-                        ) : null}
-                        {toolItem.outputPaths && toolItem.outputPaths.length > 0 && onImportLocalPaths && toolItem.name !== "import_files_to_canvas" ? (
-                          <div className="tv-director__desktop-tool-actions">
-                            <button
-                              type="button"
-                              onClick={() => void onImportLocalPaths(toolItem.outputPaths!).catch(err => setIssue(backendErrorMessage(err)))}
-                            >
-                              导入 {toolItem.outputPaths.length} 个产物到画布
-                            </button>
-                          </div>
-                        ) : null}
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                ) : null}
-                {pendingApproval && pendingApproval.turnId === turn.id ? (
-                  <div className="tv-director__approval-card" role="alertdialog" aria-label={pendingApproval.request.title}>
-                    <div className="tv-director__approval-head">
-                      <ShieldAlert size={16} aria-hidden="true" />
-                      <strong>{pendingApproval.request.title}</strong>
+                    </>
+                  );
+                })() : null}
+                {pendingApproval && pendingApproval.turnId === turn.id ? (() => {
+                  const cmdText = pendingApproval.request.commandDisplay || "";
+                  const hasEscapeRisk = /(\.\.[\\/]|symlink|mklink|C:\\Windows|\/etc\/|rm\s+-rf)/i.test(cmdText);
+                  const diffAdds = (cmdText.match(/^\+[^+]/gm) ?? []).length;
+                  const diffDels = (cmdText.match(/^-[^-]/gm) ?? []).length;
+                  return (
+                    <div className="tv-director__approval-card" role="alertdialog" aria-label={pendingApproval.request.title}>
+                      <div className="tv-director__approval-head">
+                        <ShieldAlert size={16} aria-hidden="true" />
+                        <strong>{pendingApproval.request.title}</strong>
+                      </div>
+                      {hasEscapeRisk ? (
+                        <div className="tv-director__approval-warning" role="alert">
+                          路径或命令涉及沙箱外 / 软链风险，请仔细核对后再授权
+                        </div>
+                      ) : null}
+                      {diffAdds > 0 || diffDels > 0 ? (
+                        <small>补丁变更：+{diffAdds} / -{diffDels} 行</small>
+                      ) : null}
+                      <p>{pendingApproval.request.reason}</p>
+                      <code className="tv-director__desktop-tool-cmd">{cmdText}</code>
+                      {pendingApproval.request.cwd ? <small>工作目录：{pendingApproval.request.cwd}</small> : null}
+                      <div className="tv-director__approval-actions">
+                        <button
+                          type="button"
+                          className="tv-director__confirm-media"
+                          onClick={() => pendingApproval.resolve("once")}
+                        >
+                          仅本次允许
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => pendingApproval.resolve("session")}
+                        >
+                          本次会话允许
+                        </button>
+                        <button type="button" onClick={() => pendingApproval.resolve("deny")}>
+                          拒绝
+                        </button>
+                      </div>
                     </div>
-                    <p>{pendingApproval.request.reason}</p>
-                    <code className="tv-director__desktop-tool-cmd">{pendingApproval.request.commandDisplay}</code>
-                    {pendingApproval.request.cwd ? <small>工作目录：{pendingApproval.request.cwd}</small> : null}
-                    <div className="tv-director__approval-actions">
-                      <button
-                        type="button"
-                        className="tv-director__confirm-media"
-                        onClick={() => pendingApproval.resolve(true)}
-                      >
-                        允许执行
-                      </button>
-                      <button type="button" onClick={() => pendingApproval.resolve(false)}>
-                        拒绝
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
+                  );
+                })() : null}
                 {turn.folderPromptReason && turn.status === "complete" ? (
                   <div className="tv-director__folder-card">
                     <div className="tv-director__folder-card-actions">
@@ -2795,6 +2880,43 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
           onSubmit={(formattedAnswer) => {
             setClarificationQuestions([]);
             void submitMessage({ overrideInput: formattedAnswer });
+          }}
+        />
+      ) : null}
+      {view === "chat" && !picker ? (
+        <TvDirectorContextMeter
+          turnCount={current.turns.length}
+          estimatedChars={current.turns.reduce(
+            (sum, t) =>
+              sum +
+              t.input.length +
+              (t.plan?.reply?.length ?? 0) +
+              (t.reasoning?.length ?? 0) +
+              (t.desktopTools?.reduce((s, d) => s + d.summary.length + (d.commandText?.length ?? 0), 0) ?? 0),
+            0,
+          )}
+          compacting={compacting}
+          onCompact={() => {
+            setCompacting(true);
+            const summary = current.turns
+              .slice(0, -2)
+              .map((t, i) => `${i + 1}. ${t.input.slice(0, 80)}`)
+              .join("；");
+            void compactAgentSession({
+              sessionId: current.id,
+              canvasId,
+              summaryText: summary || current.title,
+              keepRecent: 4,
+            })
+              .then((res) => {
+                toast.success(`已完成上下文压缩（归档 ${res.compactedCount} 条，保留 ${res.remainingCount} 条）`);
+              })
+              .catch((err) => {
+                toast.error(backendErrorMessage(err));
+              })
+              .finally(() => {
+                setCompacting(false);
+              });
           }}
         />
       ) : null}
@@ -2999,6 +3121,10 @@ export function CanvasTvDirector({ canvasId, open, onClose, models, modelsReady,
             activeIndex={Math.min(slashIndex, Math.max(0, slashSkills.length - 1))}
             onHover={setSlashIndex}
             onClose={() => setSlashDismissed(true)}
+            onImportLocal={() => {
+              setSlashDismissed(true);
+              setSkillEditorMode({ kind: "import" });
+            }}
             onSelect={(picked) => {
               setSelectedSkill(picked);
               updateDraft((previous) => ({ ...previous, message: [] }), current.id);

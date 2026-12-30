@@ -56,7 +56,8 @@ async function plannerScene(revision: MotionRevision, taskId: string) {
   const task = await generationClient.getProgress(taskId);
   if (isLiveStatus(task.summary.status)) return null;
   if (task.summary.status !== "succeeded") {
-    throw new Error(backendErrorMessage(task.finalError ?? "动效场景规划未完成。"));
+    if (task.finalError != null) throw task.finalError;
+    throw new Error("动效场景规划未完成。");
   }
   const text = task.textOutput?.optimizedPrompt ?? task.textOutput?.rawModelOutput;
   if (!text?.trim()) throw new Error("文本模型未返回动效场景。");

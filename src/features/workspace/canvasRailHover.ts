@@ -270,7 +270,7 @@ export function playSidebarIconMotion(button: HTMLElement) {
   if (button.hasAttribute(SIDEBAR_HOVER_PROTECTED_ATTR)) return;
   if (button.getAttribute("aria-pressed") === "true" && !button.hasAttribute("data-hover-opens")) return;
 
-  const kind = button.dataset.icon as SidebarMotionKind | undefined;
+  const kind = button.dataset["icon"] as SidebarMotionKind | undefined;
   if (!kind || !(kind in MOTION_DURATIONS_MS)) return;
   if (!button.querySelector("[data-motion]")) return;
 

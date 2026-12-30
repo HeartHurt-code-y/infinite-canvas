@@ -440,7 +440,7 @@ export function splitReasoningAndContent(raw: string): { readonly reasoning: str
   // 处理流式未闭合的 `<think>` 块
   const unclosedMatch = answer.match(/<(?:think|thinking|reasoning)>([\s\S]*)$/i);
   if (unclosedMatch) {
-    const partial = unclosedMatch[1].trim();
+    const partial = (unclosedMatch[1] ?? "").trim();
     if (partial) blocks.push(partial);
     return {
       reasoning: blocks.join("\n\n"),

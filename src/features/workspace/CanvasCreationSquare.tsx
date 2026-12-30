@@ -151,11 +151,13 @@ function SquareTabStrip({ category, onChange, panelId, locked }: {
   </div>;
 }
 
-export function CanvasCreationSquare({ onClose, onUse, onCharacterStudio, replace }: {
+export function CanvasCreationSquare({ onClose, onUse, onCharacterStudio, replace, transient = false, onTransientClose }: {
   onClose: () => void;
   onUse: (items: readonly SquareItem[], point?: Point) => Promise<boolean>;
   onCharacterStudio: (start: SquareCharacterEditor) => void;
   replace?: { category: SquareCategory; id: string; scope?: "lib" } | undefined;
+  transient?: boolean | undefined;
+  onTransientClose?: (() => void) | undefined;
 }) {
   const panelId = useId();
   const [category, setCategory] = useState<SquareCategory>(replace?.category ?? "character");
@@ -224,6 +226,47 @@ export function CanvasCreationSquare({ onClose, onUse, onCharacterStudio, replac
       return next;
     });
   };
+
+  useEffect(() => {
+    if (!transient || pinned || expanded || !onTransientClose) return;
+    let timer: number | undefined;
+    const clear = () => {
+      window.clearTimeout(timer);
+      timer = undefined;
+    };
+    const onMove = (event: globalThis.PointerEvent) => {
+      if (event.pointerType !== "mouse" || !(event.target instanceof Element)) return;
+      if (
+        event.target.closest(
+          `#${CREATION_SQUARE_ID}, [data-canvas-tool="square"], [role="dialog"], [role="menu"], .canvas-context-menu`,
+        )
+      ) {
+        clear();
+      } else if (timer === undefined) {
+        timer = window.setTimeout(() => {
+          timer = undefined;
+          if (
+            resize.current ||
+            detail !== null ||
+            menu !== null ||
+            draft !== null ||
+            paletteDraft !== null ||
+            deletePalette !== null ||
+            deletePrompt !== null ||
+            drawerRef.current?.querySelector("input:focus")
+          ) {
+            return;
+          }
+          onTransientClose();
+        }, 150);
+      }
+    };
+    document.addEventListener("pointermove", onMove, { passive: true });
+    return () => {
+      clear();
+      document.removeEventListener("pointermove", onMove);
+    };
+  }, [transient, pinned, expanded, onTransientClose, detail, menu, draft, paletteDraft, deletePalette, deletePrompt]);
 
   const starred = (item: SquareItem) => item.category === "effect"
     ? effectFavorites.includes(item.effect.versionId) : favorites.includes(item.id);

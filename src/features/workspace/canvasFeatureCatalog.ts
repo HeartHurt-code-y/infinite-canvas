@@ -71,7 +71,12 @@ export interface CanvasFeatureTarget {
 
 export type FeatureLocalizedText =
   | string
-  | { readonly zh: string; readonly en: string; readonly ko?: string; readonly ja?: string };
+  | {
+      readonly zh: string;
+      readonly en: string;
+      readonly ko?: string | undefined;
+      readonly ja?: string | undefined;
+    };
 
 export function resolveFeatureText(value: FeatureLocalizedText, locale = typeof navigator === "undefined" ? "zh" : navigator.language): string {
   if (typeof value === "string") return value;

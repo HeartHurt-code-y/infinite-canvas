@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { backendErrorMessage, promptNodeClient } from "../../lib/backend";
+import { isGeminiMultimodalTextModel } from "../../lib/modelCapabilities";
 import { CreateSelect } from "./CreateSelect";
 import type { CreateModelOption, CreateRecord, CreateResultItem } from "./useCreateSession";
 
@@ -34,7 +35,7 @@ function readSuggestions(id: string): readonly ImageSuggestion[] {
 }
 
 function preferredVisionModel(models: readonly CreateModelOption[]) {
-  return models.find(model => /(?:^|\/)gemini-(?:2\.[05]|3(?:\.[0-9]+)?)-(?:flash|pro)/i.test(model.remoteModelId));
+  return models.find(model => isGeminiMultimodalTextModel(model.remoteModelId));
 }
 
 function analyzeImage(record: CreateRecord, image: CreateResultItem, model: CreateModelOption, id: string) {

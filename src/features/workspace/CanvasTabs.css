@@ -13,17 +13,25 @@
   padding: 0 24px 0 6px; background: transparent; border: 0; border-radius: 8px;
   color: #fff9; text-align: left; font-size: 13px; line-height: 20px; font-weight: 400;
 }
+.canvas-tabs__item.has-close .canvas-tabs__tab { padding-right: 48px; }
 .canvas-tabs__tab[aria-selected="true"] { color: #fff; }
-.canvas-tabs__item .canvas-tabs__tab-more {
-  position: absolute; top: 2px; right: 2px; width: 24px; height: 24px; opacity: 0; pointer-events: none;
+.canvas-tabs__item .canvas-tabs__tab-more,
+.canvas-tabs__item .canvas-tabs__tab-close {
+  position: absolute; top: 2px; width: 22px; height: 24px; opacity: 0; pointer-events: none;
 }
-.canvas-tabs__item:is(:hover, :focus-within) .canvas-tabs__tab-more,
+.canvas-tabs__item .canvas-tabs__tab-more { right: 2px; }
+.canvas-tabs__item.has-close .canvas-tabs__tab-more { right: 24px; }
+.canvas-tabs__item .canvas-tabs__tab-close { right: 2px; }
+.canvas-tabs__item:is(.is-active, :hover, :focus-within) .canvas-tabs__tab-more,
+.canvas-tabs__item:is(.is-active, :hover, :focus-within) .canvas-tabs__tab-close,
 .canvas-tabs__tab-more[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
-.canvas-tabs__top-action, .canvas-tabs__tab-more {
+.canvas-tabs__top-action, .canvas-tabs__tab-more, .canvas-tabs__tab-close {
   display: grid; flex: none; width: 28px; height: 28px; place-items: center;
   padding: 0; border: 0; border-radius: 8px; background: transparent; color: #fff9;
 }
-.canvas-tabs__top-action:is(:hover, [aria-expanded="true"]), .canvas-tabs__tab-more:hover { background: #ffffff14; color: #fff; }
+.canvas-tabs__top-action:is(:hover, [aria-expanded="true"]),
+.canvas-tabs__tab-more:hover,
+.canvas-tabs__tab-close:hover { background: #ffffff14; color: #fff; }
 .canvas-tabs__name, .canvas-tabs__switcher-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .canvas-tabs__name-input { position: absolute; inset: 0; width: 100%; min-width: 0; height: 28px; padding: 0 8px;
   border: 1px solid var(--canvas-controls-border); border-radius: 8px; background: var(--panel-background); color: inherit; font-size: 13px; }

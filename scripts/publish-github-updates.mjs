@@ -7,7 +7,16 @@
 //
 // 认证：优先读取 GITHUB_TOKEN / GH_TOKEN，未设置时自动尝试 `gh auth token`。
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
@@ -88,6 +97,11 @@ async function ensureRelease({ owner, repo, tag, name, body, token }) {
     }),
   });
   if (!created.ok) {
+    // Windows 与 macOS 并行发布同一 versionTag 时可能同时触发创建，422 时回查即可。
+    if (created.status === 422) {
+      const retry = await githubRequest(getUrl, { token });
+      if (retry.status === 200) return retry.json();
+    }
     throw new Error(`创建 Release(${tag}) 失败：HTTP ${created.status} ${await created.text()}`);
   }
   return created.json();
@@ -120,12 +134,67 @@ async function uploadAsset({
   existingAssets,
   assetName,
   content,
+  localPath,
   contentType = "application/octet-stream",
   overwrite = true,
 }) {
   const existing = existingAssets.get(assetName);
   if (existing && !overwrite) {
     return { skipped: true, url: existing.browser_download_url };
+  }
+  // 大文件优先通过 `gh release upload --clobber` 流式上传（带重试），避免 Bun fetch 大请求体触发 ECONNRESET。
+  if (localPath && existsSync(localPath)) {
+    const tmpDir = path.join(os.tmpdir(), `ic-gh-upload-${process.pid}`);
+    mkdirSync(tmpDir, { recursive: true });
+    const stagedPath = path.join(tmpDir, assetName);
+    try {
+      copyFileSync(localPath, stagedPath);
+      const tag = String(release.tag_name);
+      let lastErr;
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        try {
+          execFileSync(
+            "gh",
+            [
+              "release",
+              "upload",
+              tag,
+              stagedPath,
+              "--repo",
+              `${owner}/${repo}`,
+              ...(overwrite ? ["--clobber"] : []),
+            ],
+            { stdio: "inherit", windowsHide: true },
+          );
+          const refreshed = await listReleaseAssets({
+            owner,
+            repo,
+            releaseId: release.id,
+            token: release._token,
+          });
+          const uploaded = refreshed.get(assetName);
+          if (uploaded) {
+            existingAssets.set(assetName, uploaded);
+            return { skipped: false, url: uploaded.browser_download_url };
+          }
+          return {
+            skipped: false,
+            url: `https://github.com/${owner}/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(assetName)}`,
+          };
+        } catch (err) {
+          lastErr = err;
+          if (attempt < 3) {
+            console.warn(
+              `[publish-github] gh 上传 ${assetName} 第 ${attempt} 次失败，${attempt * 3}s 后重试...`,
+            );
+            await new Promise((resolve) => setTimeout(resolve, attempt * 3000));
+          }
+        }
+      }
+      throw lastErr;
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   }
   if (existing && overwrite) {
     const delRes = await githubRequest(
@@ -192,7 +261,7 @@ async function uploadContentAddressedObjects({
       release,
       existingAssets,
       assetName: sha256,
-      content: readFileSync(filePath),
+      localPath: filePath,
       overwrite: false,
     });
     if (result.skipped) skipped += 1;
@@ -217,6 +286,14 @@ function collectArtifactFiles(bundleDir, version) {
         continue;
       }
       const lower = entry.toLowerCase();
+      if (lower === "install-macos.sh") {
+        items.push({
+          localPath: full,
+          assetName: "install-macos.sh",
+          contentType: "text/x-shellscript; charset=utf-8",
+        });
+        continue;
+      }
       const isUpdaterAsset =
         lower.endsWith(".app.tar.gz") ||
         lower.endsWith(".app.tar.gz.sig") ||
@@ -270,6 +347,42 @@ export async function publishGithubUpdates(options = {}) {
     throw new Error(`在 ${bundleDir} 中未找到 ${version} 的已签名 updater 产物`);
   }
 
+  // 可选：附带 Windows 差分升级包（同时上传全量 setup.exe 供新装与自动回退，但更新清单指向更小的 upgrade.exe）
+  const windowsUpgradeExePath =
+    typeof options["windows-upgrade-exe"] === "string" ? options["windows-upgrade-exe"] : null;
+  /** @type {{ localPath: string, assetName: string, contentType: string }[]} */
+  const extraArtifactFiles = [];
+  if (windowsUpgradeExePath) {
+    const upgradeSigPath = `${windowsUpgradeExePath}.sig`;
+    if (!existsSync(windowsUpgradeExePath) || !existsSync(upgradeSigPath)) {
+      throw new Error(`缺少 Windows 差分升级包或其签名：${windowsUpgradeExePath}`);
+    }
+    const upgradeAssetName = githubAsciiAssetName(path.basename(windowsUpgradeExePath));
+    const upgradeSig = readFileSync(upgradeSigPath, "utf8").trim();
+    if (!upgradeSig) {
+      throw new Error(`Windows 差分升级包签名为空：${upgradeSigPath}`);
+    }
+    if (!upgradeAssetName.includes(`_${version}_`)) {
+      throw new Error(`Windows 差分升级包版本号与 ${version} 不匹配：${upgradeAssetName}`);
+    }
+    platforms["windows-x86_64"] = {
+      url: `${versionBaseUrl}/${encodeURIComponent(upgradeAssetName)}`,
+      signature: upgradeSig,
+    };
+    extraArtifactFiles.push(
+      {
+        localPath: windowsUpgradeExePath,
+        assetName: upgradeAssetName,
+        contentType: "application/octet-stream",
+      },
+      {
+        localPath: upgradeSigPath,
+        assetName: `${upgradeAssetName}.sig`,
+        contentType: "text/plain; charset=utf-8",
+      },
+    );
+  }
+
   let resourceManifest;
   const resourceManifestPath =
     typeof options["resource-manifest"] === "string" ? options["resource-manifest"] : null;
@@ -306,7 +419,7 @@ export async function publishGithubUpdates(options = {}) {
     macDeltaManifest,
   });
   const feedAssetName = githubFeedAssetName(channel);
-  const artifactFiles = collectArtifactFiles(bundleDir, version);
+  const artifactFiles = [...collectArtifactFiles(bundleDir, version), ...extraArtifactFiles];
 
   if (dryRun) {
     console.log(
@@ -380,7 +493,7 @@ export async function publishGithubUpdates(options = {}) {
       release: versionRelease,
       existingAssets: versionAssets,
       assetName: item.assetName,
-      content: readFileSync(item.localPath),
+      localPath: item.localPath,
       contentType: item.contentType,
       overwrite: true,
     });

@@ -8,8 +8,11 @@ import {
   ChevronRight,
   Copy,
   Edit3,
+  FolderPlus,
   FolderOpen,
   Globe,
+  Minimize2,
+  Monitor,
   Plug,
   RefreshCw,
   ShieldAlert,
@@ -275,6 +278,7 @@ export function TvDirectorSlashSkillMenu({
   onHover,
   onSelect,
   onClose,
+  onImportLocal,
 }: {
   readonly query: string;
   readonly skills: readonly DirectorSkill[];
@@ -282,6 +286,7 @@ export function TvDirectorSlashSkillMenu({
   readonly onHover: (index: number) => void;
   readonly onSelect: (skill: DirectorSkill) => void;
   readonly onClose: () => void;
+  readonly onImportLocal?: (() => void) | undefined;
 }) {
   return (
     <div className="tv-director-slash-menu" role="listbox" aria-label="斜杠检索 Skill">
@@ -319,6 +324,16 @@ export function TvDirectorSlashSkillMenu({
         <span><kbd>↑ ↓</kbd> 切换</span>
         <span><kbd>Enter</kbd> 应用</span>
         <span><kbd>Esc</kbd> 关闭</span>
+        {onImportLocal ? (
+          <button
+            type="button"
+            className="tv-director-slash-menu__import"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={onImportLocal}
+          >
+            <FolderPlus size={12} aria-hidden="true" /> 导入本机技能
+          </button>
+        ) : null}
       </div>
     </div>
   );
@@ -643,6 +658,84 @@ export function TvDirectorDesktopHotPresets({
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// 8. 上下文窗口用量条与一键压缩（对齐 LibTV contextWindowUsed / session-compact）
+// ============================================================================
+
+export function TvDirectorContextMeter({
+  estimatedChars,
+  turnCount,
+  compacting,
+  onCompact,
+}: {
+  readonly estimatedChars: number;
+  readonly turnCount: number;
+  readonly compacting: boolean;
+  readonly onCompact: () => void;
+}) {
+  if (turnCount < 2) return null;
+  // 按 ~120K 字符（约 60K–80K tokens）估算安全工作窗口占比
+  const percent = Math.min(99, Math.max(1, Math.round((estimatedChars / 120_000) * 100)));
+  const level = percent >= 85 ? "danger" : percent >= 65 ? "warn" : "normal";
+
+  return (
+    <div className="tv-director-context-meter" data-level={level} role="status" aria-label="上下文窗口用量">
+      <div className="tv-director-context-meter__bar" aria-hidden="true">
+        <span style={{ width: `${percent}%` }} />
+      </div>
+      <span className="tv-director-context-meter__text">
+        {compacting ? "正在压缩上下文…" : `上下文已用 ${percent}% · ${turnCount} 轮`}
+      </span>
+      <button
+        type="button"
+        className="tv-director-context-meter__btn"
+        disabled={compacting}
+        onClick={onCompact}
+      >
+        <Minimize2 size={12} aria-hidden="true" />
+        {compacting ? "压缩中" : "压缩上下文"}
+      </button>
+    </div>
+  );
+}
+
+// ============================================================================
+// 9. 流内 Computer Use / 浏览器运行预览条（对齐 LibTV computerUsePreview*）
+// ============================================================================
+
+export function TvDirectorComputerUseStrip({
+  label,
+  summary,
+  running,
+  previewImageUrl,
+  onOpenPermissions,
+}: {
+  readonly label: string;
+  readonly summary: string;
+  readonly running: boolean;
+  readonly previewImageUrl?: string | undefined;
+  readonly onOpenPermissions: () => void;
+}) {
+  return (
+    <div className="tv-director-cua-strip" data-running={running ? "true" : undefined} role="status">
+      <div className="tv-director-cua-strip__head">
+        <Monitor size={14} aria-hidden="true" />
+        <strong>{label}</strong>
+        <span className="tv-director-cua-strip__badge">{running ? "工作中" : "工作完成"}</span>
+        <button type="button" className="tv-director-cua-strip__perm" onClick={onOpenPermissions}>
+          权限设置
+        </button>
+      </div>
+      <p className="tv-director-cua-strip__summary">{summary}</p>
+      {previewImageUrl ? (
+        <div className="tv-director-cua-strip__preview">
+          <img src={previewImageUrl} alt={`${label} 实时画面`} loading="lazy" />
+        </div>
+      ) : null}
     </div>
   );
 }

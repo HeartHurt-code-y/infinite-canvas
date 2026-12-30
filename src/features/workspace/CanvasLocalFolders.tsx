@@ -1,10 +1,11 @@
-import { ChevronLeft, ExternalLink, Folder, FolderPlus, Grid2x2, List, Plus, RefreshCw, Search, Trash2, FileText, Film, Image as ImageIcon, Music } from "lucide-react";
+import { ArrowUpDown, ChevronLeft, ExternalLink, Folder, FolderPlus, FolderSync, Grid2x2, List, Plus, RefreshCw, Search, Star, Trash2, FileText, Film, Image as ImageIcon, Music } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { backendErrorMessage, isDesktopRuntime, toMediaSrc } from "../../lib/backend";
 import {
   detachLocalFolder,
   listConnectedLocalFolders,
   pickAndAttachLocalFolder,
+  relocateLocalFolder,
   type ConnectedLocalFolder,
 } from "../../lib/localFolders";
 import { toast } from "../../lib/toast";
@@ -21,8 +22,9 @@ export interface CanvasLocalFoldersProps {
   readonly onAddPathsToCanvas: (paths: readonly string[]) => Promise<void>;
 }
 
-type LocalFileKind = "folder" | "image" | "video" | "audio" | "other";
-type MediaFilter = "all" | "image" | "video" | "audio";
+type LocalFileKind = "folder" | "image" | "video" | "audio" | "document" | "other";
+type MediaFilter = "all" | "image" | "video" | "audio" | "document";
+type SortOrder = "name-asc" | "name-desc" | "kind";
 
 interface LocalEntryItem {
   readonly name: string;
@@ -31,8 +33,32 @@ interface LocalEntryItem {
 }
 
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "tif", "tiff"]);
-const VIDEO_EXTS = new Set(["mp4", "mov", "webm", "mkv", "avi", "m4v"]);
+const VIDEO_EXTS = new Set(["mp4", "mov", "webm", "mkv", "avi", "m4v", "flv", "ts", "wmv"]);
 const AUDIO_EXTS = new Set(["mp3", "wav", "m4a", "aac", "ogg", "flac", "opus"]);
+const DOC_EXTS = new Set(["pdf", "docx", "doc", "md", "markdown", "txt", "rtf"]);
+const LOCAL_RATING_STORAGE_KEY = "canvas-local-folder-ratings";
+
+function readLocalRatings(): Record<string, number> {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(LOCAL_RATING_STORAGE_KEY) ?? "{}");
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 5) out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalRatings(next: Record<string, number>) {
+  try {
+    localStorage.setItem(LOCAL_RATING_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore storage errors */
+  }
+}
 
 function classifyFileKind(name: string, isDirectory: boolean): LocalFileKind {
   if (isDirectory) return "folder";
@@ -42,6 +68,7 @@ function classifyFileKind(name: string, isDirectory: boolean): LocalFileKind {
   if (IMAGE_EXTS.has(ext)) return "image";
   if (VIDEO_EXTS.has(ext)) return "video";
   if (AUDIO_EXTS.has(ext)) return "audio";
+  if (DOC_EXTS.has(ext)) return "document";
   return "other";
 }
 
@@ -67,8 +94,23 @@ export const CanvasLocalFolders = memo(function CanvasLocalFolders({
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<MediaFilter>("all");
+  const [ratingFilter, setRatingFilter] = useState<number>(0);
+  const [ratings, setRatings] = useState<Record<string, number>>(() => readLocalRatings());
+  const [sortOrder, setSortOrder] = useState<SortOrder>("name-asc");
   const [gridView, setGridView] = useState(true);
   const [addingPath, setAddingPath] = useState<string | null>(null);
+
+  const cycleRating = useCallback((filePath: string) => {
+    setRatings((prev) => {
+      const current = prev[filePath] ?? 0;
+      const nextValue = current >= 5 ? 0 : current + 1;
+      const next = { ...prev };
+      if (nextValue > 0) next[filePath] = nextValue;
+      else delete next[filePath];
+      writeLocalRatings(next);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     const list = listConnectedLocalFolders(canvasId);
@@ -134,12 +176,32 @@ export const CanvasLocalFolders = memo(function CanvasLocalFolders({
 
   const visibleEntries = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return entries.filter((entry) => {
+    const filtered = entries.filter((entry) => {
       if (filter !== "all" && entry.kind !== "folder" && entry.kind !== filter) return false;
+      if (ratingFilter > 0 && entry.kind !== "folder" && (ratings[entry.path] ?? 0) !== ratingFilter) {
+        return false;
+      }
       if (query && !entry.name.toLowerCase().includes(query)) return false;
       return true;
     });
-  }, [entries, filter, search]);
+    const kindRank: Record<LocalFileKind, number> = {
+      folder: 0,
+      image: 1,
+      video: 2,
+      audio: 3,
+      document: 4,
+      other: 5,
+    };
+    return [...filtered].sort((a, b) => {
+      if (a.kind === "folder" && b.kind !== "folder") return -1;
+      if (a.kind !== "folder" && b.kind === "folder") return 1;
+      if (sortOrder === "kind" && kindRank[a.kind] !== kindRank[b.kind]) {
+        return kindRank[a.kind] - kindRank[b.kind];
+      }
+      const cmp = a.name.localeCompare(b.name, "zh-CN", { numeric: true });
+      return sortOrder === "name-desc" ? -cmp : cmp;
+    });
+  }, [entries, filter, ratingFilter, ratings, search, sortOrder]);
 
   const handleAttachFolder = useCallback(async () => {
     if (!isDesktopRuntime()) {
@@ -170,6 +232,31 @@ export const CanvasLocalFolders = memo(function CanvasLocalFolders({
       toast.success(`已解除连接「${folder.displayName}」`);
     },
     [canvasId, onFoldersChanged, onSelectFolderId],
+  );
+
+  const handleRelocateFolder = useCallback(
+    async (folder: ConnectedLocalFolder) => {
+      if (!isDesktopRuntime()) return;
+      try {
+        const { open } = await import("@tauri-apps/plugin-dialog");
+        const selected = await open({
+          directory: true,
+          multiple: false,
+          title: `重新定位文件夹「${folder.displayName}」`,
+          defaultPath: folder.path,
+        });
+        if (typeof selected !== "string" || !selected.trim()) return;
+        const updated = relocateLocalFolder(canvasId, folder.id, selected);
+        if (!updated) return;
+        setFolders(listConnectedLocalFolders(canvasId));
+        setSubPath([]);
+        onFoldersChanged();
+        toast.success(`已将文件夹重定位至「${updated.displayName}」`);
+      } catch (failure) {
+        toast.error("重新定位文件夹失败", { description: backendErrorMessage(failure) });
+      }
+    },
+    [canvasId, onFoldersChanged],
   );
 
   const handleAddToCanvas = useCallback(
@@ -260,6 +347,41 @@ export const CanvasLocalFolders = memo(function CanvasLocalFolders({
             <button
               type="button"
               className="canvas-local-folders__icon-btn"
+              aria-label={
+                sortOrder === "name-asc"
+                  ? "当前名称正序，点击切为名称倒序"
+                  : sortOrder === "name-desc"
+                    ? "当前名称倒序，点击按类型排序"
+                    : "当前按类型排序，点击切为名称正序"
+              }
+              data-tooltip={
+                sortOrder === "name-asc"
+                  ? "排序：名称正序"
+                  : sortOrder === "name-desc"
+                    ? "排序：名称倒序"
+                    : "排序：按类型"
+              }
+              onClick={() =>
+                setSortOrder((cur) =>
+                  cur === "name-asc" ? "name-desc" : cur === "name-desc" ? "kind" : "name-asc",
+                )
+              }
+            >
+              <ArrowUpDown size={14} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="canvas-local-folders__icon-btn"
+              aria-label={ratingFilter > 0 ? `当前筛选 ${ratingFilter} 星，点击切换` : "按星级筛选"}
+              aria-pressed={ratingFilter > 0}
+              data-tooltip={ratingFilter > 0 ? `评级筛选：${ratingFilter} 星` : "按星级筛选"}
+              onClick={() => setRatingFilter((cur) => (cur >= 5 ? 0 : cur + 1))}
+            >
+              <Star size={14} fill={ratingFilter > 0 ? "currentColor" : "none"} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="canvas-local-folders__icon-btn"
               aria-label={gridView ? "切换为列表视图" : "切换为网格视图"}
               data-tooltip={gridView ? "列表视图" : "网格视图"}
               onClick={() => setGridView((current) => !current)}
@@ -294,6 +416,17 @@ export const CanvasLocalFolders = memo(function CanvasLocalFolders({
             <button
               type="button"
               className="canvas-local-folders__icon-btn"
+              aria-label="重新定位文件夹"
+              data-tooltip="移动 / 重新定位文件夹"
+              onClick={() => {
+                void handleRelocateFolder(currentFolder);
+              }}
+            >
+              <FolderSync size={14} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="canvas-local-folders__icon-btn"
               aria-label="解除连接"
               data-tooltip="解除连接"
               onClick={() => handleDetachFolder(currentFolder)}
@@ -309,6 +442,7 @@ export const CanvasLocalFolders = memo(function CanvasLocalFolders({
                 { id: "image", label: "图片" },
                 { id: "video", label: "视频" },
                 { id: "audio", label: "音频" },
+                { id: "document", label: "文档" },
               ] as const
             ).map((option) => (
               <button
@@ -356,8 +490,9 @@ export const CanvasLocalFolders = memo(function CanvasLocalFolders({
               <div className={gridView ? "canvas-local-folders__grid" : "canvas-local-folders__list"}>
                 {visibleEntries.map((entry) => {
                   const previewUrl =
-                    entry.kind === "image" ? toMediaSrc(entry.path) : null;
+                    entry.kind === "image" || entry.kind === "video" ? toMediaSrc(entry.path) : null;
                   const supported = isCanvasSupportedKind(entry.kind);
+                  const starRating = ratings[entry.path] ?? 0;
                   return (
                     <div
                       key={entry.path}
@@ -379,12 +514,18 @@ export const CanvasLocalFolders = memo(function CanvasLocalFolders({
                             setSubPath((current) => [...current, entry.name]);
                           } else if (supported) {
                             void handleAddToCanvas(entry);
+                          } else if (entry.kind === "document") {
+                            void revealDesktopItem(entry.path).catch((failure) =>
+                              toast.error("打开文档位置失败", { description: backendErrorMessage(failure) }),
+                            );
                           }
                         }}
                       >
                         <span className="canvas-local-folders__thumb">
-                          {previewUrl ? (
+                          {entry.kind === "image" && previewUrl ? (
                             <img src={previewUrl} alt="" loading="lazy" />
+                          ) : entry.kind === "video" && previewUrl ? (
+                            <video src={previewUrl} muted preload="metadata" playsInline />
                           ) : entry.kind === "folder" ? (
                             <Folder size={20} strokeWidth={1.5} aria-hidden="true" />
                           ) : entry.kind === "video" ? (
@@ -399,6 +540,21 @@ export const CanvasLocalFolders = memo(function CanvasLocalFolders({
                         </span>
                         <span className="canvas-local-folders__name">{entry.name}</span>
                       </button>
+                      {entry.kind !== "folder" ? (
+                        <button
+                          type="button"
+                          className={`canvas-local-folders__star-btn${starRating > 0 ? " is-rated" : ""}`}
+                          aria-label={starRating > 0 ? `${entry.name} 已评 ${starRating} 星，点击调整` : `为 ${entry.name} 评级`}
+                          data-tooltip={starRating > 0 ? `${starRating} 星（点击调整）` : "文件评级"}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            cycleRating(entry.path);
+                          }}
+                        >
+                          <Star size={12} fill={starRating > 0 ? "currentColor" : "none"} aria-hidden="true" />
+                          {starRating > 0 ? <span>{starRating}</span> : null}
+                        </button>
+                      ) : null}
                       {supported ? (
                         <button
                           type="button"

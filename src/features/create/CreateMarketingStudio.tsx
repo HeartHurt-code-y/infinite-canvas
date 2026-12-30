@@ -7,7 +7,7 @@ import { useEscapeHandler } from "../../components/escapeArbiter";
 import { backendErrorMessage, type GenerationOperation, type MediaLibraryKind } from "../../lib/backend";
 import { isSeedance25VideoModel, isWan30VideoModel, modelParameterCapabilities, parameterValueIssue, type ModelParameterCapability, type ModelParameterValue } from "../../lib/modelCapabilities";
 import { CreateRecordList } from "./CreateRecordList";
-import { toolMediaSrc } from "./CreateToolPreview";
+import { CreateReferenceImage } from "./CreateReferenceImage";
 import { readToolGenerationHistoryIds, ToolEditor } from "./CreateToolsPanel";
 import { MarketingDialog } from "./CreateMarketingDialog";
 import { CreateMarketingHistory, MarketingHistoryThumbnails, useMarketingHistory } from "./CreateMarketingHistory";
@@ -211,7 +211,7 @@ function MarketingRolePicker({ owned, onPick, onFiles, onAssets }: {
       </div>
       {visibleOwned.length ? <div className="marketing-picker">{visibleOwned.map((item, index) =>
         <button type="button" key={`${item.name}-${index}`} onClick={() => onPick(item, false)}>
-          <img src={toolMediaSrc(item)} alt="" /><span>{item.name}</span>
+          <CreateReferenceImage reference={item} iconSize="sm" /><span>{item.name}</span>
         </button>)}</div> : <p>没有符合条件的角色。</p>}
     </> : stock.length ? <div className="marketing-picker">{stock.map(role => <article key={role.id} className="marketing-role">
       <button type="button" disabled={pending} onClick={() => void selectStock(role)}>
@@ -594,7 +594,7 @@ export default function CreateMarketingStudio({ drawerOpen, pickReferences, onOp
               const reference = slot === "product" ? product : character;
               return <div className="marketing-slot-wrap" key={slot}><button className="marketing-slot" type="button"
                 onClick={() => chooseSlot(slot, "composer")} aria-label={SLOTS[slot]}>
-                {reference ? <img src={toolMediaSrc(reference)} alt="" /> : <span aria-hidden="true" className="marketing-slot__symbol">
+                {reference ? <CreateReferenceImage reference={reference} iconSize="sm" /> : <span aria-hidden="true" className="marketing-slot__symbol">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
                     {slot === "product" ? <path d="M2 4h3l2.5 11h12L22 7m-13 4 3 3 5-6M9 20h.01M18 20h.01" />
                       : <path d="M12 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4ZM4 10l5 2h6l5-2M9 12l1 3-2 6m7-9-1 3 2 6M20 13v4m-2-2h4" />}
@@ -733,7 +733,7 @@ export default function CreateMarketingStudio({ drawerOpen, pickReferences, onOp
             return <div key={slot} className="marketing-slot-wrap">
               <button type="button" className="marketing-slot" aria-label={`替换${label}`}
                 disabled={templatePending} onClick={() => chooseSlot(slot, "template")}>
-                {selected && <img src={toolMediaSrc(selected)} alt="" />}
+                {selected && <CreateReferenceImage reference={selected} iconSize="sm" />}
                 <span>{selected?.name ?? `替换${label}`}</span>
               </button>
               {selected && <button type="button" className="marketing-slot__clear" aria-label={`移除${label}`}
@@ -795,7 +795,7 @@ export default function CreateMarketingStudio({ drawerOpen, pickReferences, onOp
           <button type="button" key={`${item.name}-${index}`} onClick={() => {
             addItems(selector, [item], selectorScope);
             setSelector(null);
-          }}><img src={toolMediaSrc(item)} alt="" /><span>{item.name}</span></button>)}</div>}
+          }}><CreateReferenceImage reference={item} iconSize="sm" /><span>{item.name}</span></button>)}</div>}
       </>}
     </MarketingDialog>}
     {historyOpen && <section className="marketing-workbench marketing-workbench--history" aria-label="营销生成历史">

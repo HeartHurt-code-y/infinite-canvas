@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { sendCreateToolResultToCanvas } from "../../lib/createToolCanvasBridge";
 import { clipJobActive, clipRenderClient, type ClipAgentModelChoice, type ClipAgentModels, type ClipEdit, type ClipRenderJob, type ClipTimelineSettings } from "../../lib/videoClipEditing";
+import { isGeminiMultimodalTextModel } from "../../lib/modelCapabilities";
 import { VideoClipTimeline } from "../workspace/VideoClipTimeline";
 import type { TimelineAddon } from "../workspace/ClipGeneratedAudio";
 import type { VideoClipParams } from "../workspace/videoClipModes";
@@ -43,7 +44,7 @@ export function ShortDramaTimeline({ canvasId, episode, name, ratio, inputs, mod
   const blank = { providerId: "", modelDefinitionId: "" };
   const selected = saved?.models ?? { text: options.text[0] ?? blank, video: options.video[0] ?? blank, speech: options.speech[0] ?? blank };
   const audioModels = models.filter(model => model.operations.includes("text_generation") &&
-    /(?:^|\/)gemini-(?:2\.[05]|3(?:\.[0-9]+)?)-(?:flash|pro)/i.test(model.remoteModelId) && !/image|tts|live/i.test(model.remoteModelId));
+    isGeminiMultimodalTextModel(model.remoteModelId));
   const recognizer = audioModels.find(model => model.modelDefinitionId === selected.text.modelDefinitionId &&
     model.providerConnectionId === selected.text.providerId) ?? audioModels[0];
   const params = saved?.params ?? { aspectRatio: ratio || "16:9", durationSeconds: 0, resolution: "720P" };

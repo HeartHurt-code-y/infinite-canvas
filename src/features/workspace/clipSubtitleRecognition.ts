@@ -1,4 +1,5 @@
 import { backendErrorMessage, generationClient, textGenerationClient, type MediaReferenceTarget, type ProviderCatalogEntry } from "../../lib/backend";
+import { isGeminiMultimodalTextModel } from "../../lib/modelCapabilities";
 import { isVideoPreparationActive, videoPreparationClient } from "../../lib/videoPreparation";
 import type { ClipAgentModelChoice, ClipEdit, ClipOverlay } from "../../lib/videoClipEditing";
 import { clipTimelineLayout } from "./clipTimelineLayout";
@@ -13,8 +14,7 @@ export interface SubtitleRecognizer {
 
 export function selectClipSpeechRecognizer(catalog: readonly ProviderCatalogEntry[], selected: ClipAgentModelChoice, canvasId: string, sourceNodeId: string): SubtitleRecognizer | undefined {
   const audioModels = catalog.flatMap(({ provider, models }) => models.filter(model => model.operations.includes("text_generation") &&
-    /(?:^|\/)gemini-(?:2\.[05]|3(?:\.[0-9]+)?)-(?:flash|pro)/i.test(model.remoteModelId) &&
-    !/image|tts|live/i.test(model.remoteModelId)).map(model => ({ provider, model })));
+    isGeminiMultimodalTextModel(model.remoteModelId)).map(model => ({ provider, model })));
   const choice = audioModels.find(({ provider, model }) => provider.id === selected.providerId &&
     model.definitionId === selected.modelDefinitionId) ?? audioModels[0];
   return choice && { canvasId, sourceNodeId, providerConnectionId: choice.provider.id,

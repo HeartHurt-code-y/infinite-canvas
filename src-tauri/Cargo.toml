@@ -1,6 +1,6 @@
 [package]
 name = "infinite-canvas"
-version = "2.6.5"
+version = "3.6.0"
 description = "A Tauri desktop application for an infinite canvas"
 # publish = false 的私有应用；此字段仅为满足 cargo-deny 许可证治理。
 license = "MIT"
@@ -147,6 +147,11 @@ opt-level = "s"
 # dSYM 作为单独 artifact 归档（codemagic.yaml 的「收集 dSYM」步骤）。
 debug = "line-tables-only"
 strip = "debuginfo"
+
+# 让 proc-macro（如 tauri-codegen 对静态资源的 Brotli-9 压缩与 serde_derive）以最高优化级别编译，
+# 在保持字节级输出完全一致（兼容历史基线二进制差分）的前提下显著缩短 release 编译耗时。
+[profile.release.build-override]
+opt-level = 3
 
 # Wry 0.58.2 上游已接管响应体所有权转移和异步协议任务的回收。
 # 本地补丁保留 macOS Foundation 异常和 WKURLSchemeHandler 的请求容错，详见

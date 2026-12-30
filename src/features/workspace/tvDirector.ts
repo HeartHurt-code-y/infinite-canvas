@@ -24,8 +24,8 @@ export function describeDirectorTextModel(model: ConfiguredModel, adapter: strin
     ["gemini", "Gemini"], ["claude", "Claude"], ["gpt", "GPT"], ["qwen", "千问"], ["doubao", "豆包"],
   ] as const).find(([prefix]) => modelName.startsWith(prefix))?.[1];
   const hasNativeVideo = supportsTextVideoAudio(adapter, id);
-  const hasGeminiParts = id.startsWith("gemini");
-  const hasClaudeImages = id.startsWith("claude");
+  const hasGeminiParts = modelName.startsWith("gemini");
+  const hasClaudeImages = modelName.startsWith("claude");
   const description = hasNativeVideo ? "可结合视频和音频参考，整理剧情与镜头。"
     : hasGeminiParts ? "可随剧本要求发送图片和文档参考。"
     : hasClaudeImages ? "可根据长文和图片参考续写、改编或拆解镜头。"
@@ -272,6 +272,7 @@ const turnSchema = v.object({
   jobs: v.optional(v.array(directorJobSchema)),
   mediaDeferred: v.optional(v.boolean()),
   mediaError: v.optional(v.string()),
+  mediaErrorDetails: v.optional(v.string()),
   toolSteps: v.optional(v.array(directorToolStepSchema)),
   mediaModels: v.optional(v.array(directorMediaModelSchema)),
   quality: v.optional(qualitySchema),
@@ -289,6 +290,7 @@ const turnSchema = v.object({
   desktopTools: v.optional(v.array(desktopToolRecordSchema)),
   folderPromptReason: v.optional(v.string()),
   reasoning: v.optional(v.string()),
+  geminiParts: v.optional(v.array(v.record(v.string(), v.unknown()))),
 });
 const generationModeSchema = v.picklist(["manual", "automatic"]);
 const historySchema = v.object({

@@ -39,6 +39,8 @@ const DEFAULT_SETTINGS: GeneralSettings = {
   computerAuthorizedApps: [],
   cacheLimitMb: 1024,
   cacheDirectory: null,
+  defaultProjectRoot: null,
+  previousProjectRoots: [],
 };
 
 function formatUsedCacheLabel(bytes: number | null): string {
@@ -168,12 +170,65 @@ export function GeneralSettingsPanel() {
     try {
       const status = await generalSettingsClient.clearCache();
       setCacheStatus(status);
-      toast.success("已清理项目缓存");
+      const skippedBusy = status.projectCaches.filter((entry) => entry.busy).length;
+      toast.success(
+        skippedBusy > 0
+          ? `已清理闲置缓存（已自动跳过 ${skippedBusy} 个执行中项目）`
+          : "已清理项目缓存",
+      );
     } catch (error: unknown) {
       reportError(error, "清理缓存失败");
     } finally {
       setBusyKey(null);
     }
+  };
+
+  const handleClearProjectCache = async (canvasId: string, title: string) => {
+    if (!desktop || busyKey !== null) return;
+    setRawError(null);
+    setBusyKey(`clearProject:${canvasId}`);
+    try {
+      const status = await generalSettingsClient.clearProjectCache(canvasId);
+      setCacheStatus(status);
+      toast.success(`已清理「${title || "未命名项目"}」缓存`);
+    } catch (error: unknown) {
+      reportError(error, "清理项目缓存失败");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handlePickDefaultProjectRoot = async () => {
+    if (!desktop || busyKey !== null) return;
+    setRawError(null);
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: "选择素材默认保存位置",
+        ...(settings.defaultProjectRoot ? { defaultPath: settings.defaultProjectRoot } : {}),
+      });
+      if (typeof selected !== "string" || !selected.trim()) return;
+      await applyPatch(
+        "defaultProjectRoot",
+        { defaultProjectRoot: selected },
+        "更改素材默认保存位置失败",
+        "已更新素材默认保存位置，仅影响之后新建的项目素材目录",
+      );
+    } catch (error: unknown) {
+      reportError(error, "打开目录选择器失败");
+    }
+  };
+
+  const handleRemovePreviousProjectRoot = (target: string) => {
+    const nextHistory = settings.previousProjectRoots.filter((item) => item !== target);
+    void applyPatch(
+      `removePrevRoot:${target}`,
+      { previousProjectRoots: nextHistory },
+      "移除历史位置记录失败",
+      "已从历史列表中移除该记录（本地文件不受影响）",
+    );
   };
 
   const handleOpenLogDirectory = async () => {
@@ -286,6 +341,76 @@ export function GeneralSettingsPanel() {
 
         <section className="settings-preview-row">
           <div className="settings-preview-copy">
+            <h2>素材默认保存位置</h2>
+            <p>
+              为新打开的项目建立本地素材目录（也可选择已挂载的 NAS 路径）；更改仅影响之后新建的项目目录。
+            </p>
+            <code
+              className="general-cache-panel__path"
+              data-tooltip={settings.defaultProjectRoot ?? undefined}
+            >
+              {settings.defaultProjectRoot ?? "默认位置（应用数据目录）"}
+            </code>
+          </div>
+          <div className="settings-preview-control general-cache-panel__actions">
+            <button
+              type="button"
+              className="settings-preview-button"
+              disabled={controlsDisabled}
+              onClick={() => {
+                void handlePickDefaultProjectRoot();
+              }}
+            >
+              {busyKey === "defaultProjectRoot" ? "切换中…" : "更改"}
+            </button>
+            {settings.defaultProjectRoot ? (
+              <button
+                type="button"
+                className="settings-preview-button"
+                disabled={controlsDisabled}
+                onClick={() => {
+                  void applyPatch(
+                    "defaultProjectRoot",
+                    { defaultProjectRoot: null },
+                    "恢复默认保存位置失败",
+                    "已恢复默认保存位置",
+                  );
+                }}
+              >
+                恢复默认位置
+              </button>
+            ) : null}
+          </div>
+        </section>
+
+        {settings.previousProjectRoots.length > 0 ? (
+          <div className="general-cache-panel" aria-label="曾经使用过的位置">
+            <div className="general-cache-panel__row">
+              <div className="general-cache-panel__copy">
+                <strong>曾经使用过的位置</strong>
+                <span>移除仅清除列表记录，本地文件夹与素材不受影响</span>
+              </div>
+            </div>
+            {settings.previousProjectRoots.map((prevPath) => (
+              <div className="general-cache-panel__row" key={prevPath}>
+                <code className="general-cache-panel__path" data-tooltip={prevPath}>
+                  {prevPath}
+                </code>
+                <button
+                  type="button"
+                  className="settings-preview-button"
+                  disabled={controlsDisabled}
+                  onClick={() => handleRemovePreviousProjectRoot(prevPath)}
+                >
+                  移除
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        <section className="settings-preview-row">
+          <div className="settings-preview-copy">
             <h2>缓存管理</h2>
             <p>清理项目缓存、设置缓存清理阈值或更改缓存位置</p>
           </div>
@@ -306,7 +431,13 @@ export function GeneralSettingsPanel() {
                 }
               }}
             >
-              <span>{desktop ? formatUsedCacheLabel(cacheStatus?.usedBytes ?? null) : "仅桌面应用"}</span>
+              <span>
+                {!desktop
+                  ? "仅桌面应用"
+                  : cacheStatus && !cacheStatus.directoryAvailable
+                    ? "缓存盘离线"
+                    : formatUsedCacheLabel(cacheStatus?.usedBytes ?? null)}
+              </span>
               {cacheOpen ? "收起" : "管理"}
             </button>
           </div>
@@ -314,6 +445,14 @@ export function GeneralSettingsPanel() {
 
         {cacheOpen && desktop ? (
           <div id="general-cache-panel" className="general-cache-panel">
+            {cacheStatus && !cacheStatus.directoryAvailable ? (
+              <div className="general-cache-panel__row" role="alert">
+                <div className="general-cache-panel__copy">
+                  <strong>缓存位置当前不可访问</strong>
+                  <span>原磁盘或目录已离线，可直接更改位置到其他本机目录，或恢复默认位置。</span>
+                </div>
+              </div>
+            ) : null}
             <div className="general-cache-panel__row">
               <div className="general-cache-panel__copy">
                 <strong>缓存占用</strong>
@@ -331,15 +470,15 @@ export function GeneralSettingsPanel() {
                   void handleClearCache();
                 }}
               >
-                {busyKey === "clearCache" ? "清理中…" : "清理缓存"}
+                {busyKey === "clearCache" ? "清理中…" : "清理全部"}
               </button>
             </div>
 
             <form className="general-cache-panel__row" noValidate onSubmit={handleSaveCacheLimit}>
               <div className="general-cache-panel__copy">
-                <label htmlFor="general-cache-limit">缓存清理阈值（MB）</label>
+                <label htmlFor="general-cache-limit">缓存上限（MB）</label>
                 <span>
-                  超过阈值后自动按时间清理最旧的预览与缩略图缓存（{MIN_CACHE_LIMIT_MB}–{MAX_CACHE_LIMIT_MB} MB）
+                  达到上限的 90% 时将自动按最久未使用顺序清理至 70%（{MIN_CACHE_LIMIT_MB}–{MAX_CACHE_LIMIT_MB} MB）
                 </span>
               </div>
               <div className="general-cache-panel__actions">
@@ -405,6 +544,42 @@ export function GeneralSettingsPanel() {
                 ) : null}
               </div>
             </div>
+
+            {cacheStatus && cacheStatus.projectCaches.length > 0 ? (
+              <div className="general-cache-panel__projects" aria-label="项目缓存列表">
+                <div className="general-cache-panel__row">
+                  <div className="general-cache-panel__copy">
+                    <strong>项目缓存列表</strong>
+                    <span>仅清理可重建的本地临时缓存；正在执行任务的项目会自动跳过</span>
+                  </div>
+                </div>
+                {cacheStatus.projectCaches.slice(0, 12).map((entry) => (
+                  <div className="general-cache-panel__row" key={entry.canvasId}>
+                    <div className="general-cache-panel__copy">
+                      <strong>{entry.title || "未命名项目"}</strong>
+                      <span>
+                        {entry.usedBytes > 0 ? formatByteSize(entry.usedBytes) : "0 B"} · {entry.fileCount} 个文件
+                        {entry.busy ? " · 任务执行中" : ""}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="settings-preview-button"
+                      disabled={controlsDisabled || entry.busy || entry.usedBytes === 0}
+                      onClick={() => {
+                        void handleClearProjectCache(entry.canvasId, entry.title);
+                      }}
+                    >
+                      {busyKey === `clearProject:${entry.canvasId}`
+                        ? "清理中…"
+                        : entry.busy
+                          ? "使用中"
+                          : "清理缓存"}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
           </div>
         ) : null}
 

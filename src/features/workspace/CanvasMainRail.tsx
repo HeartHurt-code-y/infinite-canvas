@@ -46,7 +46,7 @@ const RAIL_GROUPS = [
 ] as const;
 
 export type CanvasMainTool = (typeof RAIL_GROUPS)[number]["items"][number]["icon"];
-export type CanvasMainHoverTool = "outline" | "nodes" | "toolbox";
+export type CanvasMainHoverTool = "outline" | "square" | "assets" | "nodes" | "toolbox";
 
 const THREE_D_BOX_INTRO_VIDEO = "/three-box/three-d-box-intro.mp4";
 const THREE_D_BOX_INTRO_LEAVE_MS = 180;
@@ -130,6 +130,7 @@ export function CanvasMainRail({
   pinned = false,
   disabled,
   clipDisabled = false,
+  hasUnseenAssets = false,
   onChoose,
   onHover,
   onHoverPointerMove,
@@ -140,6 +141,7 @@ export function CanvasMainRail({
   readonly pinned?: boolean;
   readonly disabled: boolean;
   readonly clipDisabled?: boolean;
+  readonly hasUnseenAssets?: boolean;
   readonly onChoose: (tool: CanvasMainTool, trigger: HTMLButtonElement, pointer: boolean) => void;
   readonly onHover: (tool: CanvasMainHoverTool, trigger: HTMLButtonElement) => void;
   readonly onHoverPointerMove?: (clientX: number, clientY: number) => void;
@@ -148,6 +150,10 @@ export function CanvasMainRail({
 }) {
   const [studio3dAnchor, setStudio3dAnchor] = useState<HTMLButtonElement | null>(null);
   const studio3dTimerRef = useRef<number | null>(null);
+
+  const anyDrawerOpen = Boolean(
+    pressed.outline || pressed.assets || pressed.square || pressed.nodes || pressed.toolbox,
+  );
 
   const clearStudio3dTimer = () => {
     if (studio3dTimerRef.current !== null) {
@@ -227,11 +233,17 @@ export function CanvasMainRail({
           <div key={label} className="canvas-main-rail__group" role="group" aria-label={label}>
             {index < 2 ? <span className="canvas-main-rail__divider" aria-hidden="true" /> : null}
             {items.map(({ icon, label: name, motion }) => {
-              const hoverOpens = icon === "outline" || icon === "nodes" || icon === "toolbox";
+              const hoverOpens =
+                icon === "outline" ||
+                icon === "square" ||
+                icon === "assets" ||
+                icon === "nodes" ||
+                icon === "toolbox";
               const hoverHighlight = icon === "studio3d" || icon === "clip";
               const itemDisabled =
                 (disabled && icon !== "outline" && icon !== "assets" && icon !== "settings") ||
                 (icon === "clip" && clipDisabled);
+              const showBadgeDot = icon === "assets" && hasUnseenAssets;
               return (
                 <button
                   key={icon}
@@ -253,7 +265,12 @@ export function CanvasMainRail({
                               : undefined
                   }
                   aria-expanded={
-                    icon === "nodes" || icon === "toolbox" || icon === "settings"
+                    icon === "nodes" ||
+                    icon === "toolbox" ||
+                    icon === "settings" ||
+                    icon === "square" ||
+                    icon === "assets" ||
+                    icon === "outline"
                       ? pressed[icon] === true
                       : undefined
                   }
@@ -285,9 +302,6 @@ export function CanvasMainRail({
                       playSidebarIconMotion(target);
                     }
                     if (icon === "studio3d") {
-                      const anyDrawerOpen = Boolean(
-                        pressed.outline || pressed.assets || pressed.square || pressed.nodes || pressed.toolbox,
-                      );
                       openStudio3dIntro(target, anyDrawerOpen ? 100 : 0);
                     }
                   }}
@@ -321,6 +335,9 @@ export function CanvasMainRail({
                 >
                   <span className="canvas-main-rail__icon">
                     <CanvasMainIcon name={icon} />
+                    {showBadgeDot ? (
+                      <span className="canvas-main-rail__dot" aria-label="有新资产" />
+                    ) : null}
                   </span>
                   {index < 2 ? <span className="canvas-main-rail__label">{name}</span> : null}
                 </button>
@@ -561,6 +578,103 @@ function FolderPickerModal({
   );
 }
 
+function resizeArrivalWaveDots(
+  canvas: HTMLCanvasElement,
+  state: { dots: HTMLCanvasElement; width: number; height: number; dpr: number },
+) {
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.max(1, Math.round(width * dpr));
+  canvas.height = Math.max(1, Math.round(height * dpr));
+  state.width = width;
+  state.height = height;
+  state.dpr = dpr;
+  state.dots.width = canvas.width;
+  state.dots.height = canvas.height;
+  const ctx = state.dots.getContext("2d");
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = getComputedStyle(canvas).color;
+  ctx.beginPath();
+  const cx = width / 2;
+  const cy = height / 2;
+  for (let y = cy % 24; y <= height; y += 24) {
+    for (let x = cx % 24; x <= width; x += 24) {
+      ctx.moveTo(x + 0.9, y);
+      ctx.arc(x, y, 0.9, 0, Math.PI * 2);
+    }
+  }
+  ctx.fill();
+}
+
+function drawArrivalRing(
+  ctx: CanvasRenderingContext2D,
+  state: { dots: HTMLCanvasElement; width: number; height: number },
+  outerRadius: number,
+  innerRadius: number,
+  alpha: number,
+) {
+  if (!Number.isFinite(outerRadius) || outerRadius <= 0 || alpha <= 0.001) return;
+  const cx = state.width / 2;
+  const cy = state.height / 2;
+  const inner = Number.isFinite(innerRadius) ? Math.max(0, innerRadius) : 0;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, outerRadius, 0, Math.PI * 2);
+  if (inner > 0) ctx.arc(cx, cy, inner, 0, Math.PI * 2, true);
+  ctx.clip("evenodd");
+  ctx.globalAlpha = alpha;
+  ctx.drawImage(state.dots, 0, 0, state.width, state.height);
+  ctx.restore();
+}
+
+function CanvasArrivalWave() {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const state = { dots: document.createElement("canvas"), width: 0, height: 0, dpr: 1 };
+    let rafId = 0;
+    let observer: ResizeObserver | null = null;
+    rafId = requestAnimationFrame((start) => {
+      resizeArrivalWaveDots(canvas, state);
+      observer =
+        typeof ResizeObserver === "undefined"
+          ? null
+          : new ResizeObserver(() => resizeArrivalWaveDots(canvas, state));
+      observer?.observe(canvas);
+      const step = (now: number) => {
+        const progress = Math.min(1, Math.max(0, (now - start) / 980));
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+          ctx.clearRect(0, 0, state.width, state.height);
+          const outer = 10 + progress * (0.92 * Math.hypot(state.width, state.height));
+          const inner = Math.max(0, outer - (96 + 48 * progress));
+          const fade = Math.pow(1 - progress, 1.35);
+          drawArrivalRing(ctx, state, outer + 36, Math.max(0, inner - 36), 0.27 * fade);
+          drawArrivalRing(ctx, state, outer, inner, 0.72 * fade);
+        }
+        if (progress < 1) {
+          rafId = requestAnimationFrame(step);
+        } else {
+          canvas.getContext("2d")?.clearRect(0, 0, state.width, state.height);
+        }
+      };
+      rafId = requestAnimationFrame(step);
+    });
+    return () => {
+      cancelAnimationFrame(rafId);
+      observer?.disconnect();
+    };
+  }, []);
+
+  return <canvas ref={canvasRef} className="canvas-home__arrival-wave" aria-hidden="true" />;
+}
+
 export function CanvasEmptyHome({
   hasNodes,
   directorOpen,
@@ -688,52 +802,58 @@ export function CanvasEmptyHome({
   if (hasNodes) return <AgentButton compact open={directorOpen} working={directorWorking} onClick={onAgent} />;
 
   return (
-    <div
-      ref={containerRef}
-      className="canvas-home"
-      style={{ "--canvas-home-icon-paint": `url(#${iconPaintId})` } as CSSProperties}
-    >
-      <svg className="canvas-home__paint" width="0" height="0" aria-hidden="true" focusable="false">
-        <defs>
-          <linearGradient id={iconPaintId} x1="15%" y1="10%" x2="85%" y2="90%">
-            <stop offset="0" stopColor="#f5f5f5" />
-            <stop offset=".5" stopColor="#d6d6d6" />
-            <stop offset="1" stopColor="#969696" />
-          </linearGradient>
-        </defs>
-      </svg>
-      <p className="canvas-home__hint">
-        双击画布 <CanvasMainIcon name="pointer" size={18} /> 创建节点
-      </p>
-      <div className="canvas-home__cards">
-        {EMPTY_ACTIONS.map(({ kind, label, icon }) => (
-          <button
-            key={kind}
-            type="button"
-            className="canvas-home__card"
-            data-empty-border-area=""
-            onClick={kind === "connect-folder" ? onConnectLocalFolder : () => onCreate(kind)}
-          >
-            {kind === "connect-folder" ? (
-              <CanvasMainIcon name="folderAdd" size={20} />
-            ) : (
-              <LibTVMediaIcon name={icon} size={20} />
-            )}
-            <span>{label}</span>
-          </button>
-        ))}
+    <>
+      <CanvasArrivalWave />
+      <div
+        ref={containerRef}
+        className="canvas-home"
+        data-empty-canvas-guide-v2=""
+        style={{ "--canvas-home-icon-paint": `url(#${iconPaintId})` } as CSSProperties}
+      >
+        <svg className="canvas-home__paint" width="0" height="0" aria-hidden="true" focusable="false">
+          <defs>
+            <linearGradient id={iconPaintId} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stopColor="var(--empty-metal-light, #f5f5f5)" />
+              <stop offset=".5" stopColor="var(--empty-metal-mid, #d6d6d6)" />
+              <stop offset="1" stopColor="var(--empty-metal-dark, #969696)" />
+            </linearGradient>
+          </defs>
+        </svg>
+        <p className="canvas-home__hint">
+          双击画布 <CanvasMainIcon name="pointer" size={18} /> 创建节点
+        </p>
+        <div className="canvas-home__cards">
+          {EMPTY_ACTIONS.map(({ kind, label, icon }, index) => (
+            <button
+              key={kind}
+              type="button"
+              className="canvas-home__card"
+              data-action-id={`canvas.v2.empty.${kind}`}
+              data-empty-border-area=""
+              style={{ "--empty-card-index": index } as CSSProperties}
+              onClick={kind === "connect-folder" ? onConnectLocalFolder : () => onCreate(kind)}
+            >
+              {kind === "connect-folder" ? (
+                <CanvasMainIcon name="folderAdd" size={20} />
+              ) : (
+                <LibTVMediaIcon name={icon} size={20} />
+              )}
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+        <div className="canvas-home__agent">
+          <AgentButton open={directorOpen} working={directorWorking} onClick={onAgent} />
+        </div>
+        {folderPickerFolders && folderPickerFolders.length > 0 ? (
+          <FolderPickerModal
+            folders={folderPickerFolders}
+            onPick={onPickConnectedFolder}
+            onAttachNew={onAttachAnotherFolder}
+            onClose={onCloseFolderPicker}
+          />
+        ) : null}
       </div>
-      <div className="canvas-home__agent">
-        <AgentButton open={directorOpen} working={directorWorking} onClick={onAgent} />
-      </div>
-      {folderPickerFolders && folderPickerFolders.length > 0 ? (
-        <FolderPickerModal
-          folders={folderPickerFolders}
-          onPick={onPickConnectedFolder}
-          onAttachNew={onAttachAnotherFolder}
-          onClose={onCloseFolderPicker}
-        />
-      ) : null}
-    </div>
+    </>
   );
 }

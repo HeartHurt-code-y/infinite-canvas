@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CanvasSelect } from "../../components/CanvasSelect";
 import { useEscapeHandler } from "../../components/escapeArbiter";
@@ -22,6 +22,15 @@ export function CanvasChromeControls({ toolMode, handActive, onChooseTool, onOpe
 }) {
   const tidyRef = useRef<HTMLButtonElement>(null);
   const [tidyConfirmOpen, setTidyConfirmOpen] = useState(false);
+  const [vertical, setVertical] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth < 760 : false,
+  );
+
+  useEffect(() => {
+    const update = () => setVertical(window.innerWidth < 760);
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
 
   const tidyLayer = useFloatingLayerAnchor<HTMLDivElement>({
     open: tidyConfirmOpen,
@@ -53,7 +62,12 @@ export function CanvasChromeControls({ toolMode, handActive, onChooseTool, onOpe
   );
 
   return (
-    <div className="canvas-main-viewport" role="group" aria-label="画布视图选项">
+    <div
+      className="canvas-main-viewport"
+      role="group"
+      aria-label="画布视图选项"
+      data-toolbar-orientation={vertical ? "vertical" : "horizontal"}
+    >
       <CanvasPointerTool mode={toolMode} handActive={handActive} onChoose={onChooseTool} />
       <span className="canvas-main-viewport__divider" aria-hidden="true" />
       <CanvasSelect className="canvas-main-viewport__view" ariaLabel="切换视图" value="nodes" menuWidth={150}

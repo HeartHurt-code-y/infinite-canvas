@@ -1919,6 +1919,8 @@ export interface TextGenerationOutputRecord {
   readonly optimizedPrompt: string;
   /** 未经过围栏剥离或业务清洗的完整模型文本。 */
   readonly rawModelOutput: string;
+  /** Gemini 原生响应中可原样回传的模型 parts（含 thoughtSignature）。 */
+  readonly geminiParts?: readonly PromptGeminiPart[] | undefined;
 }
 
 import type { MediaReferenceTarget as BackendMediaReferenceTarget } from "./bindings/MediaReferenceTarget";
@@ -2283,6 +2285,8 @@ export interface GeneralSettings {
   readonly computerAuthorizedApps: readonly AuthorizedComputerApp[];
   readonly cacheLimitMb: number;
   readonly cacheDirectory: string | null;
+  readonly defaultProjectRoot: string | null;
+  readonly previousProjectRoots: readonly string[];
 }
 
 export interface SaveGeneralSettingsPatch {
@@ -2309,6 +2313,17 @@ export interface SaveGeneralSettingsPatch {
   readonly computerAuthorizedApps?: readonly AuthorizedComputerApp[];
   readonly cacheLimitMb?: number;
   readonly cacheDirectory?: string | null;
+  readonly defaultProjectRoot?: string | null;
+  readonly previousProjectRoots?: readonly string[];
+}
+
+export interface ProjectCacheEntry {
+  readonly canvasId: string;
+  readonly title: string;
+  readonly usedBytes: number;
+  readonly fileCount: number;
+  readonly updatedAt: string;
+  readonly busy: boolean;
 }
 
 export interface CacheStatus {
@@ -2320,6 +2335,8 @@ export interface CacheStatus {
   readonly defaultDirectory: string;
   readonly customDirectory: string | null;
   readonly limitMb: number;
+  readonly directoryAvailable: boolean;
+  readonly projectCaches: readonly ProjectCacheEntry[];
 }
 
 let highPerformanceCanvasEnabled = true;
@@ -2481,6 +2498,8 @@ export const generalSettingsClient = {
       computerAuthorizedApps: payload.computerAuthorizedApps,
       cacheLimitMb: payload.cacheLimitMb,
       cacheDirectory: payload.cacheDirectory ?? null,
+      defaultProjectRoot: payload.defaultProjectRoot ?? null,
+      previousProjectRoots: payload.previousProjectRoots ?? [],
     };
   },
   async save(patch: SaveGeneralSettingsPatch): Promise<GeneralSettings> {
@@ -2529,6 +2548,8 @@ export const generalSettingsClient = {
       computerAuthorizedApps: payload.computerAuthorizedApps,
       cacheLimitMb: payload.cacheLimitMb,
       cacheDirectory: payload.cacheDirectory ?? null,
+      defaultProjectRoot: payload.defaultProjectRoot ?? null,
+      previousProjectRoots: payload.previousProjectRoots ?? [],
     };
   },
   async openSystemNotificationSettings(): Promise<void> {
@@ -2548,6 +2569,8 @@ export const generalSettingsClient = {
       defaultDirectory: payload.defaultDirectory,
       customDirectory: payload.customDirectory ?? null,
       limitMb: payload.limitMb,
+      directoryAvailable: payload.directoryAvailable,
+      projectCaches: payload.projectCaches,
     };
   },
   async clearCache(): Promise<CacheStatus> {
@@ -2561,6 +2584,23 @@ export const generalSettingsClient = {
       defaultDirectory: payload.defaultDirectory,
       customDirectory: payload.customDirectory ?? null,
       limitMb: payload.limitMb,
+      directoryAvailable: payload.directoryAvailable,
+      projectCaches: payload.projectCaches,
+    };
+  },
+  async clearProjectCache(canvasId: string): Promise<CacheStatus> {
+    const payload = await invokeDesktop("clear_project_cache", cacheStatusSchema, { canvasId });
+    return {
+      usedBytes: payload.usedBytes,
+      previewCacheBytes: payload.previewCacheBytes,
+      thumbnailCacheBytes: payload.thumbnailCacheBytes,
+      fileCount: payload.fileCount,
+      activeDirectory: payload.activeDirectory,
+      defaultDirectory: payload.defaultDirectory,
+      customDirectory: payload.customDirectory ?? null,
+      limitMb: payload.limitMb,
+      directoryAvailable: payload.directoryAvailable,
+      projectCaches: payload.projectCaches,
     };
   },
   async openLogDirectory(): Promise<string> {
@@ -2594,9 +2634,13 @@ export const windowCloseClient = {
 };
 
 /** 文本模型请求注入系统提示词的历史上下文条目。 */
+export type PromptGeminiPart = Readonly<Record<string, unknown>>;
+
 export interface PromptOptimizationContextEntry {
   readonly role: string;
   readonly content: string;
+  /** Gemini 原生响应的模型轮次 parts；assistant 条目原样回传，其他模型协议忽略。 */
+  readonly geminiParts?: readonly PromptGeminiPart[] | undefined;
 }
 
 /**
@@ -2662,6 +2706,8 @@ export interface OptimizedPromptResult {
   /** 仅含优化后的提示词正文（后端已剥离问题分析、优化说明等无关部分）。 */
   readonly optimizedPrompt: string;
   readonly rawModelOutput: string;
+  /** Gemini 原生响应中可原样回传的模型 parts（含 thoughtSignature）。 */
+  readonly geminiParts?: readonly PromptGeminiPart[] | undefined;
 }
 
 export interface PromptNodeClient {

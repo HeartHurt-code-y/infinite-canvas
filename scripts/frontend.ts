@@ -229,7 +229,9 @@ async function syncDist(expected: Map<string, string>) {
     }
   }
   const { removed } = await pruneDist(dist, "", expected, keepDirs);
-  await runPool([...keepDirs], rel => mkdir(join(dist, rel), { recursive: true }));
+  await runPool([...keepDirs], async rel => {
+    await mkdir(join(dist, rel), { recursive: true });
+  });
   let updated = 0;
   let skipped = 0;
   await runPool([...expected.entries()], async ([rel, src]) => {

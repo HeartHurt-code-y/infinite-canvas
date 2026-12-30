@@ -25,6 +25,10 @@ use url::Url;
 
 const NETWORK_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const OBJECT_RELATIVE_PATH: &str = "mac-delta-objects/";
+#[cfg(target_arch = "aarch64")]
+const MAC_PLATFORM_ID: &str = "darwin-aarch64";
+#[cfg(target_arch = "x86_64")]
+const MAC_PLATFORM_ID: &str = "darwin-x86_64";
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static STATUS: LazyLock<Mutex<MacDeltaUpdateStatus>> =
@@ -390,13 +394,16 @@ async fn prepare_inner(app: &AppHandle, version: &str) -> Result<Option<Prepared
     };
     let url = trusted_url(
         &descriptor.url,
-        &format!("v{version}/mac-delta-manifest-darwin-aarch64.json"),
+        &format!("v{version}/mac-delta-manifest-{MAC_PLATFORM_ID}.json"),
     )?;
     let client = http_client()?;
     let bytes = get_manifest(&client, url).await?;
     verify_manifest_signature(&bytes, &descriptor.signature)?;
     let manifest: DeltaManifest = serde_json::from_slice(&bytes)
         .map_err(|error| format!("macOS 差分清单格式无效：{error}"))?;
+    if manifest.platform != MAC_PLATFORM_ID {
+        return Err("macOS 差分清单架构与当前应用不匹配".into());
+    }
     validate_manifest(&manifest, &update.current_version, version)?;
     let object_base = trusted_object_base(&manifest.object_base_url)?;
     let base_app = source_app_path()?;
@@ -441,6 +448,9 @@ async fn prepare_inner(app: &AppHandle, version: &str) -> Result<Option<Prepared
             size,
             sha256,
             source,
+            base_size,
+            patch_size,
+            patch_sha256,
             ..
         } = entry
         {
@@ -450,6 +460,18 @@ async fn prepare_inner(app: &AppHandle, version: &str) -> Result<Option<Prepared
                     if let Some(previous) = object_sizes.insert(sha256.clone(), *size) {
                         if previous != *size {
                             return Err("macOS 差分对象哈希对应多个长度".into());
+                        }
+                    }
+                }
+                FileSource::Patch => {
+                    let p_size = patch_size.ok_or("macOS 二进制差分缺少 patchSize")?;
+                    let p_hash = patch_sha256
+                        .as_ref()
+                        .ok_or("macOS 二进制差分缺少 patchSha256")?;
+                    reused += base_size.unwrap_or(0);
+                    if let Some(previous) = object_sizes.insert(p_hash.clone(), p_size) {
+                        if previous != p_size {
+                            return Err("macOS 差分补丁对象哈希对应多个长度".into());
                         }
                     }
                 }
@@ -466,6 +488,7 @@ async fn prepare_inner(app: &AppHandle, version: &str) -> Result<Option<Prepared
                 .map_err(|error| format!("创建 macOS 暂存目录失败：{error}"))?;
         }
     }
+    let hpatchz_path = base_app.join("Contents/Resources/ffmpeg/hpatchz");
     for entry in &manifest.files {
         if let DeltaEntry::File {
             path,
@@ -473,6 +496,10 @@ async fn prepare_inner(app: &AppHandle, version: &str) -> Result<Option<Prepared
             size,
             sha256,
             source,
+            base_size,
+            base_sha256,
+            patch_size,
+            patch_sha256,
         } = entry
         {
             let destination = app_root.join(path);
@@ -501,6 +528,49 @@ async fn prepare_inner(app: &AppHandle, version: &str) -> Result<Option<Prepared
                     }
                     fs::copy(&object, &destination)
                         .map_err(|error| format!("复制 macOS 差分对象失败：{error}"))?;
+                }
+                FileSource::Patch => {
+                    ensure_real_parent_dirs(&base_app, path)?;
+                    let source_path = base_app.join(path);
+                    let (meta, _) = metadata_mode(&source_path)?;
+                    let expected_base_size = base_size.ok_or("macOS 二进制差分缺少 baseSize")?;
+                    let expected_base_sha256 =
+                        base_sha256.as_ref().ok_or("macOS 二进制差分缺少 baseSha256")?;
+                    if !meta.is_file()
+                        || meta.file_type().is_symlink()
+                        || meta.len() != expected_base_size
+                        || file_hash(&source_path)?
+                            != (expected_base_size, expected_base_sha256.clone())
+                    {
+                        return Err("本地应用二进制差分基线校验不匹配".into());
+                    }
+                    if !hpatchz_path.is_file() {
+                        return Err("当前版本未内置 macOS hpatchz 差分引擎，将自动回退完整包".into());
+                    }
+                    let p_size = patch_size.ok_or("macOS 二进制差分缺少 patchSize")?;
+                    let p_hash = patch_sha256
+                        .as_ref()
+                        .ok_or("macOS 二进制差分缺少 patchSha256")?;
+                    let patch_object = object_root.join(p_hash);
+                    if !patch_object.exists() {
+                        fetch_object(&client, &object_base, p_hash, p_size, &patch_object).await?;
+                    }
+                    let output = Command::new(&hpatchz_path)
+                        .args(["-f", "-s-64m"])
+                        .arg(&source_path)
+                        .arg(&patch_object)
+                        .arg(&destination)
+                        .output()
+                        .map_err(|error| format!("执行 macOS hpatchz 差分重建失败：{error}"))?;
+                    if !output.status.success() {
+                        return Err(format!(
+                            "macOS hpatchz 差分重建失败（exit={}）",
+                            output.status.code().unwrap_or(-1)
+                        ));
+                    }
+                    if file_hash(&destination)? != (*size, sha256.clone()) {
+                        return Err("macOS 二进制差分重建结果 SHA-256 校验失败".into());
+                    }
                 }
             }
             fs::set_permissions(&destination, fs::Permissions::from_mode(*mode))

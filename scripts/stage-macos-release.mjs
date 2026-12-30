@@ -43,6 +43,15 @@ export function stageMacosRelease({
     path.join(REPO_ROOT, "scripts", "install-macos.sh"),
     path.join(outputDir, "install-macos.sh"),
   );
+  const pkgDir = path.join(bundleRoot, "pkg");
+  if (existsSync(pkgDir)) {
+    const archTag = arch === "arm64" ? "aarch64" : "x64";
+    for (const file of readdirSync(pkgDir)) {
+      if (file.endsWith(".pkg") && file.includes(`_${version}_${archTag}`)) {
+        copyFileSync(path.join(pkgDir, file), path.join(outputDir, file));
+      }
+    }
+  }
   writeLatestJson({
     "bundle-dir": outputDir,
     "base-url": githubReleaseBaseUrl(githubReleaseTag(version)),

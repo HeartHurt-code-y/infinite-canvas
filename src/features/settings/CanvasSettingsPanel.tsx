@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ErrorAlert, type ErrorAlertNotice } from "../../components/ErrorAlert";
+import { CanvasTestSwitchPanel } from "../workspace/CanvasGpuLayer";
 import {
   formatRawBackendError,
   frontendLog,
@@ -90,6 +91,8 @@ export function CanvasSettingsPanel() {
           </div>
         </section>
       </div>
+
+      <CanvasTestSwitchPanel inline />
 
       {!desktop ? (
         <p className="settings-preview-note">浏览器预览暂不支持修改桌面系统设置，请在桌面应用中操作。</p>

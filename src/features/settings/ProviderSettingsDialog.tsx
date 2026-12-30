@@ -36,6 +36,7 @@ import { CanvasSettingsPanel } from "./CanvasSettingsPanel";
 import { ComputerUseSettingsPanel } from "./ComputerUseSettingsPanel";
 import { PluginExtensionsSettings } from "./PluginExtensionsSettings";
 import { GeneralSettingsPanel } from "./GeneralSettingsPanel";
+import { LocalComfyUiPanel } from "./LocalComfyUiPanel";
 import { NotificationSettingsPanel } from "./NotificationSettingsPanel";
 import { TosStagingSettings } from "./TosStagingSettings";
 import { assetLibraryProviders } from "../../lib/assetLibrarySupport";
@@ -132,6 +133,14 @@ const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     // https://grsai.dakka.com.cn；没有模型目录与连接探测接口。
     baseUrl: "https://grsaiapi.com/",
     adapterId: GRSAI_ADAPTER_ID,
+  },
+  {
+    id: "x6-ai",
+    displayName: "X6.AI（Gemini 4 / 多模态）",
+    // 统一大模型网关：模型目录与对话/多模态请求统一走 OpenAI 兼容 /v1/chat/completions
+    //（含 `google/gemini-4-neon-default` 等型号，避免命中上游不稳定的 /v1beta 兼容层）。
+    baseUrl: "https://api.x6.ai",
+    adapterId: MOYU_ADAPTER_ID,
   },
   {
     id: "moyu-ai",
@@ -1305,6 +1314,7 @@ export function ProviderSettingsDialog({
             </div>
           ) : null}
 
+          <LocalComfyUiPanel />
           <TosStagingSettings client={tosClient} />
           <CanvasMcpSettings />
         </div>

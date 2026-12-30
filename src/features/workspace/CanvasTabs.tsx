@@ -1,4 +1,4 @@
-import { Box, Check, Ellipsis, FolderOpen, Plus, Settings, Sparkles, Square, SquareCheck, SquareMinus, Trash2 } from "lucide-react";
+import { Box, Check, Ellipsis, FolderOpen, Plus, Settings, Sparkles, Square, SquareCheck, SquareMinus, Trash2, X } from "lucide-react";
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { useEscapeHandler } from "../../components/escapeArbiter";
@@ -151,11 +151,21 @@ export const CanvasTabs = memo(function CanvasTabs({
           event.currentTarget.blur();
         }} />
       <span className="canvas-tabs__project-divider" aria-hidden="true" />
+      <button ref={triggerRef} type="button" className="canvas-tabs__top-action" aria-label="全部画布" data-tooltip="全部画布"
+        aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
+        disabled={busy} onClick={() => { if (open) close(false); else setOpen(true); }}
+        onKeyDown={event => {
+          if (event.key !== "ArrowDown") return;
+          event.preventDefault();
+          setOpen(true);
+          requestAnimationFrame(() => layer.ref.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus());
+        }}><LibTVMediaIcon name="icon-list-bullets" size={16} /></button>
       <div className="canvas-tabs__list" role="tablist" aria-label="画布">
         {canvases.map((canvas, index) => {
           const current = canvas.id === activeCanvasId;
+          const canClose = canvases.length > 1;
           return (
-            <div key={canvas.id} className={current ? "canvas-tabs__item is-active" : "canvas-tabs__item"}>
+            <div key={canvas.id} className={`${current ? "canvas-tabs__item is-active" : "canvas-tabs__item"}${canClose ? " has-close" : ""}`}>
               <button ref={current ? activeTabRef : undefined} type="button" className="canvas-tabs__tab"
                 id={`canvas-tab-${canvas.id}`} role="tab" aria-controls={current ? `canvas-panel-${canvas.id}` : undefined}
                 aria-label={`切换到画布 ${canvas.name}`} aria-selected={current} tabIndex={current ? 0 : -1}
@@ -170,6 +180,22 @@ export const CanvasTabs = memo(function CanvasTabs({
                 tabIndex={current ? 0 : -1} onClick={event => showActions(canvas.id, event.currentTarget)}>
                 <Ellipsis size={16} aria-hidden="true" />
               </button>
+              {canClose ? (
+                <button
+                  type="button"
+                  className="canvas-tabs__tab-close"
+                  aria-label={`关闭画布 ${canvas.name}`}
+                  data-tooltip={onOpenProjects ? "移入回收站" : "删除画布"}
+                  disabled={busy || editing !== null}
+                  tabIndex={current ? 0 : -1}
+                  onClick={event => {
+                    event.stopPropagation();
+                    onDelete(canvas.id);
+                  }}
+                >
+                  <X size={13} strokeWidth={1.7} aria-hidden="true" />
+                </button>
+              ) : null}
               {editing?.id === canvas.id ? <input ref={inputRef} className="canvas-tabs__name-input" aria-label="画布名称"
                 value={editing.name} maxLength={120} disabled={busy}
                 onChange={event => { editRef.current = { ...editing, name: event.target.value }; setEditing(editRef.current); }}
@@ -187,15 +213,6 @@ export const CanvasTabs = memo(function CanvasTabs({
       </div>
       <button type="button" className="canvas-tabs__top-action" aria-label="新建画布" data-tooltip="新建画布"
         disabled={busy} onClick={onCreate}><Plus size={16} strokeWidth={1.5} aria-hidden="true" /></button>
-      <button ref={triggerRef} type="button" className="canvas-tabs__top-action" aria-label="全部画布" data-tooltip="全部画布"
-        aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
-        disabled={busy} onClick={() => { if (open) close(false); else setOpen(true); }}
-        onKeyDown={event => {
-          if (event.key !== "ArrowDown") return;
-          event.preventDefault();
-          setOpen(true);
-          requestAnimationFrame(() => layer.ref.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus());
-        }}><LibTVMediaIcon name="icon-list-bullets" size={16} /></button>
       {open ? createPortal(
         <div ref={layer.ref} id={menuId} className="canvas-tabs__switcher-menu" role="menu"
           aria-label={selecting ? "选择要删除的画布" : "全部画布"} onKeyDown={menuKeys}>

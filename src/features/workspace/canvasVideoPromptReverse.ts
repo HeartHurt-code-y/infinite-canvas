@@ -1,5 +1,6 @@
 import type { MediaReferenceTarget, ProviderCatalogEntry } from "../../lib/backend";
 import { supportsTextVideoAudio } from "../../lib/canvasModelCapabilities";
+import { isGeminiMultimodalTextModel } from "../../lib/modelCapabilities";
 import { isTextGenerationModel, type AssetItem, type NodeModelSelection } from "./workspaceModel";
 
 export const VIDEO_PROMPT_REVERSE_TITLE = "视频提示词反推";
@@ -40,7 +41,7 @@ export function videoPromptReverseModels(catalog: readonly ProviderCatalogEntry[
       if (!isTextGenerationModel(model)) continue;
       const id = model.remoteModelId.toLowerCase();
       // These routes can send the video itself over the text generation transport.
-      const geminiVideo = id.startsWith("gemini-") && !id.startsWith("gemini-embedding-") && !id.includes("-tts");
+      const geminiVideo = isGeminiMultimodalTextModel(model.remoteModelId);
       if (!geminiVideo && !(id.includes("qwen") && id.includes("omni")) &&
           !supportsTextVideoAudio(provider.adapterId, id)) continue;
       options.push({

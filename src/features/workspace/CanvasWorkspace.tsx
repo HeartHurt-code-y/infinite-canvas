@@ -1,5 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { toast } from "../../lib/toast";
+import { useModalFocusTrap } from "../../components/useModalFocusTrap";
 import { usePartnerBuild } from "../../lib/canvasLicense";
 import { useCanvasMcpEditor } from "./useCanvasMcpEditor";
 import { createPromptContentModule } from "../../lib/promptContent";
@@ -37,6 +39,12 @@ import {
   loadPendingPromptHandoff,
   savePendingPromptHandoff,
 } from "../home/promptHandoff";
+import {
+  findCanvasIdByImportPaths,
+  recordImportSourceCanvas,
+} from "../home/homeStorage";
+import { clearCompletedProjectSession } from "../home/projectSessionState";
+import type { GlobalSettingsSection } from "../settings/ProviderSettingsDialog";
 import { pickCanvasUploadFiles } from "./canvasResourceUpload";
 import type { CanvasDocumentV2 } from "../canvas/canvasStore";
 import { canvasProjectClient, type ProjectLibrary } from "../canvas/canvasProjects";
@@ -157,7 +165,22 @@ export function CanvasWorkspace() {
   });
   const [catalogRevision, setCatalogRevision] = useState(0);
   const [homeSettingsOpen, setHomeSettingsOpen] = useState(false);
+  const [homeSettingsSection, setHomeSettingsSection] = useState<GlobalSettingsSection>("models");
+  const [pendingTabTitle, setPendingTabTitle] = useState<string | null>(null);
+  const [importConflict, setImportConflict] = useState<{
+    readonly stage: "existing" | "trashed";
+    readonly canvasId: string;
+    readonly title: string;
+    readonly paths: readonly string[];
+  } | null>(null);
+  const importConflictTitleId = useId();
   const homeSettingsTriggerRef = useRef<HTMLElement | null>(null);
+  const openHomeSettings = useCallback((section: GlobalSettingsSection = "models") => {
+    homeSettingsTriggerRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setHomeSettingsSection(typeof section === "string" ? section : "models");
+    setHomeSettingsOpen(true);
+  }, []);
   const closeHomeSettings = useCallback(() => {
     setHomeSettingsOpen(false);
     window.requestAnimationFrame(() => {
@@ -165,6 +188,12 @@ export function CanvasWorkspace() {
       if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     });
   }, []);
+  const importConflictTrap = useModalFocusTrap({
+    active: importConflict !== null,
+    onEscape: () => {
+      if (!busy) setImportConflict(null);
+    },
+  });
   const [homeLaunch, setHomeLaunch] = useState<{
     readonly id: string;
     readonly canvasId: string;
@@ -667,6 +696,22 @@ export function CanvasWorkspace() {
     });
   });
 
+  const createNewCanvasFromLocalPaths = async (paths: readonly string[]) => {
+    const firstName = paths[0]?.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "").trim();
+    const title = firstName || "本地文件项目";
+    setPendingTabTitle(title);
+    try {
+      await mutate(async () => {
+        const canvasId = await saveBlankCanvas(null, title);
+        recordImportSourceCanvas(paths, canvasId);
+        setHomeLaunch({ id: crypto.randomUUID(), canvasId, files: paths });
+        setHomeTab(null);
+      });
+    } finally {
+      setPendingTabTitle(null);
+    }
+  };
+
   const createCanvasWithLocalFiles = async () => {
     if (!isDesktopRuntime()) {
       toast.info("导入本地文件创作需在桌面端运行");
@@ -674,12 +719,26 @@ export function CanvasWorkspace() {
     }
     const paths = await pickCanvasUploadFiles();
     if (!paths.length) return;
-    await mutate(async () => {
-      const firstName = paths[0]?.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "").trim();
-      const canvasId = await saveBlankCanvas(null, firstName || "本地文件项目");
-      setHomeLaunch({ id: crypto.randomUUID(), canvasId, files: paths });
-      setHomeTab(null);
-    });
+    // 对齐 LibTV `mod_452437`：检测本地文件组是否已关联既有项目（活跃或位于回收站），触发二级冲突/恢复弹窗。
+    const matchedId = findCanvasIdByImportPaths(paths);
+    if (matchedId) {
+      try {
+        const lib = await canvasProjectClient.list();
+        const found = lib.projects.find((item) => item.id === matchedId);
+        if (found) {
+          setImportConflict({
+            stage: found.trashedAt === null ? "existing" : "trashed",
+            canvasId: found.id,
+            title: found.title.trim() || "未命名",
+            paths,
+          });
+          return;
+        }
+      } catch {
+        // 无法读取项目库时直接按新项目导入。
+      }
+    }
+    await createNewCanvasFromLocalPaths(paths);
   };
 
   const submitCreativePromptFromHome = async (payload: HomeComposerSubmitPayload) => {
@@ -704,7 +763,7 @@ export function CanvasWorkspace() {
         homePayload: payload,
       };
       try {
-        await savePendingPromptHandoff(launch);
+        await savePendingPromptHandoff({ id: launch.id, canvasId: launch.canvasId, payload });
       } catch (failure) {
         frontendLog("warn", `[canvas] 无法持久化首页交接：${formatRawBackendError(failure)}`);
       }
@@ -876,6 +935,7 @@ export function CanvasWorkspace() {
 
   const handleSelectDesktopTab = (id: string) => {
     if (!canvases.some((canvas) => canvas.id === id)) return;
+    clearCompletedProjectSession(id);
     if (id === activeCanvasId) {
       ensureTabOpen(id);
       setHomeTab(null);
@@ -885,6 +945,34 @@ export function CanvasWorkspace() {
       if (sessions.current.has(activeCanvasId)) await flushActive(homeTab === null);
       activate(id);
       setHomeTab(null);
+    });
+  };
+
+  const openProjectById = useCallback(
+    async (id: string) => {
+      clearCompletedProjectSession(id);
+      await mutate(async () => {
+        if (id !== activeCanvasId) {
+          if (sessions.current.has(activeCanvasId)) await flushActive();
+          if (!canvasNames.current.has(id)) await loadCatalog();
+          if (!canvasNames.current.has(id)) throw new Error("项目已移除，请刷新项目列表。");
+          activate(id);
+        } else {
+          ensureTabOpen(id);
+        }
+        setHomeTab(null);
+      });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeCanvasId, activate, ensureTabOpen, loadCatalog],
+  );
+
+  const handleRefreshDesktopTab = (id: string) => {
+    runMutation(async () => {
+      await sessions.current.get(id)?.flushPending();
+      await loadCatalog();
+      setCatalogRevision((current) => current + 1);
+      toast.success("已刷新项目状态");
     });
   };
 
@@ -932,9 +1020,14 @@ export function CanvasWorkspace() {
   );
 
   const handleNewDesktopTab = () => {
+    setPendingTabTitle("新建项目");
     runMutation(async () => {
-      await saveBlankCanvas(null);
-      setHomeTab(null);
+      try {
+        await saveBlankCanvas(null);
+        setHomeTab(null);
+      } finally {
+        setPendingTabTitle(null);
+      }
     });
   };
 
@@ -971,18 +1064,25 @@ export function CanvasWorkspace() {
     <div className="multi-canvas-workspace" inert={closing} aria-busy={closing || undefined}>
       <DesktopTabBar
         tabs={openDesktopTabs}
+        allProjects={canvases}
         activeTabId={activeCanvasId}
         homeActive={homeTab !== null}
         busy={loading || busy}
-        inert={deleteTargets !== null || threeBoxOpen || homeSettingsOpen}
+        inert={deleteTargets !== null || threeBoxOpen || homeSettingsOpen || importConflict !== null}
+        pendingTabTitle={pendingTabTitle}
         onGoHome={handleGoHome}
         onSelectTab={handleSelectDesktopTab}
+        onOpenProject={(id) => {
+          void openProjectById(id).catch((failure: unknown) => showFailure(failure));
+        }}
         onCloseTab={handleCloseDesktopTab}
         onCloseOtherTabs={handleCloseOtherDesktopTabs}
         onNewTab={handleNewDesktopTab}
         onRenameTab={renameCanvas}
         onDuplicateTab={handleDuplicateDesktopTab}
+        onRefreshTab={handleRefreshDesktopTab}
         onMoveTab={handleMoveDesktopTab}
+        onOpenSettings={openHomeSettings}
         onCloseWindow={() => {
           void requestWindowClose.current?.().catch((failure: unknown) => {
             showFailure(failure, "关闭窗口失败", true);
@@ -1047,27 +1147,20 @@ export function CanvasWorkspace() {
         <DesktopHomePage
           activeTab={homeTab}
           onTabChange={setHomeTab}
-          covered={deleteTargets !== null || threeBoxOpen || homeSettingsOpen}
+          covered={deleteTargets !== null || threeBoxOpen || homeSettingsOpen || importConflict !== null}
           catalogRevision={catalogRevision}
-          onOpenProject={(id) =>
-            mutate(async () => {
-              if (id !== activeCanvasId) {
-                if (sessions.current.has(activeCanvasId)) await flushActive();
-                if (!canvasNames.current.has(id)) await loadCatalog();
-                if (!canvasNames.current.has(id)) throw new Error("项目已移除，请刷新项目列表。");
-                activate(id);
-              } else {
-                ensureTabOpen(id);
-              }
-              setHomeTab(null);
-            })
-          }
-          onCreateProject={(folderId) =>
-            mutate(async () => {
-              await saveBlankCanvas(folderId ?? null);
-              setHomeTab(null);
-            })
-          }
+          onOpenProject={openProjectById}
+          onCreateProject={async (folderId) => {
+            setPendingTabTitle("新建项目");
+            try {
+              await mutate(async () => {
+                await saveBlankCanvas(folderId ?? null);
+                setHomeTab(null);
+              });
+            } finally {
+              setPendingTabTitle(null);
+            }
+          }}
           onCreateWithLocalFiles={createCanvasWithLocalFiles}
           onSubmitCreativePrompt={submitCreativePromptFromHome}
           onDuplicateProject={(project) => duplicateProject(project)}
@@ -1084,15 +1177,83 @@ export function CanvasWorkspace() {
             setHomeTab(null);
             setFeaturesRequest((current) => current + 1);
           }}
-          onOpenSettings={() => {
-            // 对齐 LibTV：首页点击「前往设置」直接在当前页上方弹出模型管理浮层，不退出首页。
-            homeSettingsTriggerRef.current =
-              document.activeElement instanceof HTMLElement ? document.activeElement : null;
-            setHomeSettingsOpen(true);
-          }}
+          onOpenSettings={openHomeSettings}
         />
       ) : null}
       </div>
+      {importConflict
+        ? createPortal(
+            <div
+              className="desktop-home-modal-backdrop"
+              onClick={(event) => {
+                if (event.target === event.currentTarget && !busy) setImportConflict(null);
+              }}
+            >
+              <section
+                ref={importConflictTrap.ref}
+                {...importConflictTrap.containerProps}
+                className="desktop-import-conflict-card"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={importConflictTitleId}
+              >
+                <p id={importConflictTitleId} className="desktop-import-conflict-card__title">
+                  {importConflict.stage === "existing" ? "检测到已有本地导入项目" : "原项目位于回收站中"}
+                </p>
+                <p className="desktop-import-conflict-card__body">
+                  {importConflict.stage === "existing"
+                    ? `所选本地文件组已关联到项目「${importConflict.title}」，要直接打开原项目，还是重新创建新项目？`
+                    : `关联的项目「${importConflict.title}」已移入回收站，要从回收站恢复并打开，还是重新创建新项目？`}
+                </p>
+                <div className="desktop-import-conflict-card__actions">
+                  <button
+                    type="button"
+                    className="desktop-import-conflict-card__btn"
+                    disabled={busy}
+                    onClick={() => {
+                      const paths = importConflict.paths;
+                      setImportConflict(null);
+                      void createNewCanvasFromLocalPaths(paths).catch((failure: unknown) =>
+                        toast.error("导入本地文件失败", { description: backendErrorMessage(failure) }),
+                      );
+                    }}
+                  >
+                    新建项目
+                  </button>
+                  <button
+                    type="button"
+                    className="desktop-import-conflict-card__btn desktop-import-conflict-card__btn--primary"
+                    disabled={busy}
+                    onClick={() => {
+                      const target = importConflict;
+                      setImportConflict(null);
+                      if (target.stage === "existing") {
+                        void openProjectById(target.canvasId).catch((failure: unknown) =>
+                          showFailure(failure, "打开原项目失败"),
+                        );
+                        return;
+                      }
+                      void (async () => {
+                        try {
+                          await canvasProjectClient.change({ kind: "restore", canvasId: target.canvasId });
+                          await loadCatalog();
+                          setCatalogRevision((current) => current + 1);
+                          await openProjectById(target.canvasId);
+                          toast.success(`已恢复并打开「${target.title}」`);
+                        } catch (failure) {
+                          toast.error("无法从回收站恢复", { description: backendErrorMessage(failure) });
+                        }
+                      })();
+                    }}
+                  >
+                    {importConflict.stage === "existing" ? "打开原项目" : "恢复并打开"}
+                  </button>
+                </div>
+              </section>
+            </div>,
+            document.body,
+          )
+        : null}
       {homeSettingsOpen ? (
         <Suspense
           fallback={
@@ -1105,7 +1266,7 @@ export function CanvasWorkspace() {
         >
           <ProviderSettingsDialog
             open
-            initialSection="models"
+            initialSection={homeSettingsSection}
             onClose={closeHomeSettings}
             onCatalogChanged={() => undefined}
           />

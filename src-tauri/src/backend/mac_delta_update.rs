@@ -78,6 +78,42 @@ enum DeltaEntry {
             )
         )]
         source: FileSource,
+        #[serde(default)]
+        #[cfg_attr(
+            not(target_os = "macos"),
+            expect(
+                dead_code,
+                reason = "仅 macOS 二进制差分校验旧基线大小"
+            )
+        )]
+        base_size: Option<u64>,
+        #[serde(default)]
+        #[cfg_attr(
+            not(target_os = "macos"),
+            expect(
+                dead_code,
+                reason = "仅 macOS 二进制差分校验旧基线哈希"
+            )
+        )]
+        base_sha256: Option<String>,
+        #[serde(default)]
+        #[cfg_attr(
+            not(target_os = "macos"),
+            expect(
+                dead_code,
+                reason = "仅 macOS 二进制差分读取补丁大小"
+            )
+        )]
+        patch_size: Option<u64>,
+        #[serde(default)]
+        #[cfg_attr(
+            not(target_os = "macos"),
+            expect(
+                dead_code,
+                reason = "仅 macOS 二进制差分读取补丁哈希"
+            )
+        )]
+        patch_sha256: Option<String>,
     },
     Symlink {
         path: String,
@@ -91,6 +127,7 @@ enum DeltaEntry {
 enum FileSource {
     Base,
     Object,
+    Patch,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -235,8 +272,11 @@ fn resolve_manifest_link(path: &str, paths: &HashMap<&str, &DeltaEntry>) -> Resu
 
 #[cfg(any(target_os = "macos", test))]
 fn validate_manifest(manifest: &DeltaManifest, current: &str, target: &str) -> Result<(), String> {
-    if manifest.schema_version != 1
-        || manifest.platform != "darwin-aarch64"
+    if !matches!(manifest.schema_version, 1 | 2)
+        || !matches!(
+            manifest.platform.as_str(),
+            "darwin-aarch64" | "darwin-x86_64"
+        )
         || manifest.base_version != current
         || manifest.version != target
         || !valid_version(current)
@@ -265,11 +305,48 @@ fn validate_manifest(manifest: &DeltaManifest, current: &str, target: &str) -> R
         match entry {
             DeltaEntry::Dir { mode, .. } => validate_mode(*mode)?,
             DeltaEntry::File {
-                mode, size, sha256, ..
+                mode,
+                size,
+                sha256,
+                source,
+                base_size,
+                base_sha256,
+                patch_size,
+                patch_sha256,
+                ..
             } => {
                 validate_mode(*mode)?;
                 if *size > MAX_FILE_BYTES || !valid_hash(sha256) {
                     return Err("macOS 差分清单文件大小或哈希无效".into());
+                }
+                match source {
+                    FileSource::Patch => {
+                        if manifest.schema_version < 2 {
+                            return Err("macOS 二进制差分条目要求 schemaVersion >= 2".into());
+                        }
+                        let (Some(b_size), Some(b_hash), Some(p_size), Some(p_hash)) =
+                            (base_size, base_sha256, patch_size, patch_sha256)
+                        else {
+                            return Err("macOS 二进制差分条目缺少基线或补丁摘要".into());
+                        };
+                        if *b_size > MAX_FILE_BYTES
+                            || *p_size == 0
+                            || *p_size > MAX_FILE_BYTES
+                            || !valid_hash(b_hash)
+                            || !valid_hash(p_hash)
+                        {
+                            return Err("macOS 二进制差分基线或补丁大小/哈希无效".into());
+                        }
+                    }
+                    FileSource::Base | FileSource::Object => {
+                        if base_size.is_some()
+                            || base_sha256.is_some()
+                            || patch_size.is_some()
+                            || patch_sha256.is_some()
+                        {
+                            return Err("非 patch 条目不能携带二进制差分元数据".into());
+                        }
+                    }
                 }
                 total = total.checked_add(*size).ok_or("macOS 差分清单大小溢出")?;
                 if total > MAX_TOTAL_BYTES {

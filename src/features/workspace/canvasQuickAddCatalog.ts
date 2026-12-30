@@ -52,20 +52,25 @@ export const CANVAS_QUICK_ADD_CHOICES: readonly CanvasQuickAddChoice[] = [
   { kind: "image", label: "图片", icon: "menu-q4-image" },
   { kind: "video", label: "视频", icon: "menu-q4-video" },
   { kind: "video_clip", label: "智能剪辑", icon: "menu-q4-smart-clip" },
-  { kind: "director", label: "导演台", icon: "menu-q4-director" },
-  {
-    kind: "shot_breakdown",
-    label: "逐帧拉片",
-    icon: "smart-breakdown",
-    badge: "SD 2.5",
-  },
+  { kind: "director", label: "3D-BOX", icon: "menu-q4-director" },
+  { kind: "shot_breakdown", label: "逐帧拉片", icon: "smart-breakdown" },
   { kind: "video_switch", label: "元素替换", icon: "remix" },
   { kind: "audio", label: "音频", icon: "menu-q4-audio" },
   { kind: "screenplay", label: "脚本", icon: "menu-q4-script" },
   { kind: "reference", label: "参考节点", icon: "link", available: false },
 ];
 
-const ADD_NODE_ORDER = ["text", "screenplay", "image", "video", "director", "video_clip", "audio"] as const;
+const ADD_NODE_ORDER = [
+  "text",
+  "screenplay",
+  "image",
+  "video",
+  "director",
+  "video_clip",
+  "shot_breakdown",
+  "video_switch",
+  "audio",
+] as const;
 export const CANVAS_ADD_NODE_CHOICES = ADD_NODE_ORDER.flatMap(kind =>
   CANVAS_QUICK_ADD_CHOICES.filter(choice => choice.kind === kind),
 );

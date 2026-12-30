@@ -429,7 +429,7 @@ fn validate_clips_with_limits(clips: &[ClipEdit], limit: usize, max_seconds: f64
     if clips.is_empty() || clips.len() > limit { return Err(invalid(format!("请添加1至{limit}段视频"))); }
     let mut total = 0.0;
     for clip in clips {
-        if clip.transition.as_ref().is_some_and(|t| !matches!(t.kind.as_str(), "fade" | "black" | "white") || !t.seconds.is_finite() || !(0.04..=2.0).contains(&t.seconds)) {
+        if clip.transition.as_ref().is_some_and(|t| !matches!(t.kind.as_str(), "fade" | "black" | "white" | "fadein" | "fadeout" | "dip") || !t.seconds.is_finite() || !(0.04..=2.0).contains(&t.seconds)) {
             return Err(invalid("转场无效：请选择淡入淡出、黑场或白场，时长为0.04至2秒"));
         }
         if clip.target.media_type() != MediaType::Video || !clip.start.is_finite() || !clip.end.is_finite() || !clip.volume.is_finite()

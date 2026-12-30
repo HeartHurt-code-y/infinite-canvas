@@ -18,6 +18,7 @@ import {
   type MediaLibraryKind,
   type MediaReferenceTarget,
   type PromptOptimizationContextEntry,
+  type PromptGeminiPart,
   type PromptMaterialKind,
   type ProviderCallRecord,
   type ProviderCatalogEntry,
@@ -2136,6 +2137,8 @@ export interface PromptConversationEntry {
   readonly id: string;
   readonly role: PromptConversationRole;
   readonly content: string;
+  /** Gemini 原生响应的模型轮次 parts，下一轮作为历史原样回传。 */
+  readonly geminiParts?: readonly PromptGeminiPart[] | undefined;
 }
 
 /** 提示词节点的稳定配置：输入创意、文本模型、技能模式、多轮对话与最近一次输出均随画布保存。 */

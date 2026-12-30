@@ -85,6 +85,10 @@ impl PromptOptimizationMode {
 pub struct PromptOptimizationContextEntry {
     pub role: String,
     pub content: String,
+    /// Gemini generateContent 历史模型轮次的原始 `parts`（含 `thoughtSignature`）。
+    /// 仅在 assistant 历史条目中出现，后端按官方要求原样回传给 Gemini。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gemini_parts: Option<Vec<Value>>,
 }
 
 /// 供视觉理解的图片：普通提示词节点使用媒体引用；爆款视频复刻节点传入浏览器从
@@ -271,6 +275,9 @@ pub struct OptimizedPromptResult {
     pub optimized_prompt: String,
     /// 文本模型原始输出，便于排查提取是否正确。
     pub raw_model_output: String,
+    /// Gemini 原生响应的原始模型 parts（含 `thoughtSignature`），用于下一轮历史原样回传。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gemini_parts: Option<Vec<Value>>,
 }
 
 /// 从模型定义 ID 解析远程模型 ID：优先按规范作用域前缀剥离，失败时回退查定义表。
@@ -350,6 +357,8 @@ struct PromptConversation {
     system: String,
     /// 系统消息之后的全部历史轮次；没有历史时为空。
     history: Vec<Value>,
+    /// Gemini 原生 contents 历史：带签名的模型轮次原样保留 parts。
+    gemini_history: Vec<Value>,
     user: String,
 }
 
@@ -368,6 +377,66 @@ fn history_entry_message(entry: &PromptOptimizationContextEntry) -> Value {
         "role": role,
         "content": format!("### {}\n{}", entry.role, entry.content),
     })
+}
+
+/// 只接受 assistant 历史条目中结构合法、数量受控的 Gemini 原始 parts。
+fn gemini_history_parts(entry: &PromptOptimizationContextEntry) -> Option<Vec<Value>> {
+    if !entry.role.trim().eq_ignore_ascii_case("assistant") {
+        return None;
+    }
+    let parts = entry.gemini_parts.as_ref()?;
+    if parts.is_empty() || parts.len() > 256 || !parts.iter().all(Value::is_object) {
+        return None;
+    }
+    Some(parts.clone())
+}
+
+/// 组装 Gemini 原生 `contents` 历史：带 `thoughtSignature` 的模型轮次原样回传
+/// 原始 parts；普通历史条目沿用既有角色归一与文本格式，并合并相邻同角色文本。
+fn gemini_history_contents(entries: &[PromptOptimizationContextEntry]) -> Vec<Value> {
+    let mut contents: Vec<Value> = Vec::new();
+    for entry in entries {
+        if let Some(parts) = gemini_history_parts(entry) {
+            contents.push(json!({ "role": "model", "parts": parts }));
+            continue;
+        }
+        let role = if entry.role.trim().eq_ignore_ascii_case("assistant") {
+            "model"
+        } else {
+            "user"
+        };
+        let text = format!("### {}\n{}", entry.role, entry.content);
+        if let Some(previous) = contents.last_mut().and_then(Value::as_object_mut) {
+            let previous_is_plain_text = previous.get("role").and_then(Value::as_str) == Some(role)
+                && previous.get("parts").and_then(Value::as_array).is_some_and(|parts| {
+                    parts.len() == 1
+                        && parts[0]
+                            .as_object()
+                            .is_some_and(|part| part.keys().all(|key| key == "text"))
+                });
+            if previous_is_plain_text {
+                let existing = previous
+                    .get("parts")
+                    .and_then(Value::as_array)
+                    .and_then(|parts| parts.first())
+                    .and_then(|part| part.get("text"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                if let Some(part) = previous
+                    .get_mut("parts")
+                    .and_then(Value::as_array_mut)
+                    .and_then(|parts| parts.first_mut())
+                    .and_then(Value::as_object_mut)
+                {
+                    part.insert("text".to_string(), Value::String(format!("{existing}\n\n{text}")));
+                }
+                continue;
+            }
+        }
+        contents.push(json!({ "role": role, "parts": [{ "text": text }] }));
+    }
+    contents
 }
 
 /// 组装 (系统提示词, 历史轮次, 用户提示词)：系统提示词承载固定运行合同，
@@ -417,9 +486,11 @@ fn build_system_and_user_prompts(
         };
         format!("{action}。只输出提示词正文。\n\n{}", command.user_prompt)
     };
+    let gemini_history = gemini_history_contents(&command.context_history);
     PromptConversation {
         system,
         history: merged,
+        gemini_history,
         user,
     }
 }
@@ -503,6 +574,33 @@ pub struct TextModelFallbackRequest {
     pub reason: &'static str,
 }
 
+/// Gemini 4 Neon 的 `generationConfig` 按 Google 官方 Gemini API 校准：
+/// 同步输出上限 65,536 token，`thinkingConfig.thinkingLevel` 显式使用官方默认档 `HIGH`；
+/// 官方已对 Gemini 4 弃用 `temperature` / `top_p` / `top_k`，因此请求体不携带采样参数。
+/// 仅对 Gemini 4 Neon 家族附加该配置，避免向不支持 `thinkingLevel` 的旧模型发送该字段。
+fn gemini_generation_config(remote_model_id: &str) -> Option<Value> {
+    let normalized = remote_model_id.trim().to_ascii_lowercase();
+    let bare = normalized.rsplit('/').next().unwrap_or(normalized.as_str());
+    if !bare.starts_with("gemini-4-neon") {
+        return None;
+    }
+    Some(json!({
+        "maxOutputTokens": 65_536,
+        "thinkingConfig": { "thinkingLevel": "HIGH" }
+    }))
+}
+
+/// x6.ai 统一网关的 `/v1/models` 声明 OpenAI 兼容参数，其 `/v1/chat/completions`
+/// 完整支持图片（`image_url`）、音频（`input_audio` / `file`）、PDF 与视频（`file`），
+/// 而 `/v1beta` Gemini 兼容路由实测存在高频无响应头挂起（直至 Cloudflare 524）。
+fn is_x6_ai_host(base_url: &str) -> bool {
+    let host = url::Url::parse(base_url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+        .unwrap_or_else(|| base_url.trim().to_ascii_lowercase());
+    host == "x6.ai" || host.ends_with(".x6.ai")
+}
+
 /// 按模型推断的请求档案构造对应的 HTTP 请求（路径、查询参数、请求头、请求体）。
 /// 三种档案对应 moyu 聚合平台代理的三类文本接口，**全部使用流式返回**：
 /// - openai_chat_v1（OpenAI / 豆包 / DeepSeek / Qwen 等）：/v1/chat/completions
@@ -521,9 +619,11 @@ pub struct TextModelFallbackRequest {
 fn build_text_model_request(
     profile: &str,
     adapter_id: &str,
+    x6_ai: bool,
     remote_model_id: &str,
     system_prompt: &str,
     history: &[Value],
+    gemini_history: &[Value],
     user_prompt: &str,
     vision_images: &[VisionImagePayload],
     multimodal_inputs: &[MultimodalPayload],
@@ -657,26 +757,17 @@ fn build_text_model_request(
                 parts.push(json!({ "text": user_prompt }));
                 parts
             };
-            // Gemini 的历史轮次按 contents 数组展开，角色固定为 user / model。
-            let mut contents: Vec<Value> = history
-                .iter()
-                .map(|message| {
-                    let role = if message.get("role").and_then(Value::as_str) == Some("assistant") {
-                        "model"
-                    } else {
-                        "user"
-                    };
-                    json!({
-                        "role": role,
-                        "parts": [{ "text": message.get("content").cloned().unwrap_or(Value::Null) }],
-                    })
-                })
-                .collect();
+            // 带 Gemini 原始 parts / thoughtSignature 的历史模型轮次原样回传；
+            // 其余历史保持既有角色归一与文本格式。
+            let mut contents: Vec<Value> = gemini_history.to_vec();
             contents.push(json!({ "role": "user", "parts": parts }));
-            let body = json!({
+            let mut body = json!({
                 "systemInstruction": { "parts": [{ "text": system_prompt }] },
                 "contents": contents,
             });
+            if let Some(generation_config) = gemini_generation_config(remote_model_id) {
+                body["generationConfig"] = generation_config;
+            }
             Ok(TextRequestPlan {
                 // 流式与非流式的路径不同：Gemini 用 :streamGenerateContent，并靠
                 // alt=sse 让网关回 SSE 而不是一个 JSON 数组。
@@ -751,6 +842,38 @@ fn build_text_model_request(
                             content.push(json!({
                                 "type": "input_audio",
                                 "input_audio": { "data": payload, "format": format },
+                            }));
+                        }
+                        PromptMultimodalKind::Audio | PromptMultimodalKind::Video if x6_ai => {
+                            let url = material.data_url().ok_or_else(|| {
+                                BackendError::validation(
+                                    "multimodal material is missing binary data",
+                                    json!({ "displayName": material.display_name }),
+                                )
+                            })?;
+                            content.push(json!({
+                                "type": "file",
+                                "file": {
+                                    "filename": material.display_name,
+                                    "file_data": url,
+                                },
+                            }));
+                        }
+                        PromptMultimodalKind::Document
+                            if x6_ai && material.mime_type == "application/pdf" =>
+                        {
+                            let url = material.data_url().ok_or_else(|| {
+                                BackendError::validation(
+                                    "multimodal document is missing binary data",
+                                    json!({ "displayName": material.display_name }),
+                                )
+                            })?;
+                            content.push(json!({
+                                "type": "file",
+                                "file": {
+                                    "filename": material.display_name,
+                                    "file_data": url,
+                                },
                             }));
                         }
                         PromptMultimodalKind::Video
@@ -829,7 +952,7 @@ pub(super) fn redacted_request_value(value: &Value) -> Value {
                         ("data", Value::String(data)) if data.len() > 512 => {
                             Value::String(format!("<base64 omitted: {} characters>", data.len()))
                         }
-                        ("url", Value::String(url)) if url.starts_with("data:") => {
+                        ("url" | "file_data", Value::String(url)) if url.starts_with("data:") => {
                             Value::String(format!("<data URL omitted: {} characters>", url.len()))
                         }
                         (_, Value::String(text)) if text.len() > 20_000 => Value::String(format!(
@@ -888,6 +1011,7 @@ pub fn extract_text_model_output(payload: &Value) -> Option<String> {
     {
         let text = parts
             .iter()
+            .filter(|part| part.get("thought").and_then(Value::as_bool) != Some(true))
             .filter_map(|part| part.get("text").and_then(Value::as_str))
             .collect::<Vec<_>>()
             .join("");
@@ -1291,6 +1415,7 @@ async fn execute_recorded_text_call(
     let PromptConversation {
         system: mut system_prompt,
         history,
+        gemini_history,
         user: user_prompt,
     } = build_system_and_user_prompts(command, system_prompt);
     // 专用的结构化任务使用自己的系统合同，不能再把输入包成“剧本创作请求”。
@@ -1332,19 +1457,28 @@ async fn execute_recorded_text_call(
             "以下参考素材已随请求附带，请逐项读取并用于本轮任务：\n{inventory}\n\n{user_prompt}"
         )
     };
-    let profile = text_request_profile(remote_model_id);
     let task = deps.storage.get_task_execution(task_id)?;
+    let x6_ai = is_x6_ai_host(&task.base_url_snapshot);
+    let profile = if x6_ai {
+        "openai_chat_v1"
+    } else {
+        text_request_profile(remote_model_id)
+    };
     let mut plan = build_text_model_request(
         profile,
         &task.adapter_id_snapshot,
+        x6_ai,
         remote_model_id,
         &system_prompt,
         &history,
+        &gemini_history,
         &user_prompt,
         &vision_images,
         &multimodal_inputs,
     )?;
-    if command.video_prompt_reverse {
+    // x6.ai 经 Cloudflare 代理，非流式长视频反推容易触发上游 524，且其
+    // /v1/chat/completions 流式稳定，仅对其他网关保留非流式绕过。
+    if command.video_prompt_reverse && !x6_ai {
         // A gateway can close an SSE connection after the first partial sentence.
         // Request the complete response directly rather than resubmitting a paid call.
         if let Some(path) = plan.fallback_path.take() { plan.path = path; }
@@ -1435,21 +1569,39 @@ async fn execute_recorded_text_call(
         )
         .await?;
     let mut response_profile = profile;
-    if stream == Some(TextModelStream::GeminiContent)
+    let is_official_native_host = url::Url::parse(&task.base_url_snapshot)
+        .ok()
+        .and_then(|url| {
+            url.host_str().map(|host| match profile {
+                "gemini_generate_content_v1" => {
+                    host == "googleapis.com" || host.ends_with(".googleapis.com")
+                }
+                "anthropic_messages_v1" => {
+                    host == "anthropic.com" || host.ends_with(".anthropic.com")
+                }
+                _ => false,
+            })
+        })
+        .unwrap_or(false);
+    if matches!(profile, "gemini_generate_content_v1" | "anthropic_messages_v1")
         && matches!(result.response.status, 404 | 405 | 501)
         && result.payload.pointer("/error/code").and_then(Value::as_str) != Some("model_not_found")
         && matches!(RequestDialect::for_adapter(&task.adapter_id_snapshot), RequestDialect::OpenAiCompatible | RequestDialect::FzyAi)
-        && !url::Url::parse(&task.base_url_snapshot).ok().and_then(|url| {
-            url.host_str().map(|host| host.ends_with(".googleapis.com"))
-        }).unwrap_or(false)
+        && !is_official_native_host
     {
         // Rebuild the request for the gateway dialect with the same frozen model and credentials.
         // If the alternate dialect cannot encode a reference, keep the native endpoint failure.
         let chat_profile = "openai_chat_v1";
-        if let Ok(chat) = build_text_model_request(
-            chat_profile, &task.adapter_id_snapshot, remote_model_id, &system_prompt, &history, &user_prompt,
+        if let Ok(mut chat) = build_text_model_request(
+            chat_profile, &task.adapter_id_snapshot, x6_ai, remote_model_id, &system_prompt, &history, &gemini_history, &user_prompt,
             &vision_images, &multimodal_inputs,
         ) {
+            if command.video_prompt_reverse && !x6_ai {
+                if let Some(path) = chat.fallback_path.take() { chat.path = path; }
+                if let Some(fallback) = chat.fallback.take() { chat.body = fallback.body; }
+                chat.query.retain(|(name, _)| *name != "alt");
+                chat.stream = None;
+            }
             let archive = redacted_request_value(&chat.body);
             result = deps.providers.captured_text_json(
                 &task, attempt_id, &chat.path, &chat.query, &chat.body, &archive, &chat.headers,
@@ -1460,6 +1612,21 @@ async fn execute_recorded_text_call(
     }
     let output = parse_recorded_text_output(&result, response_profile, system_source, command.video_prompt_reverse)?;
     Ok((output, result.response))
+}
+
+/// 提取 Gemini generateContent 响应中可原样回传的历史模型 parts。
+/// 只有响应携带 `thoughtSignature` 时才保存，避免无签名场景重复存储正文。
+fn gemini_history_parts_from_payload(payload: &Value) -> Option<Vec<Value>> {
+    let parts = payload.pointer("/candidates/0/content/parts")?.as_array()?;
+    if parts.is_empty() || !parts.iter().all(Value::is_object) {
+        return None;
+    }
+    let has_signature = parts.iter().any(|part| {
+        ["thoughtSignature", "thought_signature"]
+            .iter()
+            .any(|key| part.get(*key).is_some_and(|value| !value.is_null()))
+    });
+    has_signature.then(|| parts.clone())
 }
 
 fn parse_recorded_text_output(
@@ -1500,7 +1667,11 @@ fn parse_recorded_text_output(
         "builtin-canvas-text-translation" => strip_translation_wrapper(&raw_model_output),
         _ => strip_outer_code_fence(&strip_thinking_blocks(raw_model_output.trim())).to_string(),
     };
-    Ok(OptimizedPromptResult { optimized_prompt, raw_model_output })
+    Ok(OptimizedPromptResult {
+        optimized_prompt,
+        raw_model_output,
+        gemini_parts: gemini_history_parts_from_payload(payload),
+    })
 }
 
 pub(super) fn recover_recorded_text_output(
@@ -1528,6 +1699,7 @@ fn text_success_fact(attempt_id: String, response: &CapturedHttpResponse, result
     GenerationLifecycleFact::TextGenerationSucceeded {
         attempt_id, call_id: response.call_id.clone(), tokens: parse_token_usage(response),
         optimized_prompt: result.optimized_prompt.clone(), raw_model_output: result.raw_model_output.clone(),
+        gemini_parts: result.gemini_parts.clone(),
     }
 }
 
@@ -2178,4 +2350,3 @@ fn strip_translation_wrapper(raw: &str) -> String {
     }
     trimmed.to_string()
 }
-

@@ -826,6 +826,7 @@ pub fn run() {
             backend::general_settings::save_general_settings,
             backend::general_settings::get_cache_status,
             backend::general_settings::clear_app_cache,
+            backend::general_settings::clear_project_cache,
             backend::general_settings::send_task_notification,
             backend::general_settings::open_system_notification_settings,
             backend::general_settings::open_system_computer_permissions,
@@ -1041,6 +1042,9 @@ pub fn run() {
             commands::cancel_video_preparation_job,
             commands::rename_video_preparation_output,
             backend::thumbnail::create_media_thumbnail,
+            backend::vcam_server::start_vcam_server,
+            backend::vcam_server::stop_vcam_server,
+            backend::vcam_server::poll_vcam_state,
             commands::backend_health,
             ];
             move |invoke: tauri::ipc::Invoke<tauri::Wry>| {

@@ -201,12 +201,25 @@ impl MediaCache {
             let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
             bodies.push((path, metadata.len(), modified));
         }
-        if total <= self.limits.max_cache_bytes {
+        let trigger_bytes = self
+            .limits
+            .max_cache_bytes
+            .saturating_mul(9)
+            .checked_div(10)
+            .filter(|value| *value > 0)
+            .unwrap_or(self.limits.max_cache_bytes);
+        let target_bytes = self
+            .limits
+            .max_cache_bytes
+            .saturating_mul(7)
+            .checked_div(10)
+            .unwrap_or(0);
+        if total <= trigger_bytes {
             return;
         }
         bodies.sort_by_key(|(_, _, modified)| *modified);
         for (path, size, _) in bodies {
-            if total <= self.limits.max_cache_bytes {
+            if total <= target_bytes {
                 break;
             }
             let digest = path

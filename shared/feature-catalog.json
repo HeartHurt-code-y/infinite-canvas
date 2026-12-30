@@ -3,6 +3,21 @@
   "revision": "2026-12-29.2",
   "catalog": {
     "enabled": true,
+    "toolbarPromotions": {
+      "image": ["image-tool:editElements"],
+      "video": ["video.smartSubtitle"],
+      "audio": []
+    },
+    "toolbarQuickActions": {
+      "image": ["image-tool:rotateOrMirror", "image-tool:annotate", "node.download", "node.preview"],
+      "video": ["video.capture", "node.download", "node.preview"],
+      "audio": ["node.download"]
+    },
+    "toolbarDefaults": {
+      "image": ["image-tool:upscale", "image-tool:angle", "image-tool:gridSplit", "image-tool:layerSeparation", "nine-grid:720_panoramic"],
+      "video": ["video.enhance", "video.subtitleErase", "video.segmentRemake", "video.audioSeparation", "video.shotBreakdown"],
+      "audio": ["audio_trim", "audio_custom_split", "audio_smart_split", "audio_speed"]
+    },
     "sections": [
       {
         "id": "video",
@@ -158,7 +173,7 @@
   },
   "flags": {
     "libtv_3dbox_v2": {
-      "enabled": false
+      "enabled": true
     }
   }
 }

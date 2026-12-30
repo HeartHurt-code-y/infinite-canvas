@@ -426,3 +426,25 @@
 @media (prefers-reduced-motion: reduce) {
   .character-studio__gallery[data-layout="carousel"] > button { transition: none; }
 }
+.character-studio__marks-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.character-studio__engine-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 10%);
+  color: rgb(255 255 255 / 72%);
+  font-size: 10.5px;
+  vertical-align: middle;
+}
+.character-studio__engine-tag.is-gpu {
+  background: rgb(63 218 253 / 16%);
+  color: #3fdafd;
+}

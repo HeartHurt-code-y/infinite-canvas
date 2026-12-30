@@ -411,3 +411,84 @@
 .canvas-node-list-preview__info { display: grid; gap: 2px; padding-inline: 4px; }
 .canvas-node-list-preview__info strong { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .canvas-node-list-preview__info span { display: flex; align-items: center; gap: 4px; color: #a8a8a8; font-size: 12px; }
+
+.canvas-node-list__rating {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgb(250 204 21 / 14%);
+  color: #facc15;
+  font-size: 11px;
+  line-height: 16px;
+}
+.canvas-node-list__batch-check {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid #ffffff38;
+  border-radius: 4px;
+  background: transparent;
+  color: #121212;
+}
+.canvas-node-list__batch-check.is-checked {
+  border-color: var(--nt-text-brand, #04caf6);
+  background: var(--nt-text-brand, #04caf6);
+}
+.canvas-node-list-menu__stars {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px 4px;
+}
+.canvas-node-list-menu__stars .canvas-node-list-menu__star {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  min-height: 28px;
+  padding: 0;
+  color: #a8a8a8;
+}
+.canvas-node-list-menu__stars .canvas-node-list-menu__star.is-active {
+  color: #facc15;
+}
+.canvas-node-list__batch {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid #ffffff14;
+  background: #1a1a1a;
+  font-size: 12px;
+}
+.canvas-node-list__batch-count {
+  flex: 1;
+  min-width: 0;
+  color: #f7f7f7;
+  white-space: nowrap;
+}
+.canvas-node-list__batch-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.canvas-node-list__batch-actions button {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: #ffffff12;
+  font-size: 12px;
+  cursor: pointer;
+}
+.canvas-node-list__batch-actions button:hover {
+  background: #ffffff20;
+}
+.canvas-node-list__batch-actions button.is-danger {
+  color: #fd655e;
+}

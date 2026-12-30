@@ -34,6 +34,53 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const destination = path.join(root, "src-tauri", "resources", "ffmpeg");
 const manifestPath = path.join(destination, "manifest.json");
 
+// macOS 内置 HDiffPatch v5.1.3 通用二进制（arm64+x86_64，652 KB），供应用内二进制级差分重建使用。
+const MAC_HDIFFPATCH_VERSION = "v5.1.3";
+const MAC_HDIFFPATCH_URL = `https://github.com/sisong/HDiffPatch/releases/download/${MAC_HDIFFPATCH_VERSION}/hdiffpatch_${MAC_HDIFFPATCH_VERSION}_bin_macos.zip`;
+const MAC_HDIFFPATCH_ZIP_SHA256 =
+  "9e9d7318db1ea5607dbdde41e6614cfe5b73c589034b38ee91a79f4ca80a940c";
+const MAC_HPATCHZ_RAW_SHA256 =
+  "ace37088b29bd09074d4c76a066be53ec1ac67b2297d70dbf2f8432a58fe4ecb";
+
+async function ensureMacHDiffPatch(destDir) {
+  if (process.platform !== "darwin") return;
+  const hpatchzPath = path.join(destDir, "hpatchz");
+  if (existsSync(hpatchzPath) && !lstatSync(hpatchzPath).isSymbolicLink()) {
+    ensureMacExecutableSignature(hpatchzPath);
+    console.log(`[ffmpeg:prepare] macOS 内置 hpatchz 已就绪（${MAC_HDIFFPATCH_VERSION}）`);
+    return;
+  }
+  const tempRoot = path.join(destDir, ".prepare-hpatchz");
+  const archivePath = path.join(tempRoot, `hdiffpatch_${MAC_HDIFFPATCH_VERSION}_bin_macos.zip`);
+  const extractDir = path.join(tempRoot, "out");
+  try {
+    rmSync(tempRoot, { recursive: true, force: true });
+    mkdirSync(extractDir, { recursive: true });
+    console.log(`[ffmpeg:prepare] 下载 macOS hpatchz (${MAC_HDIFFPATCH_VERSION})：${MAC_HDIFFPATCH_URL}`);
+    const response = await fetch(MAC_HDIFFPATCH_URL, { signal: AbortSignal.timeout(60_000) });
+    if (!response.ok) throw new Error(`下载 macOS HDiffPatch 失败：HTTP ${response.status}`);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const zipDigest = createHash("sha256").update(bytes).digest("hex");
+    if (zipDigest !== MAC_HDIFFPATCH_ZIP_SHA256) {
+      throw new Error(`macOS HDiffPatch 压缩包 SHA-256 校验失败：${zipDigest}`);
+    }
+    writeFileSync(archivePath, bytes);
+    extractArchive(archivePath, extractDir);
+    const extracted = path.join(extractDir, "macos", "hpatchz");
+    if (!existsSync(extracted)) throw new Error("macOS HDiffPatch 压缩包中缺少 macos/hpatchz");
+    const rawDigest = sha256(extracted);
+    if (rawDigest !== MAC_HPATCHZ_RAW_SHA256) {
+      throw new Error(`macOS hpatchz SHA-256 校验失败：${rawDigest}`);
+    }
+    cpSync(extracted, hpatchzPath);
+    chmodSync(hpatchzPath, 0o755);
+    ensureMacExecutableSignature(hpatchzPath);
+    console.log(`[ffmpeg:prepare] macOS 内置 hpatchz 已校验并签名就绪`);
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
+}
+
 function ffmpegDownloadUrl() {
   if (process.platform === "win32") {
     return "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
@@ -316,6 +363,7 @@ async function prepare() {
     if (isDarwin) {
       ensureMacExecutableSignature(ffmpegPath);
       if (existsSync(ffprobePath)) ensureMacExecutableSignature(ffprobePath);
+      await ensureMacHDiffPatch(destination);
       nextManifest = {
         ...existing,
         platform: process.platform,
@@ -386,6 +434,7 @@ async function prepare() {
       await fetchDarwinFFprobe(ffprobePath);
     }
     if (isDarwin && existsSync(ffprobePath)) ensureMacExecutableSignature(ffprobePath);
+    if (isDarwin) await ensureMacHDiffPatch(destination);
 
     let preparedManifest = {
       schemaVersion: 1,

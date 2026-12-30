@@ -144,9 +144,10 @@ pub(super) fn build_video_body(
 }
 
 pub(super) fn ambiguous_submission_error(error: BackendError) -> BackendError {
-    BackendError::protocol(
-        "饭众烟视频的提交结果尚未确认，任务可能已经创建。请保留本次记录和请求编号，联系管理员核查后再决定是否重新生成。",
-        json!({ "ambiguousPaidSubmission": true, "source": error.runtime_record() }),
+    super::wrap_ambiguous_paid_submission(
+        error,
+        "饭众烟视频的提交结果尚未确认",
+        "，任务可能已经创建。请保留本次记录和请求编号，联系管理员核查后再决定是否重新生成。",
     )
 }
 

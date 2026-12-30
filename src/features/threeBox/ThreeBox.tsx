@@ -5,7 +5,7 @@ import { isDesktopRuntime, type PromptReferenceInput } from "../../lib/backend";
 import { BoxComposer, BoxPopover } from "./BoxComposer";
 import { BoxEditor, Tool } from "./BoxEditor";
 import { importBoxArchive, pickBoxFile } from "./boxArchive";
-import { deleteProject, duplicateProject, listProjects, loadBoxModels, makeObject, makeProject, readBoxTask, saveProject, startBoxTask,
+import { OFFICIAL_SCENE_PRESETS, deleteProject, duplicateProject, listProjects, loadBoxModels, makeObject, makeProject, readBoxTask, saveProject, startBoxTask,
   type BoxModel, type BoxProject, type Ratio, type Vec } from "./boxProject";
 import "./ThreeBox.css";
 
@@ -246,6 +246,13 @@ export default function ThreeBox({ onClose, onStudio, onSendToCanvas }: { onClos
               const ok = await generate(null, prompt, refs, null); if (ok) setPrompt(""); return ok;
             }}/>
             <ul className="box-home__prompts">{prompts.map(([label, seed]) => <li key={label}><button type="button" onClick={() => setPrompt(seed)}><ArrowDownRight size={16}/>{label}</button></li>)}</ul>
+            <div className="box-home__scene-presets" role="group" aria-label="官方场景预设">
+              {OFFICIAL_SCENE_PRESETS.map(preset => (
+                <button key={preset.title} type="button" className="box-home__scene-chip" onClick={() => setPrompt(preset.prompt)}>
+                  {preset.title}
+                </button>
+              ))}
+            </div>
           </div>
         </section>
         <section className="box-home__projects" ref={homeProjects} aria-label="我的 3D-BOX"><h2>我的 3D-BOX</h2>

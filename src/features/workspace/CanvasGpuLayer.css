@@ -1,0 +1,164 @@
+.canvas-gpu-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* 当 WebGPU 或 WebGL2 硬件后端激活时，隐藏 React Flow 原生 SVG 点阵层，交由 GPU 程序化着色器渲染 */
+.canvas-react-flow[data-canvas-renderer-switch="webgpu"] .canvas-flow-bg--minor,
+.canvas-react-flow[data-canvas-renderer-switch="webgl2"] .canvas-flow-bg--minor {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.canvas-gpu-switch {
+  position: fixed;
+  right: 16px;
+  top: 64px;
+  z-index: 90;
+  width: 312px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  background: rgb(22 22 24 / 94%);
+  backdrop-filter: blur(12px);
+  color: #f5f5f7;
+  box-shadow: 0 14px 36px rgb(0 0 0 / 48%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.canvas-gpu-switch--inline {
+  position: static;
+  width: 100%;
+  box-shadow: none;
+  backdrop-filter: none;
+  background: rgb(255 255 255 / 3%);
+  margin-top: 12px;
+}
+
+.canvas-gpu-switch__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.canvas-gpu-switch__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.canvas-gpu-switch__badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.canvas-gpu-switch__badge.is-webgpu {
+  background: rgb(63 218 253 / 18%);
+  color: #3fdafd;
+}
+
+.canvas-gpu-switch__badge.is-webgl2 {
+  background: rgb(52 211 153 / 16%);
+  color: #6ee7b7;
+}
+
+.canvas-gpu-switch__badge.is-react-flow {
+  background: rgb(255 255 255 / 10%);
+  color: rgb(255 255 255 / 72%);
+}
+
+.canvas-gpu-switch__close {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgb(255 255 255 / 65%);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.canvas-gpu-switch__close:hover {
+  background: rgb(255 255 255 / 10%);
+  color: #fff;
+}
+
+.canvas-gpu-switch__metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.canvas-gpu-switch__metrics > div {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 4%);
+  border: 1px solid rgb(255 255 255 / 8%);
+}
+
+.canvas-gpu-switch__metrics small {
+  margin-left: auto;
+  color: rgb(255 255 255 / 50%);
+  font-size: 10.5px;
+}
+
+.canvas-gpu-switch__adapter {
+  margin: 0;
+  color: rgb(255 255 255 / 58%);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.canvas-gpu-switch__fallback {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgb(251 191 36 / 10%);
+  border: 1px solid rgb(251 191 36 / 26%);
+  color: #fde68a;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.canvas-gpu-switch__modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.canvas-gpu-switch__modes button {
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgb(255 255 255 / 12%);
+  background: rgb(255 255 255 / 4%);
+  color: rgb(255 255 255 / 78%);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.canvas-gpu-switch__modes button:hover {
+  background: rgb(255 255 255 / 9%);
+}
+
+.canvas-gpu-switch__modes button.is-active {
+  border-color: #3fdafd;
+  background: rgb(63 218 253 / 14%);
+  color: #e6fbff;
+}

@@ -149,6 +149,7 @@ pub enum GenerationLifecycleFact {
         tokens: Option<TokenUsage>,
         optimized_prompt: String,
         raw_model_output: String,
+        gemini_parts: Option<Vec<Value>>,
     },
     TextGenerationFailed {
         attempt_id: String,
@@ -746,18 +747,23 @@ impl Storage {
                 tokens,
                 optimized_prompt,
                 raw_model_output,
+                gemini_parts,
             } => {
                 require_successful_call(&transaction, task_id, &attempt_id, &call_id)?;
                 finish_attempt(&transaction, task_id, &attempt_id, "succeeded", None)?;
                 persist_tokens(&transaction, task_id, tokens.as_ref())?;
+                let mut output = json!({
+                    "optimizedPrompt": optimized_prompt,
+                    "rawModelOutput": raw_model_output,
+                });
+                if let Some(parts) = gemini_parts {
+                    output["geminiParts"] = Value::Array(parts);
+                }
                 append_event(
                     &transaction,
                     task_id,
                     "text_output",
-                    &json!({
-                        "optimizedPrompt": optimized_prompt,
-                        "rawModelOutput": raw_model_output,
-                    }),
+                    &output,
                 )?;
                 transition = Some(commit_task_transition_in(
                     &transaction,

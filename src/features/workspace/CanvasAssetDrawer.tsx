@@ -70,9 +70,10 @@ export function CanvasAssetDrawer({
   }, [tab, isNodeList, pinned, width, viewportWidth, onPinnedWidthChange]);
 
   useEffect(() => {
-    if (!isNodeList || pinned || !onTransientClose) return;
+    if (tab == null || pinned || !onTransientClose) return;
     let dismissal: number | undefined;
     let exitAnimation: Animation | null = null;
+    const triggerAttr = isNodeList ? '[data-canvas-tool="outline"]' : '[data-canvas-tool="assets"]';
     const cancelExit = () => {
       exitAnimation?.cancel();
       exitAnimation = null;
@@ -83,21 +84,38 @@ export function CanvasAssetDrawer({
     };
     const move = (event: globalThis.PointerEvent) => {
       if (event.pointerType !== "mouse" || !(event.target instanceof Element)) return;
-      if (event.target.closest('.canvas-asset-drawer, [data-canvas-tool="outline"], .canvas-node-list-menu, .canvas-node-list-preview')) {
+      if (
+        event.target.closest(
+          `.canvas-asset-drawer, ${triggerAttr}, .canvas-node-list-menu, .canvas-node-list-preview, .canvas-panel-menu, [role="dialog"], [role="menu"]`,
+        )
+      ) {
         clear();
         cancelExit();
       } else if (dismissal == null && exitAnimation == null) {
         dismissal = window.setTimeout(() => {
           dismissal = undefined;
-          if (drag.current || document.querySelector(".canvas-node-list-menu") ||
-            panelRef.current?.querySelector("input:focus")) return;
+          if (
+            drag.current ||
+            document.querySelector(".canvas-node-list-menu, .canvas-panel-menu") ||
+            panelRef.current?.querySelector("input:focus")
+          ) {
+            return;
+          }
           const element = panelRef.current;
-          if (!element || window.matchMedia("(prefers-reduced-motion: reduce)").matches) { onTransientClose(); return; }
-          exitAnimation = element.animate([
-            { opacity: 1, transform: "translateX(0)" },
-            { opacity: 0, transform: "translateX(-4px)" },
-          ], { duration: NODE_LIST_LEAVE_MS, easing: NODE_LIST_LEAVE_EASING, fill: "forwards" });
-          exitAnimation.onfinish = () => { onTransientClose(); };
+          if (!element || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            onTransientClose();
+            return;
+          }
+          exitAnimation = element.animate(
+            [
+              { opacity: 1, transform: "translateX(0)" },
+              { opacity: 0, transform: "translateX(-4px)" },
+            ],
+            { duration: NODE_LIST_LEAVE_MS, easing: NODE_LIST_LEAVE_EASING, fill: "forwards" },
+          );
+          exitAnimation.onfinish = () => {
+            onTransientClose();
+          };
         }, 150);
       }
     };
@@ -107,7 +125,7 @@ export function CanvasAssetDrawer({
       cancelExit();
       document.removeEventListener("pointermove", move);
     };
-  }, [isNodeList, pinned, onTransientClose]);
+  }, [isNodeList, pinned, tab, onTransientClose]);
 
   const shownTab = useRef<CanvasAssetDrawerTab | null>(null);
   useLayoutEffect(() => {

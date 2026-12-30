@@ -15,13 +15,17 @@ import {
 } from "../../components/escapeArbiter";
 import { AppUpdateBanner } from "./AppUpdateBanner";
 import { CanvasChromeControls } from "./CanvasChromeControls";
+import { CanvasGpuBackdropLayer, CanvasTestSwitchShortcutHost } from "./CanvasGpuLayer";
+import type { CanvasGpuBackend } from "./canvasGpuEngine";
 import { CANVAS_ADD_NODE_DRAWER_ID, CanvasAddNodeDrawer } from "./CanvasAddNodeDrawer";
 import { CanvasEmptyHome, CanvasMainRail, type CanvasMainHoverTool, type CanvasMainTool } from "./CanvasMainRail";
 import { createSidebarTrajectoryTracker, SIDEBAR_HOVER_SWITCH_DELAY_MS } from "./canvasRailHover";
-import { CanvasCreationSquare } from "./CanvasCreationSquare";
+import { CanvasCreationSquare, CREATION_SQUARE_ID } from "./CanvasCreationSquare";
 import type { SquareCharacterEditor, SquareItem } from "./creationSquareCatalog";
 import type { SquareGuidanceKind } from "./creationSquareGuidance";
 import { CanvasExportSettings } from "./CanvasExportSettings";
+import { CanvasSharePackageButton } from "./CanvasSharePackageButton";
+import type { AutoExportItem } from "../../lib/projectExportSettings";
 import { CanvasTabs, type CanvasTabsProps } from "./CanvasTabs";
 import type { CanvasToolMode } from "./CanvasPointerTool";
 import { CANVAS_ALL_FEATURES_ID, CanvasAllFeaturesDialog, readCanvasFeatureWidth } from "./CanvasAllFeaturesDialog";
@@ -2364,10 +2368,16 @@ export function WorkspaceApp({
   const [assetProjectOnly, setAssetProjectOnly] = useState(true);
   const [assetDockedWidth, setAssetDockedWidth] = useState<number | null>(null);
   const [nodeListOpenedFromPointer, setNodeListOpenedFromPointer] = useState(false);
+  const [squareOpenedFromPointer, setSquareOpenedFromPointer] = useState(false);
+  const [hasUnseenAssets, setHasUnseenAssets] = useState(false);
   const closeTransientNodeList = useCallback(() => {
     setNodeListOpenedFromPointer(false);
     onAssetDrawerTabChange(null);
   }, [onAssetDrawerTabChange]);
+  const closeTransientSquare = useCallback(() => {
+    setSquareOpenedFromPointer(false);
+    setRailPanel((current) => (current === "square" ? null : current));
+  }, []);
   const assetProjectOnlyRef = useRef(true);
   const assetReferenceQueryRef = useRef(false);
   const [creatingDefaultAssetGroups, setCreatingDefaultAssetGroups] = useState(false);
@@ -2536,6 +2546,7 @@ export function WorkspaceApp({
     getHighPerformanceCanvasEnabled,
     getHighPerformanceCanvasEnabled,
   );
+  const [activeGpuBackend, setActiveGpuBackend] = useState<CanvasGpuBackend>("react-flow");
   const [marqueeNodeKeys, setMarqueeNodeKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [marqueeSelectionEpoch, setMarqueeSelectionEpoch] = useState(0);
   // 搜索防抖提交值：桌面端分页查询把它发给后端过滤，避免每次击键都发起请求。
@@ -6065,6 +6076,7 @@ export function WorkspaceApp({
             ? entry.role
             : `第 ${index + 1} 条 · ${promptConversationRoleLabel(entry.role)}`,
         content: entry.content,
+        ...(entry.geminiParts?.length ? { geminiParts: entry.geminiParts } : {}),
       }));
       contextHistory.push(
         ...connected.texts.map((input) => ({
@@ -6116,7 +6128,8 @@ export function WorkspaceApp({
                     conversation: [
                       ...(item.config.conversation ?? []),
                       { id: promptMessageId(), role: "user", content: sourcePrompt },
-                      { id: promptMessageId(), role: "assistant", content: outputPrompt },
+                      { id: promptMessageId(), role: "assistant", content: outputPrompt,
+                        ...(result.geminiParts?.length ? { geminiParts: result.geminiParts } : {}) },
                     ],
                   },
                 }
@@ -6158,7 +6171,8 @@ export function WorkspaceApp({
                       conversation: [
                         ...(item.config.conversation ?? []),
                         { id: promptMessageId(), role: "user", content: sourcePrompt },
-                        { id: promptMessageId(), role: "assistant", content: outputPrompt },
+                        { id: promptMessageId(), role: "assistant", content: outputPrompt,
+                          ...(result.geminiParts?.length ? { geminiParts: result.geminiParts } : {}) },
                       ],
                     },
                   }
@@ -7844,9 +7858,16 @@ export function WorkspaceApp({
   }, [handleGenerationEvent]);
   useEffect(() => {
     return subscribeGenerationEvents((eventName, payload) => {
+      if (eventName === "generation:result-saved") {
+        setHasUnseenAssets(true);
+      }
       generationEventHandlerRef.current(eventName, payload);
     });
   }, []);
+
+  useEffect(() => {
+    if (assetDrawerTab === "assets") setHasUnseenAssets(false);
+  }, [assetDrawerTab]);
 
   // 拉取任务的完整原始返回（失败产物卡片展示完整原始错误）：
   // ref 去重避免重复请求；状态只在异步回调中更新。
@@ -16449,6 +16470,8 @@ export function WorkspaceApp({
     if (!activeRef.current || pickingCanvas || featureModalOpen) return;
     if (tool === "nodes") {
       if (assetDrawerTab !== null) onAssetDrawerTabChange(null);
+      setNodeListOpenedFromPointer(false);
+      setSquareOpenedFromPointer(false);
       closeConnectionQuickAdd();
       railTriggerRef.current = trigger;
       setRailPanelInstant(instant);
@@ -16458,6 +16481,8 @@ export function WorkspaceApp({
     }
     if (tool === "toolbox") {
       if (assetDrawerTab !== null) onAssetDrawerTabChange(null);
+      setNodeListOpenedFromPointer(false);
+      setSquareOpenedFromPointer(false);
       closeConnectionQuickAdd();
       railTriggerRef.current = trigger;
       setRailPanelInstant(instant);
@@ -16468,24 +16493,44 @@ export function WorkspaceApp({
       setRailPanel("features");
       return;
     }
+    if (tool === "square") {
+      if (assetDrawerTab !== null) onAssetDrawerTabChange(null);
+      setNodeListOpenedFromPointer(false);
+      closeConnectionQuickAdd();
+      railTriggerRef.current = trigger;
+      setRailPanelInstant(instant);
+      setSquareReplacement(null);
+      setSquareOpenedFromPointer(true);
+      setRailPanel("square");
+      return;
+    }
     setRailPanel(null);
+    setSquareOpenedFromPointer(false);
     setRailPanelInstant(instant);
     assetDrawerTriggerRef.current = trigger;
     setNodeListOpenedFromPointer(true);
-    onAssetDrawerTabChange("canvas");
+    if (tool === "assets") {
+      setAssetsSubView("library");
+      onAssetDrawerTabChange("assets");
+    } else {
+      onAssetDrawerTabChange("canvas");
+    }
   };
 
   const isTransientHoverPanelOpen = () =>
     (railPanel === "nodes" && !addNodePinned && addNodeOpening === "hover") ||
     (featuresOpen && !featuresPinned && featuresOpening === "hover") ||
-    (assetDrawerTab === "canvas" && nodeListOpenedFromPointer);
+    (railPanel === "square" && squareOpenedFromPointer) ||
+    (assetDrawerTab != null && nodeListOpenedFromPointer);
 
   const isRailHoverProtected = (tool: CanvasMainHoverTool, clientX: number, clientY: number) => {
     if (!isTransientHoverPanelOpen()) return false;
     const same =
       (tool === "nodes" && railPanel === "nodes") ||
       (tool === "toolbox" && featuresOpen) ||
-      (tool === "outline" && assetDrawerTab === "canvas");
+      (tool === "square" && railPanel === "square") ||
+      (tool === "outline" && assetDrawerTab === "canvas") ||
+      (tool === "assets" && assetDrawerTab === "assets");
     if (same) return false;
     return railTrajectoryRef.current?.isProtected(clientX, clientY) ?? false;
   };
@@ -16498,7 +16543,9 @@ export function WorkspaceApp({
     const insideDrawer =
       relatedTarget instanceof Element &&
       Boolean(
-        relatedTarget.closest(`#${CANVAS_ALL_FEATURES_ID}, #${CANVAS_ADD_NODE_DRAWER_ID}, #canvas-asset-drawer`),
+        relatedTarget.closest(
+          `#${CANVAS_ALL_FEATURES_ID}, #${CANVAS_ADD_NODE_DRAWER_ID}, #${CREATION_SQUARE_ID}, #canvas-asset-drawer`,
+        ),
       );
     if (!insideDrawer && !(isTransientHoverPanelOpen() && railTrajectoryRef.current?.isProtected(clientX, clientY))) {
       clearRailHoverSwitch();
@@ -16509,14 +16556,15 @@ export function WorkspaceApp({
   const previewMainTool = (tool: CanvasMainHoverTool, trigger: HTMLButtonElement) => {
     clearRailHoverSwitch();
     if (!active || pickingCanvas || featureModalOpen) return;
-    if ((railPanel === "nodes" && addNodePinned) || (featuresOpen && featuresPinned)) return;
-    if (railPanel === "square" || assetDrawerTab === "assets") return;
+    if ((railPanel === "nodes" && addNodePinned) || (featuresOpen && featuresPinned) || assetDockedWidth != null) return;
     const anyOpen = assetDrawerTab != null || railPanel != null;
     if (anyOpen && !isTransientHoverPanelOpen()) return;
     const same =
       (tool === "nodes" && railPanel === "nodes") ||
       (tool === "toolbox" && featuresOpen) ||
-      (tool === "outline" && assetDrawerTab === "canvas");
+      (tool === "square" && railPanel === "square") ||
+      (tool === "outline" && assetDrawerTab === "canvas") ||
+      (tool === "assets" && assetDrawerTab === "assets");
     if (same) return;
     const last = railTrajectoryRef.current?.lastPoint();
     if (anyOpen && last && isRailHoverProtected(tool, last.x, last.y)) {
@@ -16532,16 +16580,20 @@ export function WorkspaceApp({
 
   const chooseMainTool = (tool: CanvasMainTool, trigger: HTMLButtonElement, pointer: boolean) => {
     clearRailHoverSwitch();
+    const wasTransientAsset = nodeListOpenedFromPointer;
+    const wasTransientSquare = squareOpenedFromPointer;
     setNodeListOpenedFromPointer(false);
+    setSquareOpenedFromPointer(false);
     closeConnectionQuickAdd();
     railTriggerRef.current = trigger;
     setSquareReplacement(null);
     if (tool === "outline" || tool === "assets") {
       setRailPanel(null);
       setRailPanelInstant(false);
-      if (tool === "outline" && pointer && nodeListOpenedFromPointer && assetDrawerTab === "canvas") return;
+      const targetTab = tool === "outline" ? "canvas" : "assets";
+      if (pointer && wasTransientAsset && assetDrawerTab === targetTab) return;
       if (tool === "assets") setAssetsSubView("library");
-      toggleAssetDrawer(tool === "outline" ? "canvas" : "assets", trigger);
+      toggleAssetDrawer(targetTab, trigger);
       return;
     }
     if (assetDrawerTab !== null) onAssetDrawerTabChange(null);
@@ -16568,7 +16620,12 @@ export function WorkspaceApp({
       }
       return;
     }
-    setRailPanel(current => tool === "square" && current !== "square" ? "square" : null);
+    if (tool === "square") {
+      if (pointer && wasTransientSquare && railPanel === "square") return;
+      setRailPanel((current) => (current === "square" ? null : "square"));
+      return;
+    }
+    setRailPanel(null);
     switch (tool) {
       case "studio3d":
         setShortcutsAnchor(null);
@@ -17882,10 +17939,11 @@ export function WorkspaceApp({
         }
       }
       setProgress("等待生成与保存 · " + name);
+      let activeTaskId = job.taskId;
       const deadline = Date.now() + 8 * 60 * 1000;
       for (;;) {
         ensureActive();
-        const detail = await generationClient.getProgress(job.taskId);
+        const detail = await generationClient.getProgress(activeTaskId);
         ensureActive();
         if (detail.summary.canvasId !== canvasId || detail.summary.sourceNodeId !== key) {
           throw new Error("任务记录与方案节点不匹配，已暂停生成。");
@@ -17893,17 +17951,36 @@ export function WorkspaceApp({
         const saved = detail.results.filter(result =>
           result.mediaType === kind && result.saveStatus === "succeeded" && result.finalPath);
         if (detail.summary.status === "succeeded" && saved.length) {
-          const complete = await generationClient.get(job.taskId);
+          const complete = await generationClient.get(activeTaskId);
           ensureActive();
           const landed = complete.results.filter(record => saved.some(item => item.resultIndex === record.resultIndex &&
             item.finalPath === record.finalPath && record.saveStatus === "succeeded")).map(record => applyGenerationResult(record));
           if (!landed.some(Boolean)) throw new Error(name + "的文件已保存，请在画布生成历史中恢复产物。");
-          if (job.status !== "complete") saveJob({ ...receipt, status: "complete" });
+          if (job.status !== "complete" || receipt.taskId !== activeTaskId) {
+            saveJob({ ...receipt, taskId: activeTaskId, status: "complete" });
+          }
           break;
         }
         if (detail.summary.status !== "succeeded" && isTerminalTaskStatus(detail.summary.status)) {
+          // 用户按提示在画布节点上手动核对并重试/换模型后，节点会产生更新的任务记录；
+          // 优先接管同一节点上更新的运行中或已成功任务，打破旧 taskId 终态死锁。
+          const recent = await generationClient.list({ canvasId, sourceNodeId: key, limit: 10 });
+          ensureActive();
+          const replacement = recent.items.find(candidate =>
+            candidate.id !== activeTaskId
+            && candidate.createdAt > detail.summary.createdAt
+            && (candidate.status === "succeeded" || !isTerminalTaskStatus(candidate.status)));
+          if (replacement) {
+            activeTaskId = replacement.id;
+            receipt = { ...receipt, taskId: replacement.id, status: "recorded" };
+            saveJob(receipt);
+            continue;
+          }
           const reason = detail.finalError ? backendErrorMessage(detail.finalError) : detail.summary.status;
-          throw new Error(name + "未完成，已暂停后续节点。" + reason);
+          throw Object.assign(
+            new Error(name + "未完成，已暂停后续节点。" + reason),
+            detail.finalError != null ? { details: detail.finalError } : {},
+          );
         }
         if (detail.summary.status === "succeeded" &&
             !detail.results.some(result => result.saveStatus === "pending" || result.saveStatus === "writing")) {
@@ -18488,7 +18565,131 @@ export function WorkspaceApp({
           </div>
           {!storyboardEnabled ? (
             <div className="workspace-header__actions">
-              <CanvasExportSettings canvasId={canvasId} active={active} />
+              <CanvasExportSettings
+                canvasId={canvasId}
+                active={active}
+                autoExportRevision={canvasNodeKeys.size}
+                getAutoExportItems={() => {
+                  const model = canvasReadModelOfState(canvasStore.getState());
+                  const items: AutoExportItem[] = [];
+                  for (const gen of model.nodes.gen) {
+                    if (gen.kind !== "prompt") continue;
+                    const text = (
+                      promptContents.read(gen.key)?.plainText ||
+                      gen.config.generatedPrompt ||
+                      gen.config.sourcePrompt ||
+                      ""
+                    ).trim();
+                    if (!text) continue;
+                    items.push({
+                      nodeId: gen.key,
+                      name: gen.name || "文本节点",
+                      kind: "text",
+                      content: text,
+                    });
+                  }
+                  for (const sp of model.nodes.screenplay) {
+                    const text = (
+                      sp.config.currentDocument ||
+                      promptContents.read(sp.key)?.plainText ||
+                      ""
+                    ).trim();
+                    const lines = text ? text.split(/\r?\n/).filter(Boolean) : [];
+                    if (lines.length === 0) continue;
+                    items.push({
+                      nodeId: sp.key,
+                      name: sp.name || "脚本节点",
+                      kind: "script",
+                      csvRows: [["序号", "脚本内容"], ...lines.map((line, i) => [String(i + 1), line])],
+                    });
+                  }
+                  for (const output of model.nodes.output) {
+                    if (!output.finalPath) continue;
+                    items.push({
+                      nodeId: output.key,
+                      name: output.customName || `产物_${output.mediaType}`,
+                      kind: "media",
+                      localPath: output.finalPath,
+                    });
+                  }
+                  return items;
+                }}
+              />
+              <CanvasSharePackageButton
+                projectName={projectName}
+                getSnapshotJson={() => {
+                  const state = canvasStore.getState();
+                  const model = canvasReadModelOfState(state);
+                  const prompts: Record<string, string> = {};
+                  for (const gen of model.nodes.gen) {
+                    const text = promptContents.read(gen.key)?.plainText;
+                    if (text) prompts[gen.key] = text;
+                  }
+                  for (const sp of model.nodes.screenplay) {
+                    const text = sp.config.currentDocument || promptContents.read(sp.key)?.plainText;
+                    if (text) prompts[sp.key] = text;
+                  }
+                  return JSON.stringify(
+                    {
+                      schemaVersion: 2,
+                      projectName,
+                      canvasId,
+                      exportedAt: new Date().toISOString(),
+                      groups: model.groups,
+                      edges: model.graph.edges,
+                      nodes: model.nodes,
+                      prompts,
+                    },
+                    null,
+                    2,
+                  );
+                }}
+                getExportItems={() => {
+                  const model = canvasReadModelOfState(canvasStore.getState());
+                  const items: AutoExportItem[] = [];
+                  for (const gen of model.nodes.gen) {
+                    if (gen.kind !== "prompt") continue;
+                    const text = (
+                      promptContents.read(gen.key)?.plainText ||
+                      gen.config.generatedPrompt ||
+                      gen.config.sourcePrompt ||
+                      ""
+                    ).trim();
+                    if (!text) continue;
+                    items.push({
+                      nodeId: gen.key,
+                      name: gen.name || "文本节点",
+                      kind: "text",
+                      content: text,
+                    });
+                  }
+                  for (const sp of model.nodes.screenplay) {
+                    const text = (
+                      sp.config.currentDocument ||
+                      promptContents.read(sp.key)?.plainText ||
+                      ""
+                    ).trim();
+                    const lines = text ? text.split(/\r?\n/).filter(Boolean) : [];
+                    if (lines.length === 0) continue;
+                    items.push({
+                      nodeId: sp.key,
+                      name: sp.name || "脚本节点",
+                      kind: "script",
+                      csvRows: [["序号", "脚本内容"], ...lines.map((line, i) => [String(i + 1), line])],
+                    });
+                  }
+                  for (const output of model.nodes.output) {
+                    if (!output.finalPath) continue;
+                    items.push({
+                      nodeId: output.key,
+                      name: output.customName || `产物_${output.mediaType}`,
+                      kind: "media",
+                      localPath: output.finalPath,
+                    });
+                  }
+                  return items;
+                }}
+              />
             </div>
           ) : <div className="header-actions">
             <button
@@ -18514,7 +18715,13 @@ export function WorkspaceApp({
           <CanvasMainRail
             disabled={pickingCanvas}
             clipDisabled={Boolean(clipTimeline?.docked)}
-            pinned={!storyboardEnabled && ((featuresOpen && featuresPinned) || (railPanel === "nodes" && addNodePinned))}
+            hasUnseenAssets={hasUnseenAssets}
+            pinned={
+              !storyboardEnabled &&
+              ((featuresOpen && featuresPinned) ||
+                (railPanel === "nodes" && addNodePinned) ||
+                assetDockedWidth != null)
+            }
             onChoose={chooseMainTool}
             onHover={previewMainTool}
             onHoverPointerMove={handleRailPointerMove}
@@ -18530,7 +18737,10 @@ export function WorkspaceApp({
             onPin={() => setAddNodePinned(value => !value)} onDismiss={() => closeRailPanel(false)}
             onChoose={chooseRailNode} /> : null}
           {railPanel === "square" ? <CanvasCreationSquare key={squareReplacement?.key ?? "library"}
-            replace={squareReplacement ?? undefined} onClose={closeRailPanel} onUse={useSquareItems}
+            replace={squareReplacement ?? undefined}
+            transient={squareOpenedFromPointer}
+            onTransientClose={squareOpenedFromPointer ? closeTransientSquare : undefined}
+            onClose={closeRailPanel} onUse={useSquareItems}
             onCharacterStudio={startAt => setCharacterStudio({ targetKey: null, open: true, startAt })} /> : null}
         </> : null}
 
@@ -18868,6 +19078,7 @@ export function WorkspaceApp({
             <LiveCanvasFlow
               className="canvas-react-flow"
               data-canvas-engine={highPerformanceCanvas ? "high-performance" : "legacy"}
+              data-canvas-renderer-switch={highPerformanceCanvas ? activeGpuBackend : "react-flow"}
               nodes={flowNodes}
               edges={visibleFlowEdges}
               onlyRenderVisibleElements={process.env.NODE_ENV !== "test" && highPerformanceCanvas}
@@ -19004,6 +19215,12 @@ export function WorkspaceApp({
                   selectableKeysRef={canvasNodeKeySetRef}
                   readSelectionRef={readNodeSelectionRef}
                 />
+              {/* WebGPU / WebGL2 硬件加速画布底板：接管程序化点阵、GPU 节点与流动连线 */}
+              <CanvasGpuBackdropLayer
+                enabled={highPerformanceCanvas && process.env.NODE_ENV !== "test"}
+                edgesVisible={edgesVisible}
+                onBackendChange={setActiveGpuBackend}
+              />
               {/* 点阵随原生视口移动，给媒体留出安静的背景。 */}
               <Background
                 id="canvas-grid-minor"
@@ -19024,6 +19241,12 @@ export function WorkspaceApp({
                   nodeBorderRadius={2}
                   pannable
                   zoomable
+                  onClick={(_event, position) => {
+                    const flow = flowInstanceRef.current;
+                    if (!flow) return;
+                    const current = flow.getViewport();
+                    void flow.setCenter(position.x, position.y, { zoom: current.zoom, duration: 300 });
+                  }}
                 />
               ) : null}
             </LiveCanvasFlow>
@@ -19048,6 +19271,7 @@ export function WorkspaceApp({
             </CanvasReferenceLibraryContext.Provider>
 
             {/* Keep the portal outside React Flow's keyboard selection handlers. */}
+            {active ? <CanvasTestSwitchShortcutHost /> : null}
             {active && videoSegmentTrim ? <CanvasVideoSegmentTrim key={videoSegmentTrim.key} session={videoSegmentTrim} /> : null}
 
             {active && !storyboardEnabled && !pickingCanvas && !handTool && !featureMedia && singleSelectedNode && selectedImage?.src ?

@@ -265,7 +265,14 @@ impl ClipRenderService {
             for index in 1..clips.len() {
                 let seconds = overlap(&clips[index - 1], &clips[index]);
                 if seconds > 0.0 {
-                    let kind = match clips[index - 1].transition.as_ref().map(|t| t.kind.as_str()) { Some("black") => "fadeblack", Some("white") => "fadewhite", _ => "fade" };
+                    let kind = match clips[index - 1].transition.as_ref().map(|t| t.kind.as_str()) {
+                        Some("black") => "fadeblack",
+                        Some("white") => "fadewhite",
+                        Some("fadein") => "dissolve",
+                        Some("fadeout") => "fadegrays",
+                        Some("dip") => "fadeblack",
+                        _ => "fade",
+                    };
                     graph.push_str(&format!("[{video}][v{index}]xfade=transition={kind}:duration={seconds}:offset={}[xv{index}];[{audio}][a{index}]acrossfade=d={seconds}:c1=tri:c2=tri[xa{index}];", duration - seconds));
                 } else {
                     graph.push_str(&format!("[{video}][v{index}]concat=n=2:v=1:a=0[xv{index}];[{audio}][a{index}]concat=n=2:v=0:a=1[xa{index}];"));

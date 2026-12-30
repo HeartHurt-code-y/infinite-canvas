@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { notifyAgentCompletion } from "../../lib/agentNotification";
-import { backendErrorMessage, frontendLog, generationClient, getAgentAutoGenerateEnabled, loadGenerationModelCatalog, type GenerationOperation } from "../../lib/backend";
+import { backendErrorMessage, frontendLog, generationClient, getAgentAutoGenerateEnabled, loadGenerationModelCatalog, type GenerationOperation, type PromptOptimizationContextEntry } from "../../lib/backend";
 import { isSeedance25VideoModel, type ModelParameterValue } from "../../lib/modelCapabilities";
 import { agentMediaModels, agentMediaOperation, agentMediaParameterProfile, agentVideoDurationParameter, agentVideoSupportsReferences } from "./createAgentMedia";
 import { composeAgentPrompt, type AgentMediaType, type AgentPreferences, type AgentSkill } from "./createAgentModel";
@@ -90,10 +90,13 @@ async function waitForAgentArtifact(taskId: string, type: AgentMediaType): Promi
       if (result) return { kind: "local_result", mediaType: type, generationTaskId: taskId,
         resultIndex: result.resultIndex, name: type === "image" ? "上一步生成的图片" : "上一步生成的视频" };
       if (!progress.results.some(item => item.saveStatus === "pending" || item.saveStatus === "writing")) {
-        throw new Error(backendErrorMessage(progress.results.find(item => item.error)?.error ?? "生成产物未能保存。"));
+        const saveError = progress.results.find(item => item.error)?.error;
+        if (saveError != null) throw saveError;
+        throw new Error("生成产物未能保存。");
       }
     } else if (!isLiveStatus(status) || queryHealth === "degraded") {
-      throw new Error(backendErrorMessage(progress.finalError ?? "生成任务未完成，请在任务记录中检查。"));
+      if (progress.finalError != null) throw progress.finalError;
+      throw new Error("生成任务未完成，请在任务记录中检查。");
     }
     await new Promise(resolve => window.setTimeout(resolve, 1500));
   }
@@ -113,7 +116,7 @@ export async function executeCreateAgent({ canvasId, request: initialRequest, re
   readonly preferences: AgentPreferences;
   readonly planner: CreateModelOption;
   readonly models: readonly CreateModelOption[];
-  readonly history: readonly { role: string; content: string }[];
+  readonly history: readonly PromptOptimizationContextEntry[];
   readonly onAccepted: () => void;
 }) {
   const previous = states.get(canvasId);

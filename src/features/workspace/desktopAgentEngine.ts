@@ -1255,7 +1255,11 @@ export async function executeDesktopAgentToolCall(
         const videoPath = typeof call.args["videoPath"] === "string" ? call.args["videoPath"].trim() : "";
         const threshold = typeof call.args["threshold"] === "number" ? call.args["threshold"] : undefined;
         const maxFrames = typeof call.args["maxFrames"] === "number" ? call.args["maxFrames"] : undefined;
-        const result = await detectVideoScenes({ videoPath, threshold, maxFrames });
+        const result = await detectVideoScenes({
+          videoPath,
+          ...(threshold !== undefined ? { threshold } : {}),
+          ...(maxFrames !== undefined ? { maxFrames } : {}),
+        });
         const outputPaths = result.scenes.map((scene) => scene.framePath);
         const record = emit({
           status: "complete",
@@ -1290,7 +1294,11 @@ export async function executeDesktopAgentToolCall(
             text: typeof item["text"] === "string" ? item["text"] : "",
           }))
           .filter((cue) => cue.text.trim().length > 0);
-        const result = await addVideoSubtitle({ videoPath, cues, srtPath });
+        const result = await addVideoSubtitle({
+          videoPath,
+          cues,
+          ...(srtPath !== undefined ? { srtPath } : {}),
+        });
         const record = emit({
           status: "complete",
           summary: `已完成字幕烧录（${result.cueCount} 条字幕）`,
@@ -1332,7 +1340,12 @@ export async function executeDesktopAgentToolCall(
             return { record, resultForModel: { approved: false } };
           }
         }
-        const result = await applyLocalPatch({ path: filePath, mode, content, hunks });
+        const result = await applyLocalPatch({
+          path: filePath,
+          mode,
+          ...(content !== undefined ? { content } : {}),
+          hunks,
+        });
         const record = emit({
           status: "complete",
           summary: `已写入 ${result.bytesWritten} 字节（${result.appliedHunks} 处修改）`,

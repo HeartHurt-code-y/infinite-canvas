@@ -2,7 +2,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        OnceLock,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::SystemTime,
@@ -132,6 +132,10 @@ pub struct GeneralSettings {
     pub cache_limit_mb: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_directory: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_project_root: Option<String>,
+    #[serde(default)]
+    pub previous_project_roots: Vec<String>,
 }
 
 impl Default for GeneralSettings {
@@ -160,8 +164,21 @@ impl Default for GeneralSettings {
             computer_authorized_apps: Vec::new(),
             cache_limit_mb: DEFAULT_CACHE_LIMIT_MB,
             cache_directory: None,
+            default_project_root: None,
+            previous_project_roots: Vec::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectCacheEntry {
+    pub canvas_id: String,
+    pub title: String,
+    pub used_bytes: u64,
+    pub file_count: u64,
+    pub updated_at: String,
+    pub busy: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -175,6 +192,10 @@ pub struct CacheStatus {
     pub default_directory: String,
     pub custom_directory: Option<String>,
     pub limit_mb: u64,
+    #[serde(default = "default_true")]
+    pub directory_available: bool,
+    #[serde(default)]
+    pub project_caches: Vec<ProjectCacheEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -209,6 +230,15 @@ pub struct SaveGeneralSettingsPatch {
         deserialize_with = "deserialize_double_option"
     )]
     pub cache_directory: Option<Option<String>>,
+    /// 外层 `Some(Some(path))` 设为自定义默认项目素材根目录；`Some(None)` 恢复默认。
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_double_option"
+    )]
+    pub default_project_root: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_project_roots: Option<Vec<String>>,
 }
 
 fn deserialize_double_option<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
@@ -1026,12 +1056,19 @@ fn prune_cache_root(root: &Path, limit_bytes: u64) {
         }
     }
 
-    if total <= limit_bytes {
+    // 达到容量上限 90% 时按 LRU 清理至 70%（与 LibTV 桌面缓存水位一致）
+    let trigger_bytes = limit_bytes
+        .saturating_mul(9)
+        .checked_div(10)
+        .filter(|value| *value > 0)
+        .unwrap_or(limit_bytes);
+    let target_bytes = limit_bytes.saturating_mul(7).checked_div(10).unwrap_or(0);
+    if total <= trigger_bytes {
         return;
     }
     items.sort_by_key(|item| item.modified);
     for item in items {
-        if total <= limit_bytes {
+        if total <= target_bytes {
             break;
         }
         let mut removed = false;
@@ -1046,24 +1083,75 @@ fn prune_cache_root(root: &Path, limit_bytes: u64) {
     }
 }
 
+fn project_cache_dir(active_root: &Path, canvas_id: &str) -> PathBuf {
+    let safe_id: String = canvas_id
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' })
+        .collect();
+    active_root.join("project-cache").join(safe_id)
+}
+
+fn collect_project_caches(
+    active_root: &Path,
+    storage: Option<&Arc<super::storage::Storage>>,
+) -> Vec<ProjectCacheEntry> {
+    let Some(storage) = storage else {
+        return Vec::new();
+    };
+    let Ok(canvases) = storage.list_canvas_documents() else {
+        return Vec::new();
+    };
+    let mut entries = Vec::with_capacity(canvases.len());
+    for canvas in canvases {
+        let dir = project_cache_dir(active_root, &canvas.id);
+        let (used_bytes, file_count) = scan_directory_bytes(&dir);
+        let busy = storage
+            .list_nonterminal_task_ids_for_canvas(&canvas.id)
+            .map(|ids| !ids.is_empty())
+            .unwrap_or(false);
+        entries.push(ProjectCacheEntry {
+            canvas_id: canvas.id,
+            title: canvas.title,
+            used_bytes,
+            file_count,
+            updated_at: canvas.updated_at.to_string(),
+            busy,
+        });
+    }
+    entries.sort_by(|a, b| b.used_bytes.cmp(&a.used_bytes).then_with(|| b.updated_at.cmp(&a.updated_at)));
+    entries
+}
+
 fn collect_cache_status(
     default_root: PathBuf,
     active_root: PathBuf,
     settings: &GeneralSettings,
+    storage: Option<&Arc<super::storage::Storage>>,
 ) -> CacheStatus {
+    let directory_available = active_root.exists()
+        || active_root.parent().is_some_and(Path::exists);
     let preview_dir = media_proxy::preview_cache_directory(&active_root);
     let thumb_dir = active_root.join("media-thumbnails");
     let (preview_cache_bytes, preview_files) = scan_directory_bytes(&preview_dir);
     let (thumbnail_cache_bytes, thumb_files) = scan_directory_bytes(&thumb_dir);
+    let project_caches = collect_project_caches(&active_root, storage);
+    let project_bytes: u64 = project_caches.iter().map(|entry| entry.used_bytes).sum();
+    let project_files: u64 = project_caches.iter().map(|entry| entry.file_count).sum();
     CacheStatus {
-        used_bytes: preview_cache_bytes.saturating_add(thumbnail_cache_bytes),
+        used_bytes: preview_cache_bytes
+            .saturating_add(thumbnail_cache_bytes)
+            .saturating_add(project_bytes),
         preview_cache_bytes,
         thumbnail_cache_bytes,
-        file_count: preview_files.saturating_add(thumb_files),
+        file_count: preview_files
+            .saturating_add(thumb_files)
+            .saturating_add(project_files),
         active_directory: active_root.to_string_lossy().into_owned(),
         default_directory: default_root.to_string_lossy().into_owned(),
         custom_directory: settings.cache_directory.clone(),
         limit_mb: settings.cache_limit_mb,
+        directory_available,
+        project_caches,
     }
 }
 
@@ -1209,6 +1297,39 @@ pub async fn save_general_settings(
         should_prune = true;
     }
 
+    if let Some(next_project_root) = patch.default_project_root {
+        let normalized = next_project_root.and_then(|value| normalize_optional_directory(Some(&value)));
+        if next.default_project_root != normalized {
+            if let Some(prev) = next.default_project_root.take() {
+                if !next.previous_project_roots.iter().any(|item| item.eq_ignore_ascii_case(&prev)) {
+                    next.previous_project_roots.insert(0, prev);
+                }
+            }
+            if let Some(ref target) = normalized {
+                next.previous_project_roots.retain(|item| !item.eq_ignore_ascii_case(target));
+            }
+            next.previous_project_roots.truncate(12);
+            next.default_project_root = normalized;
+        }
+    }
+
+    if let Some(history) = patch.previous_project_roots {
+        let mut cleaned = Vec::new();
+        for item in history {
+            if let Some(path) = normalize_optional_directory(Some(&item)) {
+                let is_current = next
+                    .default_project_root
+                    .as_deref()
+                    .is_some_and(|cur| cur.eq_ignore_ascii_case(&path));
+                if !is_current && !cleaned.iter().any(|existing: &String| existing.eq_ignore_ascii_case(&path)) {
+                    cleaned.push(path);
+                }
+            }
+        }
+        cleaned.truncate(12);
+        next.previous_project_roots = cleaned;
+    }
+
     let active_root = apply_cache_runtime(&app, &next).command()?;
     save_stored(&state, &next).command()?;
     sync_notification_flags(&next);
@@ -1236,8 +1357,9 @@ pub async fn get_cache_status(
     let settings = load_stored(&state).command()?;
     let default_root = default_cache_root(&app).command()?;
     let active_root = active_cache_root(&app, &settings).command()?;
+    let storage = Arc::clone(&state.storage);
     tauri::async_runtime::spawn_blocking(move || {
-        collect_cache_status(default_root, active_root, &settings)
+        collect_cache_status(default_root, active_root, &settings, Some(&storage))
     })
     .await
     .map_err(|error| {
@@ -1253,14 +1375,58 @@ pub async fn clear_app_cache(
     let settings = load_stored(&state).command()?;
     let default_root = default_cache_root(&app).command()?;
     let active_root = active_cache_root(&app, &settings).command()?;
+    let storage = Arc::clone(&state.storage);
     tauri::async_runtime::spawn_blocking(move || {
         clear_directory_files(&media_proxy::preview_cache_directory(&active_root));
         clear_directory_files(&active_root.join("media-thumbnails"));
-        collect_cache_status(default_root, active_root, &settings)
+        // 按项目清理：自动跳过当前仍有进行中任务的繁忙项目
+        for entry in collect_project_caches(&active_root, Some(&storage)) {
+            if !entry.busy {
+                clear_directory_files(&project_cache_dir(&active_root, &entry.canvas_id));
+            }
+        }
+        collect_cache_status(default_root, active_root, &settings, Some(&storage))
     })
     .await
     .map_err(|error| {
         BackendError::protocol("清理缓存失败。", json!({ "source": error.to_string() })).payload()
+    })
+}
+
+#[tauri::command]
+pub async fn clear_project_cache(
+    app: AppHandle,
+    state: State<'_, BackendState>,
+    canvas_id: String,
+) -> CommandResult<CacheStatus> {
+    let trimmed = canvas_id.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(BackendError::validation("项目 ID 不能为空。", json!({})).payload());
+    }
+    let busy = state
+        .storage
+        .list_nonterminal_task_ids_for_canvas(&trimmed)
+        .command()?
+        .is_empty()
+        == false;
+    if busy {
+        return Err(BackendError::validation(
+            "该项目当前有任务正在执行，请等待完成后再清理缓存。",
+            json!({ "canvasId": trimmed }),
+        )
+        .payload());
+    }
+    let settings = load_stored(&state).command()?;
+    let default_root = default_cache_root(&app).command()?;
+    let active_root = active_cache_root(&app, &settings).command()?;
+    let storage = Arc::clone(&state.storage);
+    tauri::async_runtime::spawn_blocking(move || {
+        clear_directory_files(&project_cache_dir(&active_root, &trimmed));
+        collect_cache_status(default_root, active_root, &settings, Some(&storage))
+    })
+    .await
+    .map_err(|error| {
+        BackendError::protocol("清理项目缓存失败。", json!({ "source": error.to_string() })).payload()
     })
 }
 
@@ -1624,6 +1790,8 @@ mod tests {
                     computer_authorized_apps,
                     cache_limit_mb,
                     cache_directory: None,
+                    default_project_root: None,
+                    previous_project_roots: Vec::new(),
                 },
             )
     }
@@ -1690,6 +1858,8 @@ mod tests {
                 computer_authorized_apps: apps.clone(),
                 cache_limit_mb: None,
                 cache_directory: None,
+                default_project_root: None,
+                previous_project_roots: None,
             };
 
             // 验证前端发送的 camelCase JSON patch 可被 Rust 准确解码

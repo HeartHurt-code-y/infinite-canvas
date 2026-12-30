@@ -18,6 +18,7 @@ import {
   pickLocalMediaFiles,
   type GenerationOperation,
   type MediaLibraryKind,
+  type PromptOptimizationContextEntry,
 } from "../../lib/backend";
 import { frontendLog, invokeDesktopVoid, isDesktopRuntime } from "../../lib/ipc";
 import { isSeedance25VideoModel, modelParameterCapabilities, type ModelParameterValue } from "../../lib/modelCapabilities";
@@ -738,13 +739,14 @@ function CreateConversationSurface({
     const request: CreateAgentRequest = replay
       ? replay.agentRequest ?? { prompt: replay.prompt, input: replay.prompt }
       : agentSubmission.request;
-    const context = isLanding ? [] : session.records.filter(item =>
+    const context: PromptOptimizationContextEntry[] = isLanding ? [] : session.records.filter(item =>
       item.sourceNodeId.startsWith(AGENT_PLAN_PREFIX) && item.textOutput && !createArchive.removedRecords.includes(item.taskId)
       && (!replay || item.createdAt < replay.createdAt),
     ).slice(0, 8).reverse().flatMap(item => [
       { role: "user", content: item.agentRequest?.prompt || item.prompt ||
         (item.agentRequest?.skill ? `使用技能「${item.agentRequest.skill.name}」` : "基于当前参考素材进行创作。") },
-      { role: "assistant", content: item.textOutput ?? "" },
+      { role: "assistant", content: item.textOutput ?? "",
+        ...(item.geminiParts?.length ? { geminiParts: item.geminiParts } : {}) },
     ]);
     agentLaunching.current = true;
     setLaunchingAgent(true);

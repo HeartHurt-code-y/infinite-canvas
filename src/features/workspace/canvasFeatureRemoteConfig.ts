@@ -99,11 +99,20 @@ const ToolbarActionSchema = v.object({
   flagInvert: v.optional(v.boolean()),
 });
 
+const ToolbarMediaBucketsSchema = v.object({
+  image: v.optional(v.pipe(v.array(v.pipe(v.string(), v.minLength(1), v.maxLength(100))), v.maxLength(10))),
+  video: v.optional(v.pipe(v.array(v.pipe(v.string(), v.minLength(1), v.maxLength(100))), v.maxLength(10))),
+  audio: v.optional(v.pipe(v.array(v.pipe(v.string(), v.minLength(1), v.maxLength(100))), v.maxLength(10))),
+});
+
 const LooseConfigSchema = v.object({
   schemaVersion: v.literal(1),
   revision: v.optional(v.pipe(v.string(), v.maxLength(100))),
   catalog: v.object({
     enabled: v.boolean(),
+    toolbarPromotions: v.optional(ToolbarMediaBucketsSchema),
+    toolbarQuickActions: v.optional(ToolbarMediaBucketsSchema),
+    toolbarDefaults: v.optional(ToolbarMediaBucketsSchema),
     sections: v.pipe(v.array(LooseSectionSchema), v.maxLength(20)),
     toolbarActions: v.optional(v.pipe(v.array(ToolbarActionSchema), v.maxLength(2))),
   }),
@@ -216,6 +225,9 @@ export function parseRemoteFeatureConfig(raw: unknown): RemoteFeatureConfig | nu
     ...(parsed.output.revision !== undefined ? { revision: parsed.output.revision } : {}),
     catalog: {
       enabled: parsed.output.catalog.enabled,
+      ...(parsed.output.catalog.toolbarPromotions !== undefined ? { toolbarPromotions: parsed.output.catalog.toolbarPromotions } : {}),
+      ...(parsed.output.catalog.toolbarQuickActions !== undefined ? { toolbarQuickActions: parsed.output.catalog.toolbarQuickActions } : {}),
+      ...(parsed.output.catalog.toolbarDefaults !== undefined ? { toolbarDefaults: parsed.output.catalog.toolbarDefaults } : {}),
       sections: filteredSections,
       ...(filteredToolbarActions.length ? { toolbarActions: filteredToolbarActions } : {}),
     },

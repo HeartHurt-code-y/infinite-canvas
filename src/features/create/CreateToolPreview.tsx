@@ -3,14 +3,14 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { readFile } from "@tauri-apps/plugin-fs";
 import { isDesktopRuntime } from "../../lib/ipc";
 import { CreateToolResultActions } from "./CreateToolResultActions";
+import { resolveCreateReferenceSrc } from "./CreateReferenceImage";
 import { prepareCanvasMediaSource } from "../../lib/videoLocalEdit";
 import { DEFAULT_PANORAMA_VIEW, createPanoramaViewport, type PanoramaViewport } from "../workspace/panoramaViewport";
 import { referenceTargetOf, type CreateReference } from "./useCreateSession";
 import { toolOutpaintGeometry, type ToolOutpaintFrame } from "./createToolDimensions";
 
 export function toolMediaSrc(reference: CreateReference): string {
-  if (reference.kind === "local_file" && reference.path) return convertFileSrc(reference.path);
-  return reference.previewUrl ?? "";
+  return resolveCreateReferenceSrc(reference) ?? "";
 }
 
 export type ToolPoint = { readonly x: number; readonly y: number };

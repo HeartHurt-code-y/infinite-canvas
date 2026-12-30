@@ -91,6 +91,48 @@ export function detachLocalFolder(canvasId: string, folderId: string): Connected
   return next;
 }
 
+export function relocateLocalFolder(
+  canvasId: string,
+  folderId: string,
+  nextDirectoryPath: string,
+): ConnectedLocalFolder | null {
+  const normalized = normalizeFolderPath(nextDirectoryPath);
+  if (!normalized) return null;
+  const map = readFolderMap();
+  const current = map[canvasId] ?? [];
+  let updated: ConnectedLocalFolder | null = null;
+  map[canvasId] = current.map((entry) => {
+    if (entry.id !== folderId) return entry;
+    updated = {
+      ...entry,
+      path: normalized,
+      displayName: folderDisplayName(normalized),
+    };
+    return updated;
+  });
+  if (updated) writeFolderMap(map);
+  return updated;
+}
+
+export async function checkLocalFoldersAvailability(
+  canvasId: string,
+): Promise<ReadonlyMap<string, boolean>> {
+  const folders = listConnectedLocalFolders(canvasId);
+  const result = new Map<string, boolean>();
+  if (!isDesktopRuntime() || folders.length === 0) return result;
+  const { exists } = await import("@tauri-apps/plugin-fs");
+  await Promise.all(
+    folders.map(async (folder) => {
+      try {
+        result.set(folder.id, await exists(folder.path));
+      } catch {
+        result.set(folder.id, false);
+      }
+    }),
+  );
+  return result;
+}
+
 export async function pickAndAttachLocalFolder(
   canvasId: string,
 ): Promise<ConnectedLocalFolder | null> {

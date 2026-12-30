@@ -8,8 +8,11 @@ import {
   markExportSettingsGuideSeen,
   readProjectExportSettings,
   registerExportConflictResolver,
+  runProjectAutoExport,
   setActiveExportCanvasId,
   writeProjectExportSettings,
+  type AutoExportItem,
+  type AutoExportStatus,
   type ExportConflictAction,
   type ExportConflictRequest,
 } from "../../lib/projectExportSettings";
@@ -20,6 +23,8 @@ import "./CanvasExportSettings.css";
 export interface CanvasExportSettingsProps {
   readonly canvasId: string;
   readonly active: boolean;
+  readonly getAutoExportItems?: (() => readonly AutoExportItem[]) | undefined;
+  readonly autoExportRevision?: number | undefined;
 }
 
 function FolderIcon() {
@@ -58,18 +63,53 @@ function CloseIcon() {
 export const CanvasExportSettings = memo(function CanvasExportSettings({
   canvasId,
   active,
+  getAutoExportItems,
+  autoExportRevision = 0,
 }: CanvasExportSettingsProps) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [guideOpen, setGuideOpen] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [enabled, setEnabled] = useState(false);
+  const [autoExportAll, setAutoExportAll] = useState(false);
   const [directory, setDirectory] = useState<string | null>(null);
   const [pickingDir, setPickingDir] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [autoExportStatus, setAutoExportStatus] = useState<AutoExportStatus>({
+    state: "idle",
+    exportedCount: 0,
+  });
+  const autoExportRunningRef = useRef(false);
   const [conflict, setConflict] = useState<{
     readonly request: ExportConflictRequest;
     readonly resolve: (action: ExportConflictAction) => void;
   } | null>(null);
+
+  const triggerAutoExport = useCallback(async () => {
+    if (!active || !isDesktopRuntime() || !getAutoExportItems || autoExportRunningRef.current) {
+      return;
+    }
+    const current = readProjectExportSettings(canvasId);
+    if (!current.enabled || !current.autoExportAll || !current.directory) {
+      setAutoExportStatus({ state: "idle", exportedCount: 0 });
+      return;
+    }
+    autoExportRunningRef.current = true;
+    try {
+      await runProjectAutoExport(canvasId, getAutoExportItems(), setAutoExportStatus);
+    } finally {
+      autoExportRunningRef.current = false;
+    }
+  }, [active, canvasId, getAutoExportItems]);
+
+  useEffect(() => {
+    if (!active || !isDesktopRuntime() || !getAutoExportItems) return;
+    const current = readProjectExportSettings(canvasId);
+    if (!current.enabled || !current.autoExportAll) return;
+    const timer = window.setTimeout(() => {
+      void triggerAutoExport();
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [active, autoExportRevision, canvasId, getAutoExportItems, triggerAutoExport]);
 
   useEffect(() => {
     if (!active) return;
@@ -123,6 +163,7 @@ export const CanvasExportSettings = memo(function CanvasExportSettings({
     setGuideOpen(false);
     const current = readProjectExportSettings(canvasId);
     setEnabled(current.enabled);
+    setAutoExportAll(current.autoExportAll);
     setDirectory(current.directory);
     setErrorMessage("");
     setDialogOpen(true);
@@ -185,25 +226,59 @@ export const CanvasExportSettings = memo(function CanvasExportSettings({
       return;
     }
     try {
-      writeProjectExportSettings(canvasId, { enabled, directory });
+      writeProjectExportSettings(canvasId, {
+        enabled,
+        directory,
+        autoExportAll: enabled && autoExportAll,
+      });
       setDialogOpen(false);
-      toast.success(enabled ? "已保存项目默认导出目录" : "已关闭项目默认导出目录");
+      if (enabled && autoExportAll) {
+        toast.success("已开启自动导出全部素材（AutoSave）");
+        void triggerAutoExport();
+      } else {
+        setAutoExportStatus({ state: "idle", exportedCount: 0 });
+        toast.success(enabled ? "已保存项目默认导出目录" : "已关闭项目默认导出目录");
+      }
     } catch (failure) {
       setErrorMessage(backendErrorMessage(failure));
     }
-  }, [canvasId, directory, enabled]);
+  }, [autoExportAll, canvasId, directory, enabled, triggerAutoExport]);
+
+  const runningAutoExport = autoExportStatus.state === "running";
+  const pausedAutoExport = autoExportStatus.state === "paused";
+  const triggerTitle = runningAutoExport
+    ? autoExportStatus.total > 0
+      ? `自动导出中（${autoExportStatus.completed}/${autoExportStatus.total}）`
+      : "自动导出中"
+    : pausedAutoExport
+      ? autoExportStatus.message
+      : undefined;
 
   return (
     <>
       <button
         ref={triggerRef}
         type="button"
-        className="canvas-export-settings__trigger"
+        className={`canvas-export-settings__trigger${runningAutoExport ? " is-running" : ""}${pausedAutoExport ? " is-paused" : ""}`}
         aria-haspopup="dialog"
         aria-expanded={dialogOpen}
+        title={triggerTitle}
         onClick={openModal}
       >
-        导出设置
+        {runningAutoExport ? (
+          <>
+            <span className="canvas-export-settings__spinner" aria-hidden="true" />
+            <span>
+              {autoExportStatus.total > 0
+                ? `自动导出中 (${autoExportStatus.completed}/${autoExportStatus.total})`
+                : "自动导出中"}
+            </span>
+          </>
+        ) : pausedAutoExport ? (
+          "自动导出已暂停"
+        ) : (
+          "导出设置"
+        )}
       </button>
       {guideOpen
         ? createPortal(
@@ -265,6 +340,7 @@ export const CanvasExportSettings = memo(function CanvasExportSettings({
                         setErrorMessage("");
                         const next = !enabled;
                         setEnabled(next);
+                        if (!next) setAutoExportAll(false);
                         if (next && !directory && isDesktopRuntime()) {
                           void pickDirectory();
                         }
@@ -273,6 +349,41 @@ export const CanvasExportSettings = memo(function CanvasExportSettings({
                       <span className="canvas-export-settings__switch-thumb" />
                     </button>
                   </div>
+                  <div className="canvas-export-settings__toggle-row">
+                    <div>
+                      <span>自动导出全部素材</span>
+                      <p className="canvas-export-settings__subhint">
+                        在导出目录的 AutoSave 下按账本增量自动保存文本（.txt）、脚本（.csv）与本地产物
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-label="自动导出全部素材"
+                      aria-checked={enabled && autoExportAll}
+                      disabled={pickingDir || !enabled}
+                      className={`canvas-export-settings__switch${enabled && autoExportAll ? " is-checked" : ""}`}
+                      onClick={() => {
+                        setErrorMessage("");
+                        setAutoExportAll((current) => !current);
+                      }}
+                    >
+                      <span className="canvas-export-settings__switch-thumb" />
+                    </button>
+                  </div>
+                  {pausedAutoExport ? (
+                    <div className="canvas-export-settings__paused-banner" role="alert">
+                      <span>{autoExportStatus.message}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void triggerAutoExport();
+                        }}
+                      >
+                        立即重试
+                      </button>
+                    </div>
+                  ) : null}
                   <div className="canvas-export-settings__dir-box">
                     <div className="canvas-export-settings__dir-info">
                       <span className="canvas-export-settings__dir-icon" aria-hidden="true">
