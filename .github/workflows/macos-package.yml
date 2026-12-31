@@ -183,6 +183,8 @@ jobs:
           rm -rf "$delta_out"
           bun scripts/mac-delta-manifest.mjs "$work/base/无限画布.app" "$work/target/无限画布.app" "$base_version" "$version" "$delta_out" "$platform"
           export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD-}"
+          # GitHub secret 可能带 UTF-8 BOM，tauri signer CLI 不会 trim，会在 base64 解码时失败。
+          export TAURI_SIGNING_PRIVATE_KEY="$(bun -e 'process.stdout.write((process.env.TAURI_SIGNING_PRIVATE_KEY ?? "").trim())')"
           bun run tauri signer sign --app-version "$version" "$delta_out/manifest.json"
           bun -e "
             import { readFileSync } from 'node:fs';
