@@ -1254,6 +1254,176 @@ fn provider_rejects_streaming(status: u16, payload: &Value) -> bool {
             .iter().any(|phrase| message.contains(phrase))
 }
 
+/// 文本模型被上游明确限流后的自动重试上限。
+///
+/// HTTP 429 是上游在受理前给出的拒绝回执，不会产生结果或重复计费；通道级限流
+/// （如「All upstream keys for this model are rate limited」）通常在数秒内恢复。
+/// 最多自动重试 3 次、单次等待不超过 30 秒；Retry-After 超过该上限时不原地等待，
+/// 直接把原始错误交给用户，避免交互路径长时间无提示地挂住。
+const TEXT_RATE_LIMIT_MAX_RETRIES: u32 = 3;
+const TEXT_RATE_LIMIT_MAX_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn rate_limit_header_value<'a>(headers: &'a Value, name: &str) -> Option<&'a str> {
+    headers.as_object()?.iter().find_map(|(key, value)| {
+        if !key.eq_ignore_ascii_case(name) {
+            return None;
+        }
+        match value {
+            Value::String(text) => Some(text.as_str()),
+            Value::Array(items) => items.iter().find_map(Value::as_str),
+            _ => None,
+        }
+    })
+}
+
+fn retry_after_duration(value: &str) -> Option<std::time::Duration> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(seconds) = trimmed.parse::<f64>() {
+        return (seconds.is_finite() && seconds > 0.0)
+            .then(|| std::time::Duration::from_secs_f64(seconds));
+    }
+    // RFC 7231 允许 Retry-After 使用 HTTP-date。
+    let target = chrono::DateTime::parse_from_rfc2822(trimmed)
+        .ok()?
+        .with_timezone(&chrono::Utc);
+    (target - chrono::Utc::now())
+        .to_std()
+        .ok()
+        .filter(|duration| !duration.is_zero())
+}
+
+fn message_retry_after(message: &str) -> Option<std::time::Duration> {
+    static RETRY_AFTER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)retry\s+(?:after|in)\s+(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|sec(?:onds?)?|m|minutes?)\b",
+        )
+        .expect("valid rate limit retry pattern")
+    });
+    let captures = RETRY_AFTER.captures(message)?;
+    let value: f64 = captures.get(1)?.as_str().parse().ok()?;
+    if !value.is_finite() || value <= 0.0 {
+        return None;
+    }
+    let unit = captures.get(2)?.as_str().to_ascii_lowercase();
+    let millis = if unit.starts_with("ms") || unit.starts_with("milli") {
+        value
+    } else if unit.starts_with('m') {
+        value * 60_000.0
+    } else {
+        value * 1_000.0
+    };
+    Some(std::time::Duration::from_secs_f64(millis / 1000.0))
+}
+
+/// 上游是否以限流拒绝了本次请求。
+///
+/// HTTP 429 视为限流；其他非 2xx 响应如果错误码/错误信息声明 rate limit 也算。
+/// 明确是余额/额度耗尽时重试不会恢复，不算可重试限流；2xx 响应不算（流式正文
+/// 可能已经向界面输出过增量，不能为了重试再发一遍）。
+pub(super) fn is_rate_limit_payload(status: u16, payload: &Value) -> bool {
+    let error = payload.get("error").unwrap_or(payload);
+    let code = error
+        .get("code")
+        .or_else(|| error.get("type"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if matches!(
+        code.as_str(),
+        "insufficient_quota" | "insufficient_user_quota" | "billing_hard_limit_reached"
+    ) {
+        return false;
+    }
+    let message = error
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if [
+        "insufficient quota",
+        "exceeded your current quota",
+        "quota exceeded",
+        "余额不足",
+        "额度不足",
+        "配额不足",
+        "欠费",
+    ]
+    .iter()
+    .any(|phrase| message.contains(phrase))
+    {
+        return false;
+    }
+    if status == 429 {
+        return true;
+    }
+    if (200..300).contains(&status) {
+        return false;
+    }
+    if matches!(
+        code.as_str(),
+        "rate_limit_exceeded" | "rate_limit_error" | "too_many_requests" | "resource_exhausted"
+    ) {
+        return true;
+    }
+    message.contains("rate limit")
+        || message.contains("rate_limit")
+        || message.contains("too many requests")
+        || message.contains("请求限流")
+}
+
+/// 从响应头或错误体解析上游给出的 Retry-After 等待时长（毫秒）。
+pub(super) fn rate_limit_retry_after_ms(headers: &Value, payload: &Value) -> Option<u64> {
+    let error = payload.get("error").unwrap_or(payload);
+    let header_hint = rate_limit_header_value(headers, "retry-after")
+        .and_then(retry_after_duration)
+        .or_else(|| {
+            rate_limit_header_value(headers, "x-ratelimit-reset-after")
+                .and_then(|value| value.trim().parse::<f64>().ok())
+                .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+                .map(std::time::Duration::from_secs_f64)
+        });
+    let body_hint = ["retry_after", "retryAfter"]
+        .iter()
+        .find_map(|key| error.get(*key).or_else(|| payload.get(*key)))
+        .and_then(|value| {
+            value
+                .as_f64()
+                .or_else(|| value.as_str().and_then(|text| text.trim().parse::<f64>().ok()))
+        })
+        .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+        .map(std::time::Duration::from_secs_f64)
+        .or_else(|| {
+            ["message", "msg"]
+                .iter()
+                .filter_map(|key| error.get(*key).and_then(Value::as_str))
+                .find_map(message_retry_after)
+        });
+    header_hint
+        .or(body_hint)
+        .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
+}
+
+/// 文本模型下一次自动重试前的等待时长；`None` 表示不再重试。
+fn text_rate_limit_retry_delay(
+    recorded: &RecordedTextResponse,
+    retries: u32,
+) -> Option<std::time::Duration> {
+    if retries >= TEXT_RATE_LIMIT_MAX_RETRIES
+        || !is_rate_limit_payload(recorded.response.status, &recorded.payload)
+    {
+        return None;
+    }
+    if let Some(hint_ms) = rate_limit_retry_after_ms(&recorded.response.headers, &recorded.payload) {
+        // 上游指明了需要等待多久；超过本机可接受的上限时宁可立刻把错误交给用户。
+        return (u128::from(hint_ms) <= TEXT_RATE_LIMIT_MAX_DELAY.as_millis())
+            .then(|| std::time::Duration::from_millis(hint_ms.max(1_000)));
+    }
+    Some(std::time::Duration::from_secs(1u64 << (retries + 1)))
+}
+
 /// 把「上游没按 SSE 回传、直接给了完整 JSON」的响应体解析成响应对象。
 ///
 /// 两种退化形状都要吃下：
@@ -1635,6 +1805,108 @@ impl ProviderRuntime {
             )),
             other => other,
         }
+    }
+
+    /// 模型绑定实际使用的素材库账号（凭据作用域）。
+    ///
+    /// 素材库按令牌隔离；自动校验入库必须使用生成模型真正会用的那把密钥，
+    /// 否则入库后的素材对生成模型不可见（「素材已入库，但当前视频模型无法访问它」）。
+    /// 绑定使用令牌分组时映射到该分组的素材库账号；使用主 API Key（火山方舟为
+    /// 专用 AK/SK）时映射到对应账号。连接不提供云端素材库时返回 `Ok(None)`，
+    /// 由调用方回退到用户选择的校验素材库。
+    pub(super) fn generation_asset_account_id(
+        &self,
+        provider_connection_id: &str,
+        model_definition_id: &str,
+    ) -> BackendResult<Option<String>> {
+        let provider = self.storage.get_provider_connection(provider_connection_id)?;
+        let Some(kind) = asset_library_kind(&provider) else {
+            return Ok(None);
+        };
+        let binding = self
+            .storage
+            .get_binding(provider_connection_id, model_definition_id)?;
+        let slot = if kind == ProviderAdapterKind::VolcengineArk {
+            ASSET_ACCOUNT_LIBRARY.to_string()
+        } else {
+            match binding.token_group.as_deref() {
+                None => ASSET_ACCOUNT_MAIN.to_string(),
+                Some(name) => {
+                    let group = self
+                        .storage
+                        .get_provider_token_group(provider_connection_id, name)?
+                        .ok_or_else(|| {
+                            BackendError::Conflict(format!(
+                                "模型绑定的令牌分组「{name}」已不存在，请重新选择模型令牌。"
+                            ))
+                        })?;
+                    if !group.enabled {
+                        return Err(BackendError::Conflict(format!(
+                            "模型绑定的令牌分组「{}」已停用，请重新启用或更换模型令牌。",
+                            group.group_name
+                        )));
+                    }
+                    group.id
+                }
+            }
+        };
+        Ok(Some(format!(
+            "{ASSET_ACCOUNT_PREFIX}{slot}:{}",
+            provider.id
+        )))
+    }
+
+    /// 两个素材库账号（连接 ID 或 `asset-account:` 槽位）是否对应同一把密钥。
+    /// 同一把密钥可以直接复用 `asset://` 引用；不同密钥才需要迁移素材。
+    pub(super) fn asset_accounts_share_credential(&self, left: &str, right: &str) -> bool {
+        if left == right {
+            return true;
+        }
+        match (self.resolve_asset_library(left), self.resolve_asset_library(right)) {
+            (Ok(left), Ok(right)) => self.credentials_match(&left.api_key_ref, &right.api_key_ref),
+            _ => false,
+        }
+    }
+
+    /// 生成任务冻结的密钥引用对应的素材库账号。
+    ///
+    /// 与 [`Self::generation_asset_account_id`] 的区别：以任务快照里的凭据为准，
+    /// 不受之后切换模型绑定 / 令牌分组的影响；只处理提供云端素材库的连接。
+    pub(super) fn asset_account_id_for_credential(
+        &self,
+        provider_connection_id: &str,
+        credential_ref: &str,
+    ) -> BackendResult<Option<String>> {
+        let provider = self.storage.get_provider_connection(provider_connection_id)?;
+        let Some(kind) = asset_library_kind(&provider) else {
+            return Ok(None);
+        };
+        if kind == ProviderAdapterKind::VolcengineArk {
+            return Ok(Some(format!(
+                "{ASSET_ACCOUNT_PREFIX}{ASSET_ACCOUNT_LIBRARY}:{}",
+                provider.id
+            )));
+        }
+        if credential_ref == provider.api_key_ref {
+            return Ok(Some(format!(
+                "{ASSET_ACCOUNT_PREFIX}{ASSET_ACCOUNT_MAIN}:{}",
+                provider.id
+            )));
+        }
+        if credential_ref == asset_library_credential_ref(provider_connection_id) {
+            return Ok(Some(format!(
+                "{ASSET_ACCOUNT_PREFIX}{ASSET_ACCOUNT_LIBRARY}:{}",
+                provider.id
+            )));
+        }
+        let group = self
+            .storage
+            .list_provider_token_groups(provider_connection_id)?
+            .into_iter()
+            .find(|group| group.credential_ref == credential_ref);
+        Ok(group.map(|group| {
+            format!("{ASSET_ACCOUNT_PREFIX}{}:{}", group.id, provider.id)
+        }))
     }
 
     /// 两个凭据引用背后是不是同一把密钥。
@@ -3047,8 +3319,59 @@ impl ProviderRuntime {
     /// `delta_sink` 非空时，正文增量边收边按时间节流转发出去，供上层实时展示。
     /// 退避时一次切换路径、请求体和解析器。Gemini 的非流式路径使用同一份 contents，
     /// 需要换成 `:generateContent` 并去掉 `alt=sse`。
+    /// 上游以 HTTP 429（或非 2xx 且错误体声明限流）拒绝时，会按 Retry-After /
+    /// 指数退避自动重试，最多 3 次；每次重试都作为独立的 provider_call 留痕。
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn captured_text_json(
+        &self,
+        task: &TaskExecutionRecord,
+        attempt_id: &str,
+        path: &str,
+        query: &[(&str, String)],
+        body: &Value,
+        archive_body: &Value,
+        extra_headers: &[(&str, &str)],
+        stream: Option<TextModelStream>,
+        fallback: Option<TextModelFallbackRequest>,
+        fallback_path: Option<&str>,
+        mut delta_sink: Option<&mut TextDeltaSink<'_>>,
+    ) -> BackendResult<RecordedTextResponse> {
+        let mut retries = 0_u32;
+        loop {
+            let result = self
+                .captured_text_json_once(
+                    task,
+                    attempt_id,
+                    path,
+                    query,
+                    body,
+                    archive_body,
+                    extra_headers,
+                    stream,
+                    fallback.clone(),
+                    fallback_path,
+                    delta_sink.as_deref_mut(),
+                )
+                .await?;
+            let Some(delay) = text_rate_limit_retry_delay(&result, retries) else {
+                return Ok(result);
+            };
+            retries += 1;
+            info!(
+                "[provider] 文本模型被上游限流，{:.1} 秒后自动重试（{}/{}）: taskId={}, callId={}, HTTP {}",
+                delay.as_secs_f64(),
+                retries,
+                TEXT_RATE_LIMIT_MAX_RETRIES,
+                task.id,
+                result.response.call_id,
+                result.response.status
+            );
+            tokio::time::sleep(delay).await;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn captured_text_json_once(
         &self,
         task: &TaskExecutionRecord,
         attempt_id: &str,

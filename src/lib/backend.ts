@@ -1378,6 +1378,37 @@ export function listAssetLibraryAccounts(): Promise<AssetLibraryAccount[]> {
   return invokeDesktop("list_asset_library_accounts", assetLibraryAccountsSchema);
 }
 
+/**
+ * 生成模型绑定实际使用的素材库账号 ID（含 `asset-account:` 凭据槽位）。
+ *
+ * 素材库按令牌隔离：列表和预览必须使用模型绑定的令牌对应账号，否则界面会把
+ * 另一个令牌的素材库当成模型的素材库。历史重生成等没有账号选择器的界面用它解析，
+ * 解析不到时返回 null，由调用方退回供应商连接本身。
+ */
+export async function generationAssetAccountId(
+  providerConnectionId: string,
+  modelDefinitionId: string,
+): Promise<string | null> {
+  const [bindings, accounts, groups] = await Promise.all([
+    invokeDesktop("list_provider_model_bindings", providerModelBindingsSchema, { providerConnectionId }),
+    listAssetLibraryAccounts(),
+    providerSettingsClient.listProviderTokenGroups(providerConnectionId).catch((): ProviderTokenGroup[] => []),
+  ]);
+  const providerAccounts = accounts.filter(account => account.providerConnectionId === providerConnectionId);
+  if (providerAccounts.length === 0) return null;
+  const groupName = bindings.find(binding => binding.modelDefinitionId === modelDefinitionId)?.tokenGroup ?? null;
+  if (groupName == null) {
+    // 火山方舟只有素材库 AK/SK 账号，没有主 API Key 素材库账号。
+    return providerAccounts.find(account => account.id === `asset-account:main:${providerConnectionId}`)?.id
+      ?? providerAccounts.find(account => account.id === `asset-account:library:${providerConnectionId}`)?.id
+      ?? null;
+  }
+  const group = groups.find(entry => entry.groupName === groupName);
+  return group
+    ? providerAccounts.find(account => account.id === `asset-account:${group.id}:${providerConnectionId}`)?.id ?? null
+    : null;
+}
+
 export interface RealPersonAssetLibraryClient {
   createRealPersonAuthLink(
     this: void,

@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use rand::Rng as _;
@@ -12,7 +13,7 @@ use uuid::Uuid;
 
 use super::{
     asset_library::{
-        AssetDelivery, AssetLibrary, AssetReadTrace, ResolveAsset, ResolvedAssetAccess,
+        AssetDelivery, AssetLibrary, AssetReadTrace, ResolveAsset, ResolvedAsset, ResolvedAssetAccess,
     },
     composer::{VideoCompositionService, VideoComposerEngineState},
     error::{BackendError, BackendResult},
@@ -21,6 +22,7 @@ use super::{
     local_results::{LocalResultService, safe_file_stem, sha256_bytes},
     media_source,
     media_proxy::MAX_MEDIA_FULL_BYTES,
+    material_transfer,
     model_schema::{
         MOYU_KLING_IMAGE_PROFILE, is_domestic_seedance_reference_model, is_moyu_kling_v4_model,
         is_seedream_image_model, seedance_reference_limits,
@@ -30,10 +32,12 @@ use super::{
         redact_request_value, redact_url_string,
     },
     staging::{StagingLease, StagingService},
-    storage::TaskExecutionRecord,
+    storage::{Storage, TaskExecutionRecord},
     types::{
-        ExplicitMediaInput, GenerationOperation, MediaReferenceTarget, MediaType, PromptSegment,
-        SaveStatus, StartGenerationCommand,
+        CloudAssetIdentity, CloudAssetStatus, ExistingMaterialSource, ExistingMaterialSourceKind,
+        ExplicitMediaInput, GenerationOperation, MaterialLibraryDestination, MediaReferenceTarget,
+        MediaType, ObserveAssetStatusCommand, PromptSegment, SaveExistingAssetCommand, SaveStatus,
+        StartGenerationCommand,
     },
 };
 
@@ -58,6 +62,8 @@ pub struct MediaResolver {
     local_results: LocalResultService,
     staging: StagingService,
     local_base64_assets: LocalBase64Library,
+    storage: Arc<Storage>,
+    material_transfer_root: PathBuf,
     /// FFmpeg 引擎：量出参考素材的真实时长。Seedance 对参考音频/参考视频有
     /// 硬性时长上限，超限后由供应商以 400 拒绝，本地先量出来才能提前拦下。
     composer: VideoCompositionService,
@@ -408,6 +414,8 @@ impl MediaResolver {
         local_results: LocalResultService,
         staging: StagingService,
         local_base64_assets: LocalBase64Library,
+        storage: Arc<Storage>,
+        material_transfer_root: PathBuf,
         composer: VideoCompositionService,
     ) -> Self {
         Self {
@@ -416,6 +424,8 @@ impl MediaResolver {
             local_results,
             staging,
             local_base64_assets,
+            storage,
+            material_transfer_root,
             composer,
         }
     }
@@ -680,6 +690,42 @@ impl MediaResolver {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    async fn resolve_cloud_asset(
+        &self,
+        task: &TaskExecutionRecord,
+        attempt_id: &str,
+        provider_connection_id: &str,
+        asset_id: &str,
+        media_type: MediaType,
+        needs_local_bytes: bool,
+        use_original_cloud_media: bool,
+        preserve_asset_identity: bool,
+    ) -> BackendResult<ResolvedAsset> {
+        with_transport_retry("云端素材解析", ASSET_RESOLVE_RETRIES, || {
+            self.assets.resolve(ResolveAsset {
+                identity: CloudAssetIdentity {
+                    provider_connection_id: provider_connection_id.to_string(),
+                    asset_id: asset_id.to_string(),
+                },
+                expected_media_type: media_type,
+                delivery: if needs_local_bytes {
+                    AssetDelivery::Bytes
+                } else if use_original_cloud_media {
+                    AssetDelivery::OriginalFile
+                } else {
+                    AssetDelivery::RemoteReadable {
+                        destination_provider_connection_id: task.provider_connection_id.clone(),
+                        destination_credential_ref: task.api_key_ref_snapshot.clone(),
+                        preserve_asset_identity,
+                    }
+                },
+                trace: AssetReadTrace { task, attempt_id },
+            })
+        })
+        .await
+    }
+
     async fn resolve_target(
         &self,
         task: &TaskExecutionRecord,
@@ -707,31 +753,88 @@ impl MediaResolver {
                 let preserve_asset_identity = !use_original_cloud_media
                     && task.operation == GenerationOperation::VideoGeneration
                     && is_domestic_seedance_reference_model(task.remote_model_id_snapshot.as_deref().unwrap_or_default());
-                let resolution =
-                    with_transport_retry("云端素材解析", ASSET_RESOLVE_RETRIES, || {
-                        self.assets.resolve(ResolveAsset {
-                            identity: super::types::CloudAssetIdentity {
-                                provider_connection_id: provider_connection_id.clone(),
-                                asset_id: asset_id.clone(),
-                            },
-                            expected_media_type: *media_type,
-                            delivery: if needs_local_bytes {
-                                AssetDelivery::Bytes
-                            } else if use_original_cloud_media {
-                                AssetDelivery::OriginalFile
-                            } else {
-                                AssetDelivery::RemoteReadable {
-                                    destination_provider_connection_id: task
-                                        .provider_connection_id
-                                        .clone(),
-                                    destination_credential_ref: task.api_key_ref_snapshot.clone(),
-                                    preserve_asset_identity,
-                                }
-                            },
-                            trace: AssetReadTrace { task, attempt_id },
-                        })
-                    })
+                let mut resolved_provider_id = provider_connection_id.clone();
+                let mut resolved_asset_id = asset_id.clone();
+                let mut resolution = self
+                    .resolve_cloud_asset(
+                        task,
+                        attempt_id,
+                        &resolved_provider_id,
+                        &resolved_asset_id,
+                        *media_type,
+                        needs_local_bytes,
+                        use_original_cloud_media,
+                        preserve_asset_identity,
+                    )
                     .await;
+                // 保留 Seedance 审核身份时必须用生成任务冻结的凭据读取 `asset://`。
+                // 素材如果在别的令牌作用域（专用素材库令牌 / 另一个令牌分组 / 别的连接），
+                // 把它复制到生成凭据对应的素材库账号后再解析：未走自动校验的入口
+                //（历史重生成、创作台、关闭自动校验等）同样不会因令牌错配被拦下。
+                let cross_connection = matches!(
+                    &resolution,
+                    Err(BackendError::Validation { details, .. })
+                        if details.get("providerConnectionMismatch").and_then(Value::as_bool) == Some(true)
+                );
+                if preserve_asset_identity
+                    && matches!(&resolution, Err(error) if cloud_asset_requires_scope_migration(error))
+                    && let Some(target_account) = self
+                        .providers
+                        .asset_account_id_for_credential(
+                            &task.provider_connection_id,
+                            &task.api_key_ref_snapshot,
+                        )?
+                    && target_account != resolved_provider_id
+                    && (cross_connection
+                        || !self
+                            .providers
+                            .asset_accounts_share_credential(&resolved_provider_id, &target_account))
+                {
+                    info!(
+                        "[resolve] 云素材不在生成令牌作用域，复制到生成账号后重试解析: taskId={}, assetId={}, targetProviderConnectionId={}",
+                        task.id, asset_id, target_account
+                    );
+                    let transferred = material_transfer::save_existing_asset(
+                        &self.assets,
+                        &self.staging,
+                        &self.local_base64_assets,
+                        &self.storage,
+                        &self.material_transfer_root,
+                        SaveExistingAssetCommand {
+                            source: ExistingMaterialSource {
+                                kind: ExistingMaterialSourceKind::Cloud,
+                                asset_id: resolved_asset_id.clone(),
+                                provider_connection_id: Some(resolved_provider_id.clone()),
+                                media_type: *media_type,
+                            },
+                            destination: MaterialLibraryDestination::Cloud,
+                            target_provider_connection_id: Some(target_account.clone()),
+                            group_id: None,
+                            name: Some(display_name.to_string()),
+                        },
+                    )
+                    .await?;
+                    resolved_asset_id = wait_for_generation_asset_ready(
+                        &self.assets,
+                        &target_account,
+                        &transferred.asset_id,
+                        *media_type,
+                    )
+                    .await?;
+                    resolved_provider_id = target_account;
+                    resolution = self
+                        .resolve_cloud_asset(
+                            task,
+                            attempt_id,
+                            &resolved_provider_id,
+                            &resolved_asset_id,
+                            *media_type,
+                            needs_local_bytes,
+                            use_original_cloud_media,
+                            preserve_asset_identity,
+                        )
+                        .await;
+                }
                 let resolved = match resolution {
                     Ok(resolved) => resolved,
                     Err(error) => {
@@ -778,7 +881,7 @@ impl MediaResolver {
                     ResolvedAssetAccess::RemoteReference(reference) => {
                         info!(
                             "[resolve] 云端素材已解析为远端可读引用: taskId={}, assetId={}, mime={}",
-                            task.id, asset_id, resolved.mime_type
+                            task.id, resolved_asset_id, resolved.mime_type
                         );
                         (None, Some(reference))
                     }
@@ -803,8 +906,8 @@ impl MediaResolver {
                         display_name: display_name.to_string(),
                         stable_identity: json!({
                             "kind": "asset",
-                            "providerConnectionId": provider_connection_id,
-                            "assetId": asset_id,
+                            "providerConnectionId": resolved_provider_id,
+                            "assetId": resolved_asset_id,
                             "canvasNodeKey": canvas_node_key
                         }),
                         mime_type: resolved.mime_type,
@@ -1488,6 +1591,71 @@ where
 fn media_retry_delay_ms(retry_index: u32) -> u64 {
     let nominal = 2_000_u64 * 2_u64.pow(retry_index.saturating_sub(1));
     nominal + rand::rng().random_range(0..=(nominal / 5))
+}
+
+/// 素材在当前凭据作用域不可见：缺失，或方舟素材属于另一个方舟连接。
+fn cloud_asset_requires_scope_migration(error: &BackendError) -> bool {
+    matches!(error, BackendError::Validation { details, .. }
+        if details.get("missing").and_then(Value::as_bool) == Some(true)
+            || details.get("providerConnectionMismatch").and_then(Value::as_bool) == Some(true))
+}
+
+/// 迁移到生成令牌作用域后，等待云端素材审核/处理到 Ready 再继续解析。
+async fn wait_for_generation_asset_ready(
+    assets: &AssetLibrary,
+    provider_connection_id: &str,
+    asset_id: &str,
+    media_type: MediaType,
+) -> BackendResult<String> {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(300);
+    loop {
+        let observation = assets
+            .observe_asset_status(ObserveAssetStatusCommand {
+                provider_connection_id: provider_connection_id.to_string(),
+                id: asset_id.to_string(),
+            })
+            .await?;
+        if observation.missing {
+            return Err(BackendError::validation(
+                "迁移后的云端素材已不可见，请重新上传参考素材。",
+                json!({ "assetId": asset_id, "missing": true }),
+            ));
+        }
+        match observation.status {
+            CloudAssetStatus::Ready => {
+                return Ok(assets
+                    .material_transfer_record(
+                        CloudAssetIdentity {
+                            provider_connection_id: provider_connection_id.to_string(),
+                            asset_id: asset_id.to_string(),
+                        },
+                        media_type,
+                    )
+                    .await?
+                    .id);
+            }
+            CloudAssetStatus::Failed | CloudAssetStatus::Deleted => {
+                return Err(BackendError::protocol(
+                    observation.failure_reason.unwrap_or_else(|| {
+                        "素材审核未通过，请更换参考素材。".into()
+                    }),
+                    json!({ "assetId": asset_id, "status": observation.raw_status }),
+                ));
+            }
+            _ => {}
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(BackendError::protocol(
+                "素材仍在审核，本次没有提交生成。请在素材库确认审核状态后再试。",
+                json!({
+                    "assetId": asset_id,
+                    "providerConnectionId": provider_connection_id,
+                    "status": observation.raw_status
+                }),
+            ));
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
 }
 
 fn push_media(

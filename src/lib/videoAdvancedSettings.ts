@@ -28,8 +28,13 @@ export function supportsVideoMaterialVerification(modelId: string, nativeTask: b
 }
 
 export function videoVerificationLibraries(catalog: readonly ProviderCatalogEntry[], generationProvider?: ProviderConnection) {
-  return catalog.map(entry => entry.provider).filter(provider => provider.enabled && !provider.paused
-    && providerSupportsAssetLibrary(provider)
+  // 自动校验必须落在生成模型绑定的令牌作用域，素材才能被生成请求引用。素材库按令牌隔离，
+  // 选另一个连接的素材库只会把素材存进模型读不到的作用域（报「素材已入库但模型无法访问」）。
+  // 生成连接自己提供素材库时只使用它；只有它不提供素材库时才保留原来的跨素材库选择，
+  // 作为无法解析生成作用域时的后备。
+  const usable = (provider: ProviderConnection) => provider.enabled && !provider.paused && providerSupportsAssetLibrary(provider);
+  if (generationProvider && usable(generationProvider)) return [generationProvider];
+  return catalog.map(entry => entry.provider).filter(provider => usable(provider)
     && (generationProvider?.adapterId !== ARK_ADAPTER_ID || provider.id === generationProvider.id));
 }
 

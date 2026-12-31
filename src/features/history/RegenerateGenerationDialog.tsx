@@ -18,6 +18,7 @@ import {
   backendErrorMessage,
   formatRawBackendError,
   frontendLog,
+  generationAssetAccountId,
   inferMediaKindFromName,
   isDesktopRuntime,
   localBase64AssetClient,
@@ -459,6 +460,8 @@ export function RegenerateGenerationDialog({
   const [materials, setMaterials] = useState<readonly EditableMaterial[]>(initialMaterials);
   const [addTab, setAddTab] = useState<AddTab>("cloud");
   const [cloudAssets, setCloudAssets] = useState<readonly CloudAsset[] | null>(null);
+  // 历史任务只冻结了供应商连接与模型；素材库列表/预览必须用模型绑定令牌对应的账号。
+  const [cloudAccountId, setCloudAccountId] = useState<string | null | undefined>(undefined);
   const [cloudError, setCloudError] = useState<unknown>(null);
   const [localAssets, setLocalAssets] = useState<readonly LocalBase64AssetRecord[] | null>(null);
   const [localError, setLocalError] = useState<unknown>(null);
@@ -488,9 +491,26 @@ export function RegenerateGenerationDialog({
   // 云端/本地素材库在打开时即加载（素材行缩略图需要；添加面板复用同一份数据）。
   useEffect(() => {
     if (!runtime) return;
+    if (!frozen) {
+      setCloudAccountId(null);
+      return;
+    }
+    let cancelled = false;
+    void generationAssetAccountId(frozen.providerConnectionId, frozen.modelDefinitionId)
+      .catch(() => null)
+      .then(accountId => {
+        if (!cancelled) setCloudAccountId(accountId ?? frozen.providerConnectionId);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [runtime, frozen]);
+
+  useEffect(() => {
+    if (!runtime || cloudAccountId === undefined) return;
     void assetLibraryClient
       .list({
-        providerConnectionId: frozen?.providerConnectionId ?? "",
+        providerConnectionId: cloudAccountId ?? "",
         pageNumber: 1,
         pageSize: 100,
       })
@@ -514,7 +534,7 @@ export function RegenerateGenerationDialog({
         .then((page) => setLegacyLocalAssets(page.items))
         .catch(() => undefined);
     }
-  }, [runtime, frozen?.providerConnectionId, initialMaterials]);
+  }, [runtime, cloudAccountId, initialMaterials]);
 
   // 「生成结果」素材：从引用任务的产物里取 finalPath 作为缩略图（桌面端转换文件协议）。
   useEffect(() => {
@@ -995,7 +1015,7 @@ export function RegenerateGenerationDialog({
                                   id: newMaterialId(),
                                   target: {
                                     kind: "asset",
-                                    providerConnectionId: frozen?.providerConnectionId ?? "",
+                                    providerConnectionId: asset.providerConnectionId,
                                     assetId: asset.id,
                                     mediaType: asset.kind,
                                   },

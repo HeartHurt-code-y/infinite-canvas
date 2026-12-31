@@ -1352,7 +1352,7 @@ impl GenerationTaskService {
                         }
                         return Ok(None);
                     }
-                    let delay = retry_delay_ms(retry_index + 1);
+                    let delay = generation_retry_delay_ms(&error, retry_index + 1);
                     self.commit_fact_waiting_for_database(
                         &task.id,
                         GenerationLifecycleFact::SubmissionRetryScheduled {
@@ -1606,7 +1606,7 @@ impl GenerationTaskService {
                             self.emit_retry_exhausted_notice(task_id, &error);
                             return Ok(());
                         }
-                        let mut delay = retry_delay_ms(retry_index + 1);
+                        let mut delay = generation_retry_delay_ms(&error, retry_index + 1);
                         if let Some(floor) = poll_policy
                             .cadence
                             .retry_delay_floor(poll_started.elapsed())
@@ -2343,6 +2343,52 @@ fn retry_delay_ms(retry_index: u32) -> u64 {
     nominal + rand::rng().random_range(0..=(nominal / 5))
 }
 
+/// 错误详情里代表上游响应的 JSON（用于识别限流与 Retry-After）。
+fn generation_error_payload(details: &Value) -> Value {
+    if let Some(raw) = details.get("rawResponse").and_then(Value::as_str)
+        && let Ok(parsed) = serde_json::from_str::<Value>(raw)
+        && parsed.is_object()
+    {
+        return parsed;
+    }
+    if let Some(error) = details.get("error")
+        && (error.is_object() || error.is_string())
+    {
+        return error.clone();
+    }
+    details.clone()
+}
+
+fn generation_error_status(details: &Value) -> u16 {
+    details
+        .get("httpStatus")
+        .and_then(Value::as_u64)
+        .and_then(|status| u16::try_from(status).ok())
+        .unwrap_or(0)
+}
+
+fn is_generation_rate_limited(details: &Value) -> bool {
+    super::provider::is_rate_limit_payload(
+        generation_error_status(details),
+        &generation_error_payload(details),
+    )
+}
+
+/// 提交/查询重试前的退避时长：限流回执优先尊重上游 Retry-After，单次上限 30 秒。
+fn generation_retry_delay_ms(error: &BackendError, retry_index: u32) -> u64 {
+    let nominal = retry_delay_ms(retry_index);
+    let BackendError::Protocol { details, .. } = error else {
+        return nominal;
+    };
+    if !is_generation_rate_limited(details) {
+        return nominal;
+    }
+    let headers = details.get("headers").cloned().unwrap_or(Value::Null);
+    super::provider::rate_limit_retry_after_ms(&headers, &generation_error_payload(details))
+        .map(|hint| hint.clamp(nominal, 30_000))
+        .unwrap_or(nominal)
+}
+
 fn is_retryable_generation_error(error: &BackendError) -> bool {
     match error {
         BackendError::Transport(_) => true,
@@ -2351,7 +2397,6 @@ fn is_retryable_generation_error(error: &BackendError) -> bool {
                 .get("ambiguousPaidSubmission")
                 .and_then(Value::as_bool)
                 == Some(true)
-                || details.get("noChargeTerminal").and_then(Value::as_bool) == Some(true)
                 /*
                  * 「上游已受理但回执里没有任务号」：重发就是再 POST 一遍付费请求体，
                  * 上游会再建一个任务、再扣一次费。必须挡住。
@@ -2361,6 +2406,14 @@ fn is_retryable_generation_error(error: &BackendError) -> bool {
                     .and_then(Value::as_bool)
                     == Some(true)
             {
+                return false;
+            }
+            // 429/限流是上游在受理前给出的拒绝（不计费），与文本模型一致按退避自动重试；
+            // 明确的余额/额度耗尽由 is_rate_limit_payload 排除，不做无意义重试。
+            if is_generation_rate_limited(details) {
+                return true;
+            }
+            if details.get("noChargeTerminal").and_then(Value::as_bool) == Some(true) {
                 return false;
             }
             details

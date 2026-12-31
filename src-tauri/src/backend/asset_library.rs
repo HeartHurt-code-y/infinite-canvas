@@ -2722,7 +2722,7 @@ impl AssetLibrary {
             {
                 return Err(BackendError::validation(
                     "方舟审核素材需使用同一方舟连接生成，请重新选择素材。",
-                    json!({ "identity": request.identity }),
+                    json!({ "identity": request.identity, "providerConnectionMismatch": true }),
                 ));
             }
             self.port.send_ark(ArkAssetRequest {
@@ -3295,19 +3295,20 @@ fn review_task_id(record: &Map<String, Value>, fallback_id: Option<&str>) -> Opt
 
 /// 判断素材提交响应状态码是否属于可安全重试的瞬时网关故障。
 ///
-/// 仅 502/503/504（网关无法连通上游服务，如审核服务暂不可用）可重试。
+/// 仅 429（限流）与 502/503/504（网关无法连通上游服务，如审核服务暂不可用）可重试。
 /// HTTP 500 不重试：该上游网关会用 500 承载**永久性业务拒绝**（如
 /// `FaceMismatch` 上传素材与授权人脸不一致），重试无意义且徒增等待。
 fn is_transient_submit_status(status: u16) -> bool {
-    matches!(status, 502..=504)
+    matches!(status, 429 | 502..=504)
 }
 
-/// 素材提交类请求的瞬时 5xx 指数退避重试。
+/// 素材提交类请求的瞬时 5xx / 限流 429 指数退避重试。
 ///
 /// 上游网关的审核服务偶发不可用时会返回 502/503/504 并提示"请稍后重试"，此时素材尚未
 /// 在上游创建，可安全重发（见 [`is_transient_submit_status`]）。最多重试
 /// `SUBMIT_MAX_RETRIES` 次，每次重试前等待 `SUBMIT_RETRY_BASE_DELAY_MS * 2^(attempt)`
-/// 毫秒；`send` 每次重试都会重新调用（重建请求体）。其余 4xx/5xx 与传输错误不重试，
+/// 毫秒（429 优先尊重上游 Retry-After，单次上限 30 秒）；`send` 每次重试都会重新调用
+///（重建请求体）。429 但错误体表明余额/额度耗尽时不重试。其余 4xx/5xx 与传输错误不重试，
 /// 直接返回。
 async fn send_submit_with_retry<F, Fut>(
     operation: &str,
@@ -3323,7 +3324,19 @@ where
         if !is_transient_submit_status(response.status) || attempt >= SUBMIT_MAX_RETRIES {
             return Ok(response);
         }
-        let delay_ms = SUBMIT_RETRY_BASE_DELAY_MS * 2u64.pow(attempt);
+        let mut delay_ms = SUBMIT_RETRY_BASE_DELAY_MS * 2u64.pow(attempt);
+        if response.status == 429 {
+            let payload = serde_json::from_str::<Value>(&response.body).unwrap_or(Value::Null);
+            // 额度/余额耗尽不是瞬时限流，重试不会恢复。
+            if !super::provider::is_rate_limit_payload(429, &payload) {
+                return Ok(response);
+            }
+            if let Some(hint) =
+                super::provider::rate_limit_retry_after_ms(&response.headers, &payload)
+            {
+                delay_ms = hint.clamp(delay_ms, 30_000);
+            }
+        }
         warn!(
             "[assets] {operation} 收到上游 {} 响应（瞬时失败），{delay_ms}ms 后重试 ({}/{})",
             response.status,

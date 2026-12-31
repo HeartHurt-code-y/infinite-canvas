@@ -173,7 +173,9 @@ export function textModelResponseErrorMessage(details: Record<string, unknown>):
   } else if (status === 404 || status === 405 || status === 501) {
     reason = "供应商没有提供此文本接口，请核对连接地址和模型";
   } else if (status === 429 || code === "rate_limit_exceeded") {
-    reason = "供应商请求限流或当前通道繁忙，请稍后重试或更换模型";
+    reason = /all upstream keys[^\n]*rate limit/i.test(detail)
+      ? "该模型在供应商侧的全部上游密钥都在限流中，请稍后再试或更换模型/连接"
+      : "供应商请求限流或当前通道繁忙，请稍后重试或更换模型";
   } else if (typeof status === "number" && status >= 500) {
     reason = "供应商服务暂时不可用，请稍后重试或更换模型";
   } else if (typeof status === "number") {

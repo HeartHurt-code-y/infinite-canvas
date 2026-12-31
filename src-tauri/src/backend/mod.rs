@@ -223,6 +223,8 @@ impl BackendState {
             local_results.clone(),
             staging.clone(),
             local_base64_assets.clone(),
+            Arc::clone(&storage),
+            material_transfer_root.clone(),
             composer.clone(),
         );
         let video_edit_sources = VideoEditSourceService::new(
